@@ -1,6 +1,8 @@
 // Snowman physics kernel: reset + per-frame movement integration.
 import * as THREE from 'three';
-import { getSnowmanUserData } from './user-data.js';
+import { getSnowmanUserData, type SnowmanUserData } from './user-data.js';
+import { crossedKickerLip } from '../mountains/terrain.js';
+import { resetGroundPose } from './pose.js';
 
 import { BLUE_PHYSICS_TUNING, type SnowmanPhysicsTuning } from '../difficulty.js';
 import { gameplayRandom } from '../run-context.js';
@@ -58,19 +60,41 @@ export const WIPEOUT_FLIP_RESIDUAL_DEG = 120; // landing this far into a somersa
 const HARSH_SCRUB_FACTOR = 1.5;        // a harsh (forced-SKETCHY) landing scrubs 1.5× the base impact
 
 // --- Lip-consistent launch (jump-system completion JP-6, `tuning.lipLaunch`) --
-// When a tier sets `lipLaunch` (Expert), the terrain auto-jump's takeoff velocity
+// When a tier sets `lipLaunch` (Expert), a natural terrain auto-jump's takeoff velocity
 // derives from the LIP GEOMETRY the player actually rode off instead of the legacy
 // `6 + 0.3·speed` constant: sample the terrain slope along the travel direction just
 // behind and just ahead of the lip, take the convexity Δslope = max(0, slopeBehind −
 // slopeAhead), and launch at v_y = clamp(speed·Δslope·LIP_K, LIP_MIN, LIP_MAX) —
-// bigger ramps at higher speed give proportionally bigger, physically plausible arcs
-// (what makes the sculpted kickers work). Gated entirely behind the flag, so the
-// frozen no-input auto-jump constants never move on Blue/Bunny/Black. Exported for
+// stronger changes in slope at higher speed give bigger arcs. Designed kickers
+// use their own crest pitch with the same limits. Blue/Bunny/Black keep their
+// existing auto-jump constants. Exported for
 // the harness's lipLaunch gate check; mirrored in PHYSICS.md §4.3/§10.
 export const LIP_SAMPLE_DIST = 2.0; // u along travel the behind/ahead slopes sample over
 export const LIP_K = 1.0;           // v_y per (speed × slope-change)
 export const LIP_MIN = 4;           // m/s floor — a barely-convex lip still pops a little
 export const LIP_MAX = 16;          // m/s ceiling — no super-launches off cliff edges
+
+// The winding approaches scrub speed. A line rider crosses the lips at ~5–10
+// m/s downhill. A committed run clears 7, while a paced line can roll over them.
+// Ignore the low, smoothly tapered shoulders even at speed.
+export const KICKER_MIN_FORWARD = 7;
+export const KICKER_MIN_RISE = 0.8;
+
+/** Passive air supports Expert tricks, but never earns deliberate dodge/clear rewards. */
+function beginTerrainJump(ud: SnowmanUserData, freestyle: boolean): void {
+  ud.playerJump = false;
+  ud.freestyleAir = freestyle;
+  if (freestyle) {
+    ud.trickSpin = 0;
+    ud.trickFlip = 0;
+    ud.trickGrabTime = 0;
+    // No Jump press at a passive takeoff. The first midair press can grab.
+    ud.trickGrabArmed = true;
+    ud.trickGrabbing = false;
+    ud.clearsThisAir = 0;
+    ud.clearedObstacles = {};
+  }
+}
 
 // --- Scored obstacle clears (jump-system completion JP-2, #245 items 1) ------
 // A *manual* jump that sails over a tree/rock the run would otherwise have hit
@@ -248,8 +272,8 @@ export function resetSnowman(
   snowman.rotation.x = 0;
   snowman.rotation.z = 0;
   
-  // Reset camera using the camera manager
-  cameraManager.initialize(snowman.position, snowman.rotation);
+  resetGroundPose(snowman, getTerrainHeight);
+  cameraManager.initialize(snowman.position, snowman.rotation, velocity);
   
   return getTerrainHeight(0, -15); // Return the terrain height for lastTerrainHeight
 }
@@ -500,35 +524,9 @@ export function stepSnowmanPhysics(
       verticalVelocity = 6 + (currentSpeed * 0.3);
     }
     isInAir = true;
-    // Terrain auto-jump (kicker) provenance. A kicker is NEVER a deliberate jump, so
-    // `playerJump` stays false — its landing keeps today's plain scrub on non-freestyle
-    // tiers (the no-input baseline never moves, §3.1; the Blue invariant harness stays
-    // byte-identical), and the avalanche-dodge / obstacle-clear policies (which read
-    // playerJump) never treat a passive lip launch as a dodge-worthy leap (Codex on #333).
-    // On the ◆◆ Expert freestyle tier the sculpted kickers ARE the main way you get big
-    // air — and on touch the ONLY reachable air (a manual pop needs a steer-free CENTER
-    // tap) — so the air itself IS freestyle: `freestyleAir` opts the phase into trick
-    // input + a graded landing (Left/Right/Up/Down spin/flip below; the landing grades +
-    // scores the trick like a manual pop) WITHOUT pretending it was a deliberate jump.
-    // Gated on tuning.freestyleTricks, so every other tier is byte-identical (#32 mobile).
-    if (userData) {
-      userData.playerJump = false;
-      userData.freestyleAir = tuning.freestyleTricks;
-      if (tuning.freestyleTricks) {
-        // Fresh trick slate for this kicker air phase (mirrors the manual-jump takeoff).
-        // The grab stays disarmed until Jump is pressed then released mid-air; a kicker
-        // has no takeoff press, so the accumulate block arms it on the first no-Jump frame.
-        userData.trickSpin = 0;
-        userData.trickFlip = 0;
-        userData.trickGrabTime = 0;
-        userData.trickGrabArmed = false;
-        userData.trickGrabbing = false;
-        userData.clearsThisAir = 0;
-        userData.clearedObstacles = {};
-      }
-    }
+    beginTerrainJump(userData, tuning.freestyleTricks);
   }
-  
+
   // Manual jump / hop turn with spacebar or touch (grounded, off cooldown).
   // Plain Jump = a straight pop into the air. Jump WHILE steering Left/Right = a
   // hop turn (issue #48): a quick edge-set pivot that snaps the heading toward the
@@ -884,6 +882,25 @@ export function stepSnowmanPhysics(
     pos.y = terrainHeightAtPosition;
   }
   
+  // Designed lips are crossed by the *actual* grounded displacement, after drag
+  // and steering. A manual jump/hop or a natural launch has already taken priority.
+  // Use speed normal to the crest so a fast sideways skid cannot trigger a jump.
+  if (!isInAir && tuning.lipLaunch && tuning.autoJump && !controls.jump &&
+      jumpCooldown <= 0 && -velocity.z > KICKER_MIN_FORWARD) {
+    const lip = crossedKickerLip(pos.x, pos.z, pos.x + velocity.x * delta, pos.z + velocity.z * delta);
+    if (lip && lip.rise > KICKER_MIN_RISE) {
+      isInAir = true;
+      technique = 'air';
+      beginTerrainJump(userData, tuning.freestyleTricks);
+      // The pre-lip fraction was grounded. Start on the rendered surface at the
+      // crest and integrate gravity only over the remainder of this fixed step.
+      airTime = Math.max(0, delta - (lip.z - pos.z) / velocity.z);
+      const lift = Math.min(LIP_MAX, Math.max(LIP_MIN, -velocity.z * lip.pitch * LIP_K));
+      verticalVelocity = lift - tuning.airGravity * airTime;
+      pos.y = getTerrainHeight(lip.x, lip.z) + verticalVelocity * airTime;
+    }
+  }
+
   // Apply velocity to position
   pos.x += velocity.x * delta;
   pos.z += velocity.z * delta;
