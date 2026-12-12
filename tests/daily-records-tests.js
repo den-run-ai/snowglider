@@ -23,7 +23,7 @@ const assert = require('node:assert/strict');
   assert.deepEqual(rc.getRunStamp(), { seed: 123, practice: true, nonce: 0, physicsVersion: rc.PHYSICS_VERSION });
   session.configureDailySession('?daily=broken', now);
   assert.equal(rc.getRunStamp().practice, true, 'an invalid invitation cannot fall back into ranked play');
-  session.configureDailySession(new URL(url).search.replace('pv=4', 'pv=999'), now);
+  session.configureDailySession(new URL(url).search.replace('pv=5', 'pv=999'), now);
   assert.equal(rc.getRunStamp().practice, true, 'unsupported rules cannot fall back into ranked play');
   session.configureDailySession(new URL(url).search, now);
   assert.equal(rc.getRunStamp().seed, challenge.seed);
@@ -55,7 +55,7 @@ const assert = require('node:assert/strict');
     assert.equal(records.recordDailyBest(challenge, stamp, 'blue', time).status, 'ineligible');
   }
   assert.equal(records.readDailyBest(challenge), 24000);
-  localStorage.setItem(records.dailyBestKey(challenge), JSON.stringify({ challengeId: otherDay.id, seed: challenge.seed, physicsVersion: 4, timeMs: 20000 }));
+  localStorage.setItem(records.dailyBestKey(challenge), JSON.stringify({ challengeId: otherDay.id, seed: challenge.seed, physicsVersion: challenge.physicsVersion, timeMs: 20000 }));
   assert.equal(records.readDailyBest(challenge), null, 'stored identity must match its namespace');
   localStorage.setItem(records.dailyBestKey(challenge), '{broken');
   assert.equal(records.readDailyBest(challenge), null);
@@ -141,7 +141,7 @@ const assert = require('node:assert/strict');
   const scenarios = [
     { name: 'daily', href: dailyHref, hideOrdinary: true },
     { name: 'invalid', href: 'https://snowglider.ai/?daily=broken', hideOrdinary: true },
-    { name: 'unsupported', href: dailyHref.replace('pv=4', 'pv=999'), hideOrdinary: true },
+    { name: 'unsupported', href: dailyHref.replace('pv=5', 'pv=999'), hideOrdinary: true },
     { name: 'regular-exit', href: regularMountainUrl(dailyHref, 'blue'), hideOrdinary: false },
     { name: 'practice', href: 'https://snowglider.ai/?seed=123', hideOrdinary: false },
   ];

@@ -24,15 +24,15 @@ const assert = require('node:assert/strict');
     const { PHYSICS_VERSION, getRunStamp } = await import('../src/run-context.ts');
     const originalStamp = getRunStamp();
     const now = new Date('2026-11-08T12:00:00.000Z');
-    const base = '?daily=2026-11-08&level=blue&cv=1&pv=4';
+    const base = '?daily=2026-11-08&level=blue&cv=1&pv=5';
     const expected = {
-      id: 'd1-v4-20765-blue', date: '2026-11-08', day: 20765,
-      difficulty: 'blue', physicsVersion: 4, challengeVersion: 1,
+      id: 'd1-v5-20765-blue', date: '2026-11-08', day: 20765,
+      difficulty: 'blue', physicsVersion: 5, challengeVersion: 1,
       seed: 1218096549, nonce: 0, name: 'Frost Peak',
     };
     const blue = createDailyChallenge('2026-11-08', 'blue');
     assert.equal(DAILY_CHALLENGE_VERSION, 1, 'change daily protocol fixtures deliberately');
-    assert.equal(PHYSICS_VERSION, 4, 'challenge physics changes need new link fixtures');
+    assert.equal(PHYSICS_VERSION, 5, 'challenge physics changes need new link fixtures');
     assert.deepEqual(blue, expected);
     assert.ok(Object.isFrozen(blue));
     assert.equal(isDailyChallenge(blue), true);
@@ -78,7 +78,7 @@ const assert = require('node:assert/strict');
     for (const ordinary of ['', '?seed=123', '?play=black', '?level=expert', '?utm_source=friend', '?seed=123&play=blue']) {
       assert.deepEqual(parseDailyChallenge(ordinary, now), { kind: 'none' }, ordinary);
     }
-    for (const partial of ['?daily=', '?cv=1', '?pv=4', '?beat=35000', '?Daily=2026-11-08', '?CV=1', '?PV=4', '?BEAT=35000']) {
+    for (const partial of ['?daily=', '?cv=1', '?pv=5', '?beat=35000', '?Daily=2026-11-08', '?CV=1', '?PV=5', '?BEAT=35000']) {
       assert.equal(parseDailyChallenge(partial, now).kind, 'invalid', partial);
     }
     for (const key of ['daily', 'level', 'cv', 'pv']) {
@@ -115,7 +115,7 @@ const assert = require('node:assert/strict');
       params.set('pv', version);
       assert.equal(parseDailyChallenge(params.toString(), now).kind, 'invalid', version);
     }
-    for (const query of [base.replace('cv=1', 'cv=2'), base.replace('pv=4', 'pv=3'), base.replace('pv=4', 'pv=5')]) {
+    for (const query of [base.replace('cv=1', 'cv=2'), base.replace('pv=5', 'pv=4'), base.replace('pv=5', 'pv=6')]) {
       assert.equal(parseDailyChallenge(query, now).kind, 'unsupported');
     }
     assert.equal(parseDailyChallenge(base, new Date('2026-11-07T23:59:59.999Z')).kind, 'invalid');

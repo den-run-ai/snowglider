@@ -266,7 +266,7 @@ async function main() {
     userAgent: 'iPhone',
   });
   const dailyChallenge = createDailyChallenge('2026-11-08', 'black');
-  const dailyUrl = 'https://snowglider.ai/?daily=2026-11-08&level=black&cv=1&pv=4&beat=24500';
+  const dailyUrl = 'https://snowglider.ai/?daily=2026-11-08&level=black&cv=1&pv=5&beat=24500';
   root = mount({
     time: 24.5, isBest: true, difficulty: 'black', practice: true,
     dailyChallenge, dailyEligible: true, getCapture: () => null,

@@ -4,7 +4,7 @@ import { gotoGame, mockFirebase, startGame } from './helpers';
 
 type DailyGame = Window & { gameActive?: boolean; simElapsed?: number; __dailyCopied?: string };
 const date = new Date().toISOString().slice(0, 10);
-const dailyQuery = `?daily=${date}&level=blue&cv=1&pv=4&beat=26000`;
+const dailyQuery = `?daily=${date}&level=blue&cv=1&pv=5&beat=26000`;
 
 async function stamp(page: Page) {
   return page.evaluate(() => window.__snowgliderGetRunStamp!());
@@ -81,7 +81,7 @@ test('a guest can open the same daily mountain, compare, share and retry', async
   await expect.poll(() => page.evaluate(() => (window as DailyGame).__dailyCopied ?? '')).toContain('beat=24500');
   const copied = await page.evaluate(() => (window as DailyGame).__dailyCopied!);
   expect(copied).toContain('Can you beat my run?');
-  expect(copied).toContain(`https://snowglider.ai/?daily=${date}&level=blue&cv=1&pv=4&beat=24500`);
+  expect(copied).toContain(`https://snowglider.ai/?daily=${date}&level=blue&cv=1&pv=5&beat=24500`);
   expect(copied).not.toContain('eztrees');
   expect(await page.evaluate(async () => {
     const path = '/src/difficulty.ts';
@@ -115,7 +115,7 @@ test('daily level changes rebuild the intended course and clear a different leve
 
 test('old or malformed daily invitations cannot silently enter ranked play', async ({ page, baseURL }) => {
   await mockFirebase(page, baseURL);
-  for (const query of [dailyQuery.replace('pv=4', 'pv=999'), `${dailyQuery}&seed=123`]) {
+  for (const query of [dailyQuery.replace('pv=5', 'pv=999'), `${dailyQuery}&seed=123`]) {
     await gotoGame(page, query);
     await expect(page.locator('#startGameButton')).toBeDisabled();
     await expect(page.locator('#dailyMountain')).toContainText('unavailable');

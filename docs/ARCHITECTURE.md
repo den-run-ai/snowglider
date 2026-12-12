@@ -193,7 +193,7 @@ the camera sweeps over the mountain and settles into the gameplay chase pose, th
 `startGameplayLoop()` flips the run flags and starts the loop. The fly-over runs
 its own short animation loop and only renders the static scene — it never calls
 the physics kernel, so the run timer and the no-input invariant are untouched. It
-is skipped (reproducing the original Loading/Get-Ready timing exactly) for the
+is skipped (with loading messages cleared before skiing begins) for the
 `?test=` suites (`window.isTestMode`), automated runs (`navigator.webdriver`), and
 `prefers-reduced-motion`; `?intro=force` / `?intro=off` override that for QA.
 
@@ -456,7 +456,7 @@ On sign-in and reconnect, `auth.ts` restores validated account bests from the us
 document without overwriting device bests. Views refresh through
 `snowglider:account-bests-changed` while preserving the level being browsed.
 
-Active v4 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
+Active v5 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
 **10s**, with a **600s** maximum. These conservative plausibility bounds match
 client validation, local fallback, the analytics report and Firestore rules.
 `npm run test:floor` samples 60 seeds × three jump policies × four tiers;
