@@ -13,17 +13,25 @@ permissions:
   pull-requests: write
   checks: write
 
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   eslint-reviewdog:
     name: ESLint reviewdog
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ github.event.pull_request.draft == false }}
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
 
     steps:
+      # The github-pr-review reporter gets the diff from GitHub.
       - name: Checkout code
         uses: actions/checkout@v6
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -32,7 +40,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Install verified reviewdog
         timeout-minutes: 4

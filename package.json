@@ -88,7 +88,8 @@
     "test:e2e:coverage": "E2E_COVERAGE=1 PLAYWRIGHT_FORCE_ASYNC_LOADER=1 playwright test --project=chromium",
     "test:e2e:webkit": "PLAYWRIGHT_FORCE_ASYNC_LOADER=1 playwright test --project=webkit",
     "test:e2e:ui": "PLAYWRIGHT_FORCE_ASYNC_LOADER=1 playwright test --ui",
-    "test:pwa": "npm run build && PLAYWRIGHT_FORCE_ASYNC_LOADER=1 playwright test -c playwright.pwa.config.ts",
+    "test:pwa": "npm run build && npm run test:pwa:built --",
+    "test:pwa:built": "PLAYWRIGHT_FORCE_ASYNC_LOADER=1 playwright test -c playwright.pwa.config.ts",
     "test:all": "npm test && npm run test:browser",
     "test:coverage": "c8 --all --src src --reporter=lcov --reporter=text npm run test",
     "coverage:merge": "node tests/coverage/merge-lcov.js --out coverage/lcov.info coverage/lcov.info coverage/browser/lcov.info coverage/e2e/lcov.info",
@@ -104,7 +105,7 @@
     "audit:missed-main": "node scripts/audit-missed-main.mjs",
     "typecheck:worker": "tsc -p tsconfig.worker.json --noEmit",
     "typecheck:coverage": "node scripts/check-typecheck-coverage.mjs",
-    "typecheck:all": "npm run typecheck && npm run typecheck:tests && npm run typecheck:worker && npm run typecheck:e2e && npm run typecheck:coverage",
+    "typecheck:all": "tsc --build tsconfig.json tsconfig.tests.json tsconfig.worker.json tsconfig.e2e.json && npm run typecheck:coverage",
     "typecheck:e2e": "tsc -p tsconfig.e2e.json --noEmit",
     "test:render-review": "PLAYWRIGHT_FORCE_ASYNC_LOADER=1 playwright test -c playwright.render-review.config.ts",
     "asset:upload": "node scripts/upload-release-asset.mjs"

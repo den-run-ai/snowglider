@@ -86,6 +86,18 @@ process, so **dropping a new `tests/<name>-tests.js` file in is enough to get it
 by `npm test`; no `package.json` edit is needed.** It prints a per-suite pass/fail
 line and a final summary, and exits non-zero if any suite fails.
 
+Local runs default to one worker. Use `NODE_SUITE_WORKERS=4 npm run test:coverage`
+to match CI. The range is 1–4. Parallel runs schedule the longest simulations
+first and keep process isolation and the c8 coverage directory for each file.
+Build first to include the cached score shell and service worker artifact checks.
+
+`npm run typecheck:all` uses the locked TypeScript compiler in build mode across
+all four no-emit projects and then audits file inclusion. To force a cold run,
+remove the ignored root `tsconfig*.tsbuildinfo` files. The CI cache is keyed by
+lockfile and compiler configuration. Type-aware ESLint still checks all sources.
+Linux x64 runners use `bash scripts/lint-workflows.sh` to verify workflows with
+a checksum-pinned actionlint release.
+
 Discovery skips two documented sets (see the header of `run-node-suite.js`):
 - **Browser-context suites** (`browser-*-tests.js`, `audio-tests.js`,
   `camera-tests.js`, `controls-tests.js`) — these need a DOM/WebGL and are driven by
@@ -160,8 +172,9 @@ This keeps Codecov honest: browser-only game modules are counted instead of
 showing as `0%`. The auth/scores modules are exercised by the browser auth/scores
 suites, so they now report real browser coverage too. CI runs `test:coverage`,
 then the browser suite with `BROWSER_COVERAGE`, then `coverage:merge`, and uploads
-the merged LCOV to Codecov as an informational, non-gating report; no coverage
-threshold is enforced.
+the merged LCOV to Codecov. A second upload combines desktop Chromium and Android
+UI results under the `e2e` flag. [Codecov](../codecov.yml) sets 90% project and
+patch targets. Branch protection determines which statuses block merging.
 
 `npm run test:firebase` starts the Firestore emulator with `firebase-tools` and
 runs `firestore.rules` through `tests/firestore-rules-tests.js`. It is separate
@@ -433,13 +446,26 @@ helpers in `tests/e2e/helpers.ts` use the live `window.*` game/test handles the
 orchestrator re-publishes (see [`ARCHITECTURE.md`](../docs/ARCHITECTURE.md) §3).
 First run needs the browsers: `npx playwright install chromium webkit`.
 
-`npm run test:e2e` is intentionally **not** part of `npm test`; CI runs it as its
-own `e2e` job, and the Pages deployment waits for that job to pass.
-CI runs `perf-budget.spec.ts` first with one Chromium worker so its full-scene
-GPU probes cannot compete with other browser scenes. The remaining functional
-matrix then runs in parallel with V8 coverage. Both stages retain their own HTML
-reports and block deployment on failure; frame counts, resource ceilings and
-test timeouts are unchanged. The functional stage still runs if a probe fails.
+CI divides the functional suite by measured running time. Desktop Chromium,
+Android Chrome (both orientations), and WebKit (desktop and both iPhone
+orientations) each get two workers on a separate runner. Each group keeps its
+own HTML report. The renderer budgets and six performance captures each have
+a dedicated runner with one worker and no V8 instrumentation. A failed group
+does not cancel the others. The `Playwright E2E (cross-browser)` check requires
+all groups to pass and both Chromium coverage reports to arrive.
+
+Reproduce a functional group by substituting the project flags from
+[ci.yml](../.github/workflows/ci.yml) in this desktop example.
+
+```bash
+E2E_COVERAGE=1 npm run test:e2e -- --workers=2 --project=chromium --grep-invert '(perf-budget|performance-capture)\.spec\.ts'
+npm run test:e2e -- perf-budget.spec.ts --project=chromium --workers=1
+npm run test:e2e -- performance-capture.spec.ts --workers=1
+```
+
+`npm run test:pwa` builds and tests locally. CI uses `npm run test:pwa:built`
+on the checked `production-dist` artifact. Pages packages the same artifact
+after the rules deployment. No CI job restores production output from another run.
 
 ## Test Implementation Details
 

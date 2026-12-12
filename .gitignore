@@ -4,6 +4,9 @@
 node_modules/
 node_modules
 
+# One TypeScript project cache per tsconfig
+/tsconfig*.tsbuildinfo
+
 # IDE files
 .DS_Store
 .vscode/

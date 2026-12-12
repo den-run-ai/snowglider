@@ -94,14 +94,10 @@ The game automatically detects mobile devices and enables touch controls with vi
 ## Testing
 Run the Node suite with `npm test`; in-browser suites load via `?test=…` URL parameters. See [`tests/README.md`](tests/README.md) for the full test matrix, the browser parameters, the verification harness, and per-suite details.
 
-Coverage is reported to Codecov against the entire `src/` tree and is
-intentionally non-gating in CI. It combines two passes: `npm run test:coverage`
-measures the Node + verification suites with c8 (`--all --src src`), and the
-browser suite collects Chromium V8 coverage that is mapped back to `src/*.ts` and
-line-merged into the same `coverage/lcov.info`. Run the whole pipeline locally
-with `npm run test:coverage:all`. Browser-only modules are therefore counted, not
-shown as `0%`; remaining gaps reflect untested code rather than uninstrumented
-files.
+Run `npm run test:coverage:all` to line-merge Node and Puppeteer coverage.
+CI also combines desktop and Android Chromium coverage in a separate Playwright
+upload. [Codecov](codecov.yml) sets 90% project and patch targets. Branch
+protection determines which statuses block merging.
 
 ## Development
 

@@ -11,8 +11,8 @@
 # serve raw src/. This script is defense-in-depth: if the Vite build ever stops
 # transpiling .ts -> .js, CI fails instead of shipping a broken artifact.
 #
-# Run AFTER `npm run build`. Shared by the per-PR `test` gate and the `build-pages`
-# job so the assertion lives in exactly one place.
+# Run AFTER `npm run build`. Check the same artifact before transfer, offline tests
+# and Pages packaging. Never rebuild a different client for deployment.
 set -euo pipefail
 
 require_js() {
@@ -48,6 +48,16 @@ require_file() {
     exit 1
   fi
 }
+for file in index.html auth.html CNAME LICENSE README.md node_modules/three/build/three.module.min.js; do
+  require_file "dist/$file"
+done
+for directory in src assets tests; do
+  test -d "dist/$directory" || { echo "::error::missing dist/$directory"; exit 1; }
+done
+if [ -d dist/tests/verification ]; then
+  echo "::error::verification harnesses must not ship"
+  exit 1
+fi
 require_file dist/manifest.webmanifest
 require_file dist/icons/icon.svg
 require_file dist/THIRD_PARTY_NOTICES.md

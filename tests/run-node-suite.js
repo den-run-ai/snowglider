@@ -7,10 +7,9 @@
 // `tests/verification/*.js` harness) file into the tree is enough to get it run by
 // `npm test` — no package.json edit required.
 //
-// It runs each file in its own child `node` process (matching the old
-// one-process-per-file isolation), streaming output through, and exits non-zero if
-// any suite fails. Because every child is still a separate `node` process, the c8
-// wrapper in `npm run test:coverage` collects coverage from them exactly as before.
+// Node's built-in test runner starts a fresh process per file, groups the output
+// by suite and preserves the inherited c8 coverage directory. One worker by
+// default. CI can run up to four without splitting coverage across runners.
 //
 // Loader dispatch: every suite is launched with the superset
 // `tests/loaders/register-firebase-mock.mjs` import hook. That hook layers the
@@ -23,6 +22,7 @@
 //
 // Usage:
 //   node tests/run-node-suite.js            # run every discovered suite
+//   NODE_SUITE_WORKERS=4 npm test           # run up to four suites at once
 //   node tests/run-node-suite.js --list     # print the discovered suites and exit
 //   node tests/run-node-suite.js terrain    # run only suites whose path matches a filter
 //   node tests/run-node-suite.js share auth  # multiple filters = OR (any match runs)
@@ -31,7 +31,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { run } = require('node:test');
+const { spec } = require('node:test/reporters');
 const { pathToFileURL } = require('url');
 
 const TESTS_DIR = __dirname;
@@ -103,18 +104,13 @@ function discoverSuites() {
   ];
 }
 
-function runSuite(file) {
-  const started = process.hrtime.bigint();
-  const result = spawnSync(
-    process.execPath,
-    ['--import', LOADER, file],
-    { stdio: 'inherit', env: process.env }
-  );
-  const ms = Number(process.hrtime.bigint() - started) / 1e6;
-  // spawnSync sets .error on failure to launch, .signal on a killed child, and
-  // .status to the exit code otherwise. Treat anything but a clean 0 exit as a fail.
-  const ok = !result.error && result.signal == null && result.status === 0;
-  return { ok, ms, signal: result.signal, error: result.error, status: result.status };
+// Dispatch the two slowest simulations first, then the other verification
+// harnesses. Otherwise the long-running physics tests leave most workers idle
+// at the end of the run. This is only a scheduling hint, never a selection rule.
+function priority({ file, group }) {
+  const name = path.basename(file);
+  if (name === 'forward_stress_harness.js' || name === 'run-seed-world-tests.js') return 0;
+  return group === 'verification' ? 1 : 2;
 }
 
 function main() {
@@ -146,41 +142,31 @@ function main() {
     return;
   }
 
-  console.log(`Running ${suites.length} Node suites via ${path.basename(__filename)}\n`);
-
-  const failures = [];
-  const started = process.hrtime.bigint();
-  for (const { file } of suites) {
-    const rel = path.relative(path.dirname(TESTS_DIR), file);
-    console.log(`\n─── ${rel} ───`);
-    const { ok, ms, signal, error, status } = runSuite(file);
-    if (!ok) {
-      const why = error
-        ? error.message
-        : signal
-          ? `killed by ${signal}`
-          : `exit ${status}`;
-      failures.push({ rel, why });
-      console.log(`✗ ${rel} FAILED (${why}) in ${ms.toFixed(0)}ms`);
-    } else {
-      console.log(`✓ ${rel} (${ms.toFixed(0)}ms)`);
-    }
+  const concurrency = Number(process.env.NODE_SUITE_WORKERS ?? '1');
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
+    throw new Error('NODE_SUITE_WORKERS must be an integer from 1 to 4');
   }
-  const totalMs = Number(process.hrtime.bigint() - started) / 1e6;
+  if (concurrency > 1) suites.sort((a, b) => priority(a) - priority(b));
+  console.log(`Running ${suites.length} Node suites (concurrency ${concurrency})\n`);
 
-  console.log(`\n${'='.repeat(60)}`);
-  const passed = suites.length - failures.length;
-  console.log(
-    `${passed}/${suites.length} suites passed in ${(totalMs / 1000).toFixed(1)}s`
-  );
-  if (failures.length) {
-    console.log(`\n${failures.length} FAILED:`);
-    for (const { rel, why } of failures) {
-      console.log(`  ✗ ${rel} (${why})`);
-    }
-    process.exit(1);
-  }
-  console.log('All suites passed.');
+  const results = run({
+    files: suites.map(({ file }) => file),
+    concurrency,
+    isolation: 'process',
+    execArgv: ['--import', LOADER]
+  });
+  // The programmatic runner reports failures via events. Require a successful
+  // aggregate summary so missing results cannot accidentally pass CI.
+  process.exitCode = 1;
+  results.on('test:fail', ({ name, details: { error } }) => {
+    // The spec reporter prints only "test failed" for an abrupt exit.
+    if ('signal' in error && error.signal) console.error(`${name} killed by ${error.signal}`);
+    else if ('exitCode' in error && error.exitCode) console.error(`${name} exit ${error.exitCode}`);
+  });
+  results.on('test:summary', ({ file, success, counts }) => {
+    if (!file && success && counts.topLevel >= suites.length) process.exitCode = 0;
+  });
+  results.pipe(new spec()).pipe(process.stdout);
 }
 
 main();

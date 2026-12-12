@@ -7,6 +7,7 @@
     "allowJs": true,
     "checkJs": true,
     "noEmit": true,
+    "incremental": true,
     "strict": true,
     "verbatimModuleSyntax": true,
     "noImplicitReturns": true,
