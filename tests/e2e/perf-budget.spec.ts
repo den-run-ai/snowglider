@@ -25,8 +25,8 @@ import { RENDER_PHASES, prepareRenderScenario, enterRenderPhase, measureRenderPh
 // 186 calls / 219898 triangles / 212 geometries and, on retry, 207 / 222480 / 228.
 // After rock batching, PR #445 measured 135 calls / 221026 triangles / 141
 // geometries. This restores the earlier 185-geometry cap. Other ceilings retain
-// the pre-chunk guards. These historical ceilings now explicitly measure Follow
-// composition; Auto's wider, terrain-aware composition has its own gate below.
+// the pre-chunk guards. These ceilings were measured facing uphill. Keep
+// that composition using Orbit and check actual downhill Follow separately.
 const BUDGET = {
   calls: 800, // instancing must keep this well below a per-tree mesh scene
   triangles: 350_000, // color and shadow triangles vary with the player camera
@@ -84,12 +84,12 @@ const EZ_BUDGET = {
 // Repeated-view residency and exact scene identity checks below reject growth.
 const AUTO_EZ_BUDGET = { ...EZ_BUDGET, geometries: 350, programs: 48 };
 
-async function selectFollowForBudget(page: import('@playwright/test').Page): Promise<void> {
-  await page.evaluate(() => {
-    const w = window as unknown as Window & Pick<SceneContext, 'cameraManager'>;
-    w.cameraManager.setMode('follow');
-  });
-}
+// Looking downhill reveals the same scenery families as Auto. At 1280×720,
+// measured Follow peaks are 205 geometries / 29 programs (classic) and
+// 277 / 46 (EZ). Keep the original triangle, draw and texture limits.
+// A separate test below asserts stable identities and repeated-view residency.
+const FOLLOW_BUDGET = { ...BUDGET, geometries: 240, programs: 30 };
+const FOLLOW_EZ_BUDGET = { ...EZ_BUDGET, geometries: 320, programs: 47 };
 
 /** Seed Math.random BEFORE any game script runs so the forest layout (tree count,
  *  placement, snow patches) is identical on every CI run. Without this the random
@@ -164,38 +164,37 @@ function expectWithinBudget(peak: PerfInfo, budget: typeof BUDGET): void {
 test.describe('rendering perf / draw-call budget @chromium', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'perf numbers are Chromium-only');
 
-  test('renderer.info stays within the draw-call / geometry budget', async ({ page }) => {
-    await seedDeterministicLayout(page);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await gotoGame(page);
-    await selectFollowForBudget(page);
-    await startGame(page);
-
-    const peak = await sampleRendererPeak(page);
-    // Surface the live peak in the test output so threshold drift is auditable.
-    console.log('[perf-budget] renderer.info peak over warm frames:', JSON.stringify(peak));
-    expectWithinBudget(peak, BUDGET);
-  });
-
-  test('EZ evergreen forest (?eztrees=1) stays within its perf budget', async ({ page }) => {
-    await seedDeterministicLayout(page);
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await gotoGame(page, '?eztrees=1');
-    await selectFollowForBudget(page);
-    await startGame(page);
-
-    // The EZ forest is appended asynchronously once the archetype chunk loads;
-    // sampling before it lands would measure the collars-only scene.
-    await page.waitForFunction(() => {
-      const t = (window as Window & { terrainMesh?: { parent?: { children: Array<{ name: string; userData: Record<string, unknown> }> } } }).terrainMesh;
-      return !!(t && t.parent && t.parent.children.some(
-        (c) => c.name === 'forestInstanced' && c.userData.forestPart === 'ezBranches'));
-    }, undefined, { timeout: 30_000 });
-
-    const peak = await sampleRendererPeak(page);
-    console.log('[perf-budget:eztrees] renderer.info peak over warm frames:', JSON.stringify(peak));
-    expectWithinBudget(peak, EZ_BUDGET);
-  });
+  for (const forest of ['classic', 'ez'] as const) {
+    for (const facing of ['uphill', 'downhill'] as const) {
+      test(`${forest} forest stays within the ${facing} rendering budget`, async ({ page }) => {
+        await seedDeterministicLayout(page);
+        await page.setViewportSize({ width: 1280, height: 720 });
+        await gotoGame(page, forest === 'ez' ? '?eztrees=1' : '');
+        await page.evaluate((direction) => {
+          const { cameraManager } = window as unknown as Pick<SceneContext, 'cameraManager'>;
+          cameraManager.setMode(direction === 'uphill' ? 'orbit' : 'follow');
+          if (direction === 'uphill') cameraManager.setOrbitYaw(Math.PI);
+        }, facing);
+        await startGame(page);
+        if (forest === 'ez') {
+          await page.waitForFunction(() => window.terrainMesh?.parent?.children.some(
+            c => c.name === 'forestInstanced' && c.userData.forestPart === 'ezBranches'),
+          undefined, { timeout: 30_000 });
+        }
+        const peak = await sampleRendererPeak(page);
+        const isDownhill = await page.evaluate(() => {
+          const { camera, snowman } = window as unknown as Pick<SceneContext, 'camera' | 'snowman'>;
+          return camera.position.z > snowman.position.z;
+        });
+        expect(isDownhill, 'budget must measure the intended side of the rider').toBe(facing === 'downhill');
+        console.log(`[perf-budget:${forest}:${facing}]`, JSON.stringify(peak));
+        const budget = facing === 'uphill'
+          ? (forest === 'ez' ? EZ_BUDGET : BUDGET)
+          : (forest === 'ez' ? FOLLOW_EZ_BUDGET : FOLLOW_BUDGET);
+        expectWithinBudget(peak, budget);
+      });
+    }
+  }
 
   test('Auto reveals existing scene resources and plateaus across repeated terrain views', async ({ page }) => {
     test.setTimeout(120_000);
