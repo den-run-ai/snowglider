@@ -75,6 +75,34 @@ async function main() {
       flakes.every((f) => f.userData.rotationSpeed === undefined));
   }
 
+  // Headless player spawn and a steep, moving descent. Near flakes should
+  // remain within sight and move in the air, independent of camera travel.
+  {
+    const { Wind } = await import('../src/wind.js');
+    const player = { x: 0, y: Snow.getTerrainHeight(0, -15), z: -15 };
+    Wind.reset();
+    Snow.resetSnowflakes(player);
+    const local = flakes.filter(f => f.userData.near);
+    check('there are nearby crystals at spawn already travelling downwind',
+      local.length >= 150 && local.every(f => f.userData.windVelocityX > 3));
+    const tracked = local.find(f => Math.abs(f.position.x) < 5 && Math.abs(f.position.z + 20) < 5);
+    const x = tracked?.position.x;
+    player.x = -2;
+    Snow.updateSnowflakes(0.1, player, scene);
+    check('a foreground flake travels with the wind even as the skier moves against it',
+      !!tracked && x !== undefined && tracked.position.x - x > 0.3 && tracked.position.x - x < 0.7);
+    for (let i = 0; i < 120; i++) {
+      player.z -= 1.4;
+      player.y = Snow.getTerrainHeight(player.x, player.z);
+      Wind.update(0.1);
+      Snow.updateSnowflakes(0.1, player, scene);
+    }
+    check('near field follows the descent without losing snow or crossing terrain',
+      local.every(f => Math.abs(f.position.x - player.x) <= 18 && Math.abs(f.position.z - player.z + 6) <= 18 &&
+        f.position.y >= Snow.getTerrainHeight(f.position.x, f.position.z) && f.userData.edgeFade >= 0 && f.userData.edgeFade <= 1));
+    Wind.reset();
+  }
+
   // ---- snowflakes: frame-rate-independent wobble ------------------------------
   console.log('\n--- snowflakes: delta-scaled wobble (dt-independence) ---');
   {

@@ -11,6 +11,13 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## Visible wind during the flyover and descent — 2026-12-12
+
+- Animate the forest, snow and blowing powder from the first flyover frame.
+- Let pines bend and rebound with gusts while their roots and ground snow stay fixed.
+- Keep a layer of drifting crystals and powder close to the skier on narrow screens.
+- Measure crown travel in rendered pixels and check reduced motion. See [Wind](WIND.md).
+
 ## Coherent wind, snow and sound — 2026-11-14
 
 - Calibrate wind strength against a fixed 7.2-unit reference and sanitize tuning;

@@ -2,7 +2,7 @@
 //
 // The final scenery layer and the FIRST with per-frame motion: soft clouds drift across the
 // sky, a small flock of birds circles high overhead, and wind-blown snow spindrift streams over
-// the upper slope. Together they bring the static world to life.
+// the slope, including the snow immediately ahead of the skier.
 //
 // MOTION SAFETY:
 //   * prefers-reduced-motion — under the OS "reduce motion" setting the whole layer FREEZES at
@@ -37,6 +37,13 @@ export interface AmbientLifeSystem {
 
 const DRIFT_HALF_X = 140;
 const DRIFT_HALF_Z = 188;
+// Reserve two interleaved, jittered 3-by-4 patches from the existing pool. Each
+// travels at its own speed so the slope stays covered without a marching grid.
+const NEAR_COLUMNS = 3, NEAR_ROWS = 4, CELL_SIZE = 10;
+const NEAR_COUNT = 2 * NEAR_COLUMNS * NEAR_ROWS;
+const NEAR_HALF_X = NEAR_COLUMNS * CELL_SIZE / 2;
+const NEAR_HALF_Z = NEAR_ROWS * CELL_SIZE / 2;
+const NEAR_AHEAD = 10; // downhill is -z
 const WIND_REFERENCE = WIND_REFERENCE_SPEED;
 
 /** A shallow double-wing "bird" silhouette, made DOUBLE-FACED in the geometry (front + reversed
@@ -85,6 +92,7 @@ function wispGeometry(): THREE.BufferGeometry {
 export function buildAmbientLife(
   rng: () => number, budget: SceneryBudget,
   getTerrainHeight: (x: number, z: number) => number = () => 0,
+  bendBelts?: (time: number, wx: number, wz: number) => void,
 ): AmbientLifeSystem {
   const ae = Math.floor(budget.ambientEmitters);
   const cloudCount = Math.max(4, Math.min(10, Math.round(ae * 0.7)));
@@ -127,15 +135,26 @@ export function buildAmbientLife(
     spd: new Array<number>(driftCount), scl: new Array<number>(driftCount), phase: new Array<number>(driftCount),
   };
   for (let i = 0; i < driftCount; i++) {
-    drift.x[i] = -130 + rng() * 260;
+    const x = rng();
     drift.y[i] = 0.28 + rng() * 0.34;
-    drift.z[i] = -178 + rng() * 356;
-    drift.spd[i] = 0.5 + rng() * 0.5;
+    const z = rng(), speed = rng();
+    if (i < NEAR_COUNT) {
+      const layer = Math.floor(i / (NEAR_COLUMNS * NEAR_ROWS));
+      const column = i % NEAR_COLUMNS + 0.5 * layer;
+      const row = Math.floor(i / NEAR_COLUMNS) % NEAR_ROWS + 0.5 * layer;
+      drift.x[i] = (column + 0.15 + x * 0.7) * CELL_SIZE - NEAR_HALF_X;
+      drift.z[i] = (row + 0.15 + z * 0.7) * CELL_SIZE - NEAR_HALF_Z - NEAR_AHEAD;
+      drift.spd[i] = layer === 0 ? 0.69 : 0.97;
+    } else {
+      drift.x[i] = -130 + x * 260;
+      drift.z[i] = -178 + z * 356;
+      drift.spd[i] = 0.5 + speed * 0.5;
+    }
     drift.scl[i] = 2.4 + rng() * 2.4;
     drift.phase[i] = rng() * Math.PI * 2;
   }
 
-  const reduced = prefersReducedMotion();
+  let reduced = prefersReducedMotion();
   let time = 0;
   // Accumulated wind-drift offset (Codex review on #332): clouds + spindrift translate by this,
   // advanced by `dt * wind` each frame. Integrating the drift (rather than multiplying the
@@ -182,7 +201,7 @@ export function buildAmbientLife(
     // the silhouette without a new map/alpha/shader variant or opaque floating plates.
     const spindrift = new THREE.InstancedMesh(
       wispGeometry(),
-      new THREE.MeshBasicMaterial({ color: 0xe5edf6, fog: true, transparent: true, opacity: 0, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: 0xf7fbff, fog: true, transparent: true, opacity: 0, depthWrite: false }),
       driftCount,
     );
     spindrift.name = 'ambient-spindrift';
@@ -205,7 +224,7 @@ export function buildAmbientLife(
     return ((((v + half) % span) + span) % span) - half;
   };
 
-  function writeFrame(forcePowder = false): void {
+  function writeFrame(playerX = 0, playerZ = 0, forcePowder = false): void {
     // Clouds — drift along the prevailing wind, wrapped over a wide span. Offset is the
     // ACCUMULATED wind-drift (integrated in update), so a gust never re-evaluates past motion.
     for (let i = 0; i < cloudCount; i++) {
@@ -241,10 +260,18 @@ export function buildAmbientLife(
     // boundary before recycling so a wrap cannot flash a large streak across the view.
     const alongX = Math.cos(driftYaw);
     const alongZ = -Math.sin(driftYaw);
+    // Only the recycling boundary moves with the skier. Subtracting the centre
+    // *inside* wrap cancels its motion everywhere except at a faded boundary.
+    // Leave room for ribbon tips inside the 300 x 400 terrain at the finish.
+    const nearX = THREE.MathUtils.clamp(playerX, -147 + NEAR_HALF_X, 147 - NEAR_HALF_X);
+    const nearZ = THREE.MathUtils.clamp(playerZ - NEAR_AHEAD, -197 + NEAR_HALF_Z, 197 - NEAR_HALF_Z);
     for (let i = 0; i < driftCount; i++) {
+      const near = i < NEAR_COUNT;
+      const cx = near ? nearX : 0, cz = near ? nearZ : 0;
+      const halfX = near ? NEAR_HALF_X : DRIFT_HALF_X, halfZ = near ? NEAR_HALF_Z : DRIFT_HALF_Z;
       const spd = drift.spd[i] as number;
-      const dx = wrap((drift.x[i] as number) + spd * windDriftX, DRIFT_HALF_X);
-      const dz = wrap((drift.z[i] as number) + spd * windDriftZ, DRIFT_HALF_Z);
+      const dx = cx + wrap(drift.x[i]! + spd * windDriftX - cx, halfX);
+      const dz = cz + wrap(drift.z[i]! + spd * windDriftZ - cz, halfZ);
       const ground = getTerrainHeight(dx, dz);
       const dy = (Number.isFinite(ground) ? ground : 0) + (drift.y[i] as number)
         + 0.06 * Math.sin(time * 1.2 + (drift.phase[i] as number));
@@ -256,7 +283,7 @@ export function buildAmbientLife(
       p.set(dx, dy, dz);
       e.set(0, driftYaw, pitch, 'YXZ');
       q.setFromEuler(e);
-      const edge = Math.min(1, (DRIFT_HALF_X - Math.abs(dx)) / 8, (DRIFT_HALF_Z - Math.abs(dz)) / 8);
+      const edge = THREE.MathUtils.smoothstep(Math.min(halfX - Math.abs(dx - cx), halfZ - Math.abs(dz - cz)), 0, 8);
       s.set(sc * edge, sc * 0.55 * edge, sc * 0.55 * edge);
       m.compose(p, q, s);
       spindrift.setMatrixAt(i, m);
@@ -265,10 +292,19 @@ export function buildAmbientLife(
   }
 
   // Seed the static initial frame (also the frozen frame under reduced motion).
-  writeFrame(true);
+  writeFrame(0, 0, true);
 
-  function update(dt: number, _playerPosition: THREE.Vector3, windStrength: number, windX?: number, windZ?: number): void {
-    if (reduced) return;            // frozen under prefers-reduced-motion
+  function update(dt: number, playerPosition: THREE.Vector3, windStrength: number, windX?: number, windZ?: number): void {
+    if (prefersReducedMotion()) {
+      if (!reduced) {
+        bendBelts?.(0, 0, 0);
+        spindrift.material.opacity = 0;
+        spindrift.visible = false;
+      }
+      reduced = true;
+      return;
+    }
+    reduced = false;
     if (!(dt > 0) || !Number.isFinite(dt)) return;
     const delta = Math.min(dt, 0.25); // bound resume gaps without ever integrating Infinity
     time += delta;
@@ -279,6 +315,7 @@ export function buildAmbientLife(
       (Number.isFinite(windX) ? Math.max(-30, Math.min(30, windX)) : 0);
     const wz = windZ === undefined ? Math.sin(DEFAULT_WIND_CONFIG.prevailingAngle) * strength * WIND_REFERENCE :
       (Number.isFinite(windZ) ? Math.max(-30, Math.min(30, windZ)) : 0);
+    bendBelts?.(time, wx, wz);
     windDriftX += delta * wx;
     windDriftZ += delta * wz;
     const speed = Math.hypot(wx, wz);
@@ -287,19 +324,20 @@ export function buildAmbientLife(
       const angle = Math.atan2(Math.sin(targetYaw - driftYaw), Math.cos(targetYaw - driftYaw));
       driftYaw += angle * (1 - Math.exp(-4 * delta));
     }
-    const opacity = 0.045 * Math.max(0, Math.min(1, (speed - 0.6) / 5.4));
+    const opacity = 0.075 * Math.max(0, Math.min(1, (speed - 0.6) / 5.4));
     spindrift.material.opacity += (opacity - spindrift.material.opacity) * (1 - Math.exp(-5 * delta));
     spindrift.visible = spindrift.material.opacity > 0.001;
-    writeFrame();
+    writeFrame(Number.isFinite(playerPosition.x) ? playerPosition.x : 0, Number.isFinite(playerPosition.z) ? playerPosition.z : 0);
   }
 
   function reset(): void {
     time = 0;
+    bendBelts?.(0, 0, 0);
     windDriftX = windDriftZ = 0;
     driftYaw = -DEFAULT_WIND_CONFIG.prevailingAngle;
     spindrift.material.opacity = 0;
     spindrift.visible = false;
-    writeFrame(true);
+    writeFrame(0, 0, true);
   }
 
   return { group, update, reset };

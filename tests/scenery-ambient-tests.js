@@ -26,6 +26,7 @@ async function main() {
   testSharedWind(THREE, buildAmbientLife, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testFrameRates(THREE, buildAmbientLife, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testGroundedPowder(THREE, buildAmbientLife, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
+  testPowderOnDescent(THREE, buildAmbientLife, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testFacadeWind(THREE, createScenery, DEFAULT_SCENERY_BUDGET);
   testReset(THREE, buildAmbientLife, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testCosmeticNeutral(THREE, buildAmbientLife, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
@@ -185,6 +186,44 @@ function testGroundedPowder(THREE, build, makeSceneryRng, budget) {
   const badGround = build(makeSceneryRng(4), budget, () => NaN);
   badGround.update(1 / 60, player, 1, 4, 0);
   check('nonfinite cosmetic height sample cannot break the renderer', Object.values(instanced(THREE, badGround.group)).every(mesh => Array.from(mesh.instanceMatrix.array).every(Number.isFinite)));
+}
+
+function testPowderOnDescent(THREE, build, makeSceneryRng, budget) {
+  console.log('--- ambient life: blowing powder along the run ---');
+  // Use the smallest supported pool, sweeping across the lane as we descend.
+  // The only wind here is +x, so a wisp riding with the skier would fail on z.
+  const sys = build(makeSceneryRng(4), { ...budget, ambientEmitters: 6 });
+  const powder = instanced(THREE, sys.group)['ambient-spindrift'];
+  const player = new THREE.Vector3();
+  const m = new THREE.Matrix4();
+  let minimumAhead = Infinity, wraps = 0;
+  let windOnly = true, faded = true, inside = true;
+  for (let f = 0; f <= 18 * 30; f++) {
+    const previous = powder.instanceMatrix.array.slice();
+    player.set(8 * Math.sin(0.8 * f / 30), 0, -15 - 10 * f / 30);
+    sys.update(1 / 30, player, 0.8, 5, 0);
+    let ahead = 0;
+    for (let i = 0; i < powder.count; i++) {
+      powder.getMatrixAt(i, m);
+      const x = m.elements[12], z = m.elements[14];
+      const length = Math.hypot(...m.elements.slice(0, 3));
+      if (Math.abs(x) > 147 || Math.abs(z) > 197) inside = false;
+      if (Math.abs(x - player.x) < 8 && z < player.z && z > player.z - 20 && length > 1.5) ahead++;
+      if (f === 0) continue;
+      const k = i * 16;
+      const dx = x - previous[k + 12], dz = z - previous[k + 14];
+      if (Math.hypot(dx, dz) > 1) {
+        wraps++;
+        if (length > 0.1 || Math.hypot(...previous.slice(k, k + 3)) > 0.1) faded = false;
+      } else if (dx < 0.08 || dx > 0.17 || Math.abs(dz) > 1e-5) windOnly = false;
+    }
+    // In the final 20 m the view ahead extends beyond the mountain.
+    if (player.z >= -175) minimumAhead = Math.min(minimumAhead, ahead);
+  }
+  check('moving powder covers the next 20 m on a winding descent', minimumAhead >= 2);
+  check('visible wisps advect with crosswind independently of skier motion', windOnly);
+  check('recycled ribbons fade out on both sides of each wrap', wraps > 0 && faded);
+  check('ribbon centres leave room for their tips even at the finish', inside);
 }
 
 function testFacadeWind(THREE, createScenery, budget) {

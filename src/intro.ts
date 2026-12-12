@@ -56,7 +56,7 @@ export interface IntroPlayOptions {
   /** Called exactly once when the fly-over finishes (or is skipped). */
   onComplete: () => void;
   /** Renders the scene for one fly-over frame (e.g. `renderer.render(scene, camera)`). */
-  render?: () => void;
+  render?: (dtSeconds: number) => void;
   /** Terrain sampler used to keep the camera a safe height above the slope. */
   getTerrainHeight?: (x: number, z: number) => number;
   /** Fly-over length in seconds (default {@link INTRO_DURATION}). */
@@ -194,6 +194,7 @@ export const IntroModule = (function () {
     const targets = keyframes.map((k) => k.target);
 
     let finished = false;
+    let previousElapsed = 0;
     let rafId: number | null = null;
     let skipButton: HTMLButtonElement | null = null;
     let skipListener: ((e: Event) => void) | null = null;
@@ -235,7 +236,11 @@ export const IntroModule = (function () {
       const p = clamp01(elapsed / duration);
       const e = smootherstep(p);
       aim(sampleSpline(positions, e), sampleSpline(targets, e));
-      if (render) render();
+      // Advance only scenery during the flight. Bound stalls and hidden-tab
+      // gaps without changing the camera's absolute-time path.
+      const dt = Math.max(0, Math.min(0.133, elapsed - previousElapsed));
+      previousElapsed = elapsed;
+      render?.(dt);
       if (p >= 1) {
         finish();
       } else if (raf) {

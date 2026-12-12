@@ -197,8 +197,8 @@ On the first real start, `initializeGameWithAudio()` plays a **cinematic intro
 fly-over** (`IntroModule.play`, `intro.ts`, issue #51) before `animate()` runs:
 the camera sweeps over the mountain and settles into the gameplay chase pose, then
 `startGameplayLoop()` flips the run flags and starts the loop. The fly-over runs
-its own short animation loop and only renders the static scene — it never calls
-the physics kernel, so the run timer and the no-input invariant are untouched. It
+its own short animation loop and advances wind, trees, snowfall and scenery.
+It leaves physics and the race timer stopped until the handoff. It
 is skipped (with loading messages cleared before skiing begins) for the
 `?test=` suites (`window.isTestMode`), automated runs (`navigator.webdriver`), and
 `prefers-reduced-motion`; `?intro=force` / `?intro=off` override that for QA.
@@ -239,12 +239,10 @@ while accumulator >= FIXED_DT && substeps < MAX_SUBSTEPS && gameActive:   // FIX
     accumulator -= FIXED_DT
 alpha = accumulator / FIXED_DT                    // 0..1 leftover for render interpolation
                                                   // --- once per RENDER frame (cosmetic) ---
-Wind.update(frameDelta)                          // one fresh sample BEFORE all wind consumers
+advanceWeather(frameDelta)                       // one wind sample, forest, falling snow and scenery
 renderObservers(frameDelta, latestResult, events)   // HUD stats, Flex.update, Sfx jump/land
 Diag.record(frameDelta, …, step=maxSubstepStep)  // telemetry: REAL frame dt (FPS/clamped) + substep step (tunnelRisk)
-Snow.updateTreeWind(frameDelta)                  // shared GPU bend + normal/depth deformation
 TreeShed.update(frameDelta, pos, trees, scene)   // gust fronts shed laden trees (puffs + load writes) → Sfx.treeShed per event
-Snow.updateSnowflakes(...)                        // flakes drift downwind by Wind.vector()
 snowTrails.update(frameDelta, snowman, isInAir)  // carve/fade ski grooves (cosmetic, reads pos only)
 Sky.update(frameDelta)                           // golden-hour↔midday sun cycle
 avalanche.checkBurial(...)                       // burial = game over — once per frame, BEFORE hasPassed (runs on no-step frames too)

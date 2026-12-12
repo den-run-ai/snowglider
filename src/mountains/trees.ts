@@ -196,7 +196,7 @@ let foliageInstancedMaterial: THREE.MeshStandardMaterial | null = null;
 // attribute instead of the vertex's local height — used by the EZ tree snow, whose
 // unit-sphere geometry carries no height information but whose INSTANCES sit at a
 // known height on their host archetype. Lean-only (no flutter): snow has mass.
-type SwayProfile = 'rooted' | 'canopy' | 'flutter' | 'anchored';
+type SwayProfile = 'rooted' | 'flutter' | 'anchored';
 /** Optional sway/depth variations used by the EZ archetype materials. */
 interface SwayOptions {
   /** Local-space height the bend is rooted against (weight 0 at y=0 → 1 at height). */
@@ -350,7 +350,7 @@ function getSnowMaterial(): THREE.MeshStandardMaterial {
     // (aSnowRatio) and follow the laden canopy's droop (aSnowLoad). The shrink code
     // sits inside USE_INSTANCING, so the Group-shim Meshes that share this material
     // render exactly as before.
-    applyTreeSway(snowMaterial, 'canopy', undefined, 'shrink');
+    applyTreeSway(snowMaterial, 'anchored', undefined, 'shrink');
   }
   return snowMaterial;
 }
@@ -367,15 +367,9 @@ function getSnowMaterial(): THREE.MeshStandardMaterial {
 // data (`treePositions` is unchanged), so the physics invariant stays byte-identical.
 // Honours `prefers-reduced-motion` (amplitude -> 0) like the snow drift / Flex / Sky.
 //
-// Three sway profiles keep trees looking rooted without needing any per-instance data
-// (which would have to live on the *shared* pooled geometry and break its one-forest
-// assumption): the TRUNK material is "rooted" — the bend is weighted 0 at the trunk base
-// and 1 at its top, so the tree pivots at the ground — while snow-laden parts use a
-// damped "canopy" lean. Live foliage uses the same canopy lean plus a small
-// crosswind flutter so needle layers flex under gusts. A spatial phase from each
-// INSTANCE's origin (instanceMatrix's translation) desyncs neighbouring trees so
-// the stand doesn't wave in lockstep, while every vertex of one tree swings
-// coherently. One shared uniform set drives every material.
+// Rooted geometry uses height above ground. Separate snow and classic canopy
+// instances carry their host root and a bend weight. Every vertex at the same
+// height follows one bend, with a smaller crosswind flutter for foliage only.
 // NOTE: tests/ez-sway-deformation-tests.js mirrors the lean/flutter formula below
 // in JS to bound intra-tree deformation on the real EZ archetypes — update that
 // mirror in lockstep with any change to TREE_SWAY_FUNCTIONS.
@@ -428,9 +422,9 @@ const TREE_SWAY_HEAD_BASE = `#include <common>
   uniform vec2 uWindDir;
   uniform float uWindAmp;
   uniform float uWindSwayTime;
-  #define TREE_SWAY_RATE 1.1
+  #define TREE_SWAY_RATE 2.85
   #define TREE_TRUNK_HALF 2.0
-  #define TREE_LOAD_DAMP 0.55
+  #define TREE_LOAD_DAMP 0.20
   #define TREE_LOAD_DROOP 0.6
   #define TREE_SNOW_SHRINK_MIN 0.3`;
 
@@ -474,16 +468,19 @@ const TREE_SWAY_FUNCTIONS = `
     #endif
     // All parts of an EZ tree use its planted root, including separately placed
     // snow shelves. A shelf's translated anchor is NOT a separate wind phase.
-    #ifdef TREE_SWAY_INSTANCE_WEIGHT
+    #ifdef TREE_SWAY_HOST_ROOT
       float swayPhase = dot( aSwayOrigin, vec2( 0.35, 0.27 ) );
     #else
       float swayPhase = dot( instanceMatrix[3].xz, vec2( 0.35, 0.27 ) );
     #endif
-    float swayOsc = sin( uWindSwayTime * TREE_SWAY_RATE + swayPhase )
-                  + 0.3 * sin( uWindSwayTime * TREE_SWAY_RATE * 2.1 + swayPhase * 1.7 );
-    float ampVar = 0.82 + 0.18 * sin( swayPhase * 5.7 + 2.1 );
+    // A gust crosses the slope in the prevailing +x/+z direction. Let the
+    // crown spring back past upright before the next gust. A mostly static
+    // lean was indistinguishable from the pines' planted tilt at chase distance.
+    float swayOsc = sin( uWindSwayTime * TREE_SWAY_RATE - swayPhase )
+                  + 0.2 * sin( uWindSwayTime * TREE_SWAY_RATE * 2.1 - swayPhase * 1.7 );
+    float ampVar = 0.9 + 0.1 * sin( swayPhase * 5.7 + 2.1 );
     float loadEase = 1.0 - TREE_LOAD_DAMP * snowLoad;
-    float leanSlope = uWindAmp * ampVar * loadEase * ( 0.6 + 0.4 * swayOsc );
+    float leanSlope = uWindAmp * ampVar * loadEase * ( 0.4 + 0.75 * swayOsc );
     float lean = leanSlope * swayWeight;
     TreeWindDeformation result;
     result.offset = vec3( uWindDir.x * lean, -TREE_LOAD_DROOP * snowLoad * swayWeight, uWindDir.y * lean );
@@ -561,7 +558,10 @@ function applyTreeSway(material: THREE.Material, profile: SwayProfile, rootHeigh
   if (profile === 'flutter') head += '\n  #define TREE_SWAY_FLUTTER';
   if (profile === 'anchored') {
     // Per-instance weight (three transpiles `attribute` -> `in` under WebGL2).
-    head += '\n  #define TREE_SWAY_INSTANCE_WEIGHT\n  attribute float aSwayWeight;\n  attribute vec2 aSwayOrigin;';
+    head += '\n  #define TREE_SWAY_INSTANCE_WEIGHT\n  attribute float aSwayWeight;';
+  }
+  if (profile === 'anchored' || (profile === 'flutter' && !rootHeight)) {
+    head += '\n  #define TREE_SWAY_HOST_ROOT\n  attribute vec2 aSwayOrigin;';
   }
   if (rootHeight !== undefined && rootHeight > 0) {
     head += `\n  #define TREE_SWAY_ROOT_HEIGHT ${rootHeight.toFixed(2)}`;
@@ -588,7 +588,7 @@ function applyTreeSway(material: THREE.Material, profile: SwayProfile, rootHeigh
   // with an unswayed build or a differently-rooted/loaded variant.
   const heightTag = rootHeight !== undefined && rootHeight > 0 ? `-h${rootHeight.toFixed(2)}` : '';
   const loadTag = loadMode ? `-${loadMode}` : '';
-  material.customProgramCacheKey = () => `tree-wind-sway-${profile}${heightTag}${loadTag}-v6`;
+  material.customProgramCacheKey = () => `tree-wind-sway-${profile}${heightTag}${loadTag}-v7`;
 }
 
 /** Advance the forest's wind sway one render frame. Reads the shared Wind field (downwind
@@ -670,8 +670,9 @@ function setTreeLoad(index: number, value: number): void {
   }
 }
 
-// The shader's maximum lean is 0.9 * (0.6 + 0.4 * 1.3) = 1.008u;
-// crosswind flutter <= 0.9 * 0.16 = 0.144u, and snow droop <= 0.6u.
+// Peak lean is 0.9 * (0.4 + 0.75 * 1.2) = 1.17u. Flutter is perpendicular
+// (<= 0.144u), so horizontal travel is <= hypot(1.17, 0.144) < 1.18u.
+// Vertical droop is at most 0.6u.
 // A 1.2u expansion on each axis conservatively covers every load/wind phase.
 const TREE_CHUNK_MOTION_PADDING = 1.2;
 
@@ -926,24 +927,6 @@ function getEzMaterialSets(archetypes: EzArchetype[]): EzMaterialSet[] {
     });
   }
   return ezMaterialSets;
-}
-
-/** The EZ snow material: same cool white as the shared snow material, but swaying
- *  on the 'anchored' profile — each instance leans by its host tree's height-rooted
- *  weight (per-instance aSwayWeight) instead of the uniform canopy lean, so a shelf
- *  low on a trunk stays as still as the needles it sits on. */
-let ezSnowMaterial: THREE.MeshStandardMaterial | null = null;
-function getEzSnowMaterial(): THREE.MeshStandardMaterial {
-  if (!ezSnowMaterial) {
-    ezSnowMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(SNOW_WHITE.r, SNOW_WHITE.g, SNOW_WHITE.b),
-      roughness: SNOW_ROUGHNESS_CAPS
-    });
-    // 'shrink' on top of the anchored per-instance weight: EZ caps/shelves scale with
-    // their tree's remaining load and follow the laden crown's droop.
-    applyTreeSway(ezSnowMaterial, 'anchored', undefined, 'shrink');
-  }
-  return ezSnowMaterial;
 }
 
 /** Deterministic per-slot hash (archetype pick, tints, snow variation) — no RNG
@@ -1342,7 +1325,7 @@ function buildEzForest(scene: THREE.Scene, placements: EzPlacement[], archetypes
     const ratioAttr = new THREE.InstancedBufferAttribute(new Float32Array(descs.length).fill(1), 1);
     ratioAttr.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aSnowRatio', ratioAttr);
-    const im = new THREE.InstancedMesh(geometry, getEzSnowMaterial(), descs.length);
+    const im = new THREE.InstancedMesh(geometry, getSnowMaterial(), descs.length);
     im.castShadow = false;
     im.name = 'forestInstanced';
     im.userData.forestPart = part;
@@ -1381,6 +1364,8 @@ const GEOM_KEYS: GeomKey[] = ['trunk', 'cone', 'branch', 'snowCap', 'snowPatch']
  *  and (for load-carrying families) the host tree's base snow load (0..1). */
 interface InstanceDesc {
   matrix: THREE.Matrix4;
+  originX: number;
+  originZ: number;
   colorIndex?: number;
   load?: number;
 }
@@ -1411,7 +1396,9 @@ function pushPart(
   _q.setFromEuler(_e.set(rot.x, rot.y, rot.z));
   _local.compose(_p.set(pos.x, pos.y, pos.z), _q, _s.set(scl.x, scl.y, scl.z));
   _world.multiplyMatrices(treeMatrix, _local);
-  const desc: InstanceDesc = { matrix: _world.clone() };
+  const desc: InstanceDesc = {
+    matrix: _world.clone(), originX: treeMatrix.elements[12], originZ: treeMatrix.elements[14],
+  };
   if (colorIndex !== undefined) desc.colorIndex = colorIndex;
   if (load !== undefined) desc.load = load;
   buckets[key].push(desc);
@@ -1656,10 +1643,9 @@ function buildForest(scene: THREE.Scene, buckets: Buckets, loadRanges?: LoadRang
     ['cone', getFoliageInstancedMaterial(), getFoliageColors(), 'flutter', true, 'flex'],
     ['branch', getFoliageInstancedMaterial(), getFoliageColors(), 'flutter', true, 'flex'],
     // White snow sitting on white snow should not cast dark shadow-map pancakes:
-    // trunks/canopy already carry the tree shadow, while these caps/collars remain
-    // visible grounding detail and still sway with the canopy shader.
-    ['snowCap', getSnowMaterial(), null, 'canopy', false, 'shrink'],
-    ['snowPatch', getSnowMaterial(), null, 'canopy', false, 'shrink']
+    // Caps follow their host. Ground collars have zero bend weight.
+    ['snowCap', getSnowMaterial(), null, 'anchored', false, 'shrink'],
+    ['snowPatch', getSnowMaterial(), null, 'anchored', false, 'shrink']
   ];
   const built: THREE.InstancedMesh[] = [];
   for (const [key, material, palette, profile, castsShadow, loadMode] of defs) {
@@ -1679,7 +1665,19 @@ function buildForest(scene: THREE.Scene, buckets: Buckets, loadRanges?: LoadRang
       try {
         geometry = geometry.clone();
         const loads = new Float32Array(list.length);
-        for (let i = 0; i < list.length; i++) loads[i] = list[i]!.load ?? 0;
+        const origins = new Float32Array(list.length * 2);
+        const weights = loadMode === 'shrink' ? new Float32Array(list.length) : null;
+        for (let i = 0; i < list.length; i++) {
+          const part = list[i]!;
+          loads[i] = part.load ?? 0;
+          origins[2 * i] = part.originX;
+          origins[2 * i + 1] = part.originZ;
+          // Ground collars have no host load. A shed branch still moves
+          // even when its live load reaches zero.
+          if (weights) weights[i] = part.load === undefined ? 0 : 1;
+        }
+        geometry.setAttribute('aSwayOrigin', new THREE.InstancedBufferAttribute(origins, 2));
+        if (weights) geometry.setAttribute('aSwayWeight', new THREE.InstancedBufferAttribute(weights, 1));
         loadAttr = new THREE.InstancedBufferAttribute(loads, 1);
         loadAttr.setUsage(THREE.DynamicDrawUsage);
         geometry.setAttribute('aSnowLoad', loadAttr);
@@ -2078,8 +2076,6 @@ export function resetTreePools(): void {
   (ezMaterialSets || []).forEach(set => { free(set.bark); free(set.leaves); });
   ezMaterialSets = null;
   ezLeafTints = null;
-  free(ezSnowMaterial);
-  ezSnowMaterial = null;
   resetEzForest();
   (trunkMaterials || []).forEach(free);
   (foliageMaterials || []).forEach(free);

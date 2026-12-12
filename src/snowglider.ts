@@ -211,7 +211,7 @@ const runClockGuard = automatedRun
 // Built after showGameOver (a loop dependency) exists. The loop owns `lastTime`;
 // lifecycle code calls startLoop() to seed it and kick requestAnimationFrame.
 // updateCamera/updateSnowman are re-published on window by publishGameGlobals below.
-const { updateSnowman, updateCamera, startLoop, resetLoopState, handleResize } = createMainLoop({
+const { updateSnowman, updateCamera, advanceWeather, startLoop, resetLoopState, handleResize } = createMainLoop({
   state,
   player,
   scene,
@@ -420,7 +420,9 @@ function startGameplayLoop(waitedForForest = false) {
   document.body.classList.add('game-active');
 
   // Start animation loop (the loop owns `lastTime`; startLoop seeds it — main-loop.ts)
-  startLoop();
+  // resetSnowman already initialized weather before loading. Keep the last
+  // flyover pose through this handoff, including a mid-flight skip.
+  startLoop(true);
 }
 
 // Function to initialize the game with audio - called from the start button.
@@ -564,7 +566,10 @@ window.initializeGameWithAudio = function() {
       endPosition,
       endTarget,
       getTerrainHeight: Snow.getTerrainHeight,
-      render: () => { renderer.render(scene, camera); },
+      render: (dt) => {
+        advanceWeather(dt);
+        renderer.render(scene, camera);
+      },
       onComplete: () => {
         document.body.classList.remove('intro-active');
         if (disposed) return;

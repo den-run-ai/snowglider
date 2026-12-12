@@ -121,7 +121,8 @@ export function createScenery(scene: THREE.Scene, ctx: SceneryContext): SceneryS
   // Instanced conifer belts on the outer flanks (|x|∈[102,145]), grounded on the terrain and
   // OUTSIDE the lane. Collision-neutral — never added to treePositions, so they thicken the
   // tree line without being obstacles.
-  group.add(buildForestBelts(rng, budget, ctx));
+  const belts = buildForestBelts(rng, budget, ctx);
+  group.add(belts);
 
   // --- Layer: cliff / cornice extensions (PR 5) ---
   // Tall craggy snow-capped rock outcrops on the outer flanks (|x|∈[122,148]), grounded on the
@@ -137,14 +138,14 @@ export function createScenery(scene: THREE.Scene, ctx: SceneryContext): SceneryS
   // --- Layer: ambient life (PR 7) ---
   // Drifting clouds, circling birds, blowing spindrift — the first ANIMATED layer. Ticked in
   // update() below (cosmetic-only); frozen under prefers-reduced-motion.
-  const ambient = buildAmbientLife(rng, budget, ctx.getTerrainHeight);
+  const ambient = buildAmbientLife(rng, budget, ctx.getTerrainHeight, belts.bend);
   group.add(ambient.group);
 
   let disposed = false;
 
   function update(dt: number, playerPosition: THREE.Vector3, ctx?: SceneryUpdateContext): void {
     // Cosmetic-only: advances the ambient-life animation from the render delta + wind signal.
-    // Writes only ambient instance matrices — never pos/velocity/terrain/course/collision.
+    // Writes only scenery instance matrices — never pos/velocity/terrain/course/collision.
     if (!disposed) ambient.update(dt, playerPosition, ctx?.windStrength ?? 0, ctx?.windX, ctx?.windZ);
   }
 
