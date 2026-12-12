@@ -12,6 +12,15 @@
 // caller's `onChange`, since the two screens persist/react differently.
 import { DIFFICULTIES, type Difficulty } from '../difficulty.js';
 
+// Short labels keep every tier explained on narrow phones. The full description
+// remains the accessible name and the visible description on larger screens.
+const compactBlurbs: Record<Difficulty, string> = {
+  bunny: 'No jumps',
+  blue: 'Classic run',
+  black: 'Tight turns',
+  expert: 'Air tricks',
+};
+
 export interface DifficultyPickerHandle {
   /** The currently-selected tier. */
   getSelected(): Difficulty;
@@ -99,6 +108,11 @@ export function buildDifficultyPicker(
     blurb.textContent = cfg.blurb;
     opt.appendChild(name);
     opt.appendChild(blurb);
+    const compact = document.createElement('span');
+    compact.className = 'difficulty-compact';
+    compact.textContent = compactBlurbs[cfg.id];
+    opt.appendChild(compact);
+    opt.setAttribute('aria-label', cfg.label + ' · ' + cfg.blurb);
 
     opt.addEventListener('click', function () {
       select(cfg.id, false);

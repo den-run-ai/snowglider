@@ -181,7 +181,7 @@
         </div>
         <div class="start-heading-copy">
           <h1 id="gameTitle">SnowGlider<span aria-hidden="true">❄</span></h1>
-          <p id="gameIntro">Shred mountains as a snowman on skis, dodging trees and rocks.</p>
+          <p id="gameIntro">Dodge the trees. Beat your best time.</p>
         </div>
         <div id="startStatus"></div>
         <p id="startLoadingStatus" role="status" aria-live="polite" aria-atomic="true"><span class="startup-indicator" aria-hidden="true"></span><span id="startLoadingText">Preparing mountain…</span></p>
@@ -192,7 +192,7 @@
           <button id="startGameButton" class="menu-button start" type="button">Start Game</button>
         </div>
         <div class="start-preferences">
-          <p class="start-account-note">Free to play · No sign-in needed</p>
+          <p class="start-account-note">No sign-in needed</p>
           <button id="startSoundButton" type="button" aria-label="Game sound" aria-pressed="true" aria-describedby="startSoundHint"><span aria-hidden="true">♫</span> Sound on</button>
         </div>
         <span id="startSoundHint" class="visually-hidden">Music and sound effects start when you press Start Game.</span>
@@ -237,9 +237,10 @@
         <li><strong>Braking:</strong> Hold down to slow or stop. On steep slopes, brake early.</li>
         <li><strong>Tucking:</strong> Hold up on a clear, straight stretch to gain speed.</li>
         <li id="hopControlRow"><strong>Hop turns:</strong> Jump while steering to turn in the air.</li>
+        <li id="trickControlRow" hidden><strong>Expert tricks</strong> In the air, steer to spin or press up or down to flip. Release Jump, then hold it again to grab.</li>
       </ul>
     </div>
-    <p class="touch-note"><strong>On a phone or tablet</strong><br>Hold the left or right control to steer, the top-center control to speed up, or the bottom-center control to brake<span id="touchJumpNote">. Tap the center to jump</span>.</p>
+    <p class="touch-note"><strong>On a phone or tablet</strong><br>Hold the left or right control to steer, the top-center control to speed up, or the bottom-center control to brake<span id="touchJumpNote">. Tap the center to jump. For a hop turn, steer with one thumb and tap with the other</span>.</p>
             <p class="physics-era-notice">Race for the fastest time on Bunny, Blue, Black or Expert. Each level has its own leaderboard and personal best. Air points celebrate your jumps and tricks.</p>
             <p id="keyboardHint">Press <span class="key">Enter</span> or <span class="key">Space</span> to start from the play button.</p>
             <div id="buildBadge" aria-label="build version"></div>
@@ -335,7 +336,7 @@
           <span class="key-badge">↓/S</span>
           <span>Brake</span>
         </div>
-        <div class="control-item">
+        <div class="control-item jump-help">
           <span class="key-badge">Space</span>
           <span>Jump</span>
         </div>
@@ -372,9 +373,13 @@
           <span class="key-badge">↑/W</span>
           <span>Tuck — max speed</span>
         </div>
-        <div class="control-item">
+        <div class="control-item jump-help">
           <span class="key-badge">Space+←/→</span>
           <span>Hop turn — jump and steer</span>
+        </div>
+        <div class="control-item" id="trickRunHelp" hidden>
+          <span class="key-badge">Air</span>
+          <span>Steer to spin, up/down to flip. Release and hold Jump again to grab.</span>
         </div>
       </div>
     </div>

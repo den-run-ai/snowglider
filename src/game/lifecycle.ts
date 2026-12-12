@@ -130,7 +130,13 @@ export function createLifecycle(deps: LifecycleDeps) {
     // single call site covers first start, restart, and the in-game Reset button.
     // The kernel's `tuning.manualJump` gate stays the physics source of truth; this
     // only stops the touch UI advertising a dead verb (e.g. on Bunny).
-    Controls.setJumpEnabled(getDifficultyConfig(state.difficulty).ski.manualJump);
+    const { manualJump, freestyleTricks } = getDifficultyConfig(state.difficulty).ski;
+    Controls.setJumpEnabled(manualJump);
+    document.querySelectorAll<HTMLElement>('#controlsContent .jump-help').forEach(row => {
+      row.hidden = !manualJump;
+    });
+    const trickHelp = document.getElementById('trickRunHelp');
+    if (trickHelp) trickHelp.hidden = !freestyleTricks;
 
     // Reseed the loop's per-run carry-over to the spawn position resetPlayer() just set.
     // The in-game Reset button keeps the loop running (no startLoop), so without this the

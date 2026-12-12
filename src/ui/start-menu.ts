@@ -243,7 +243,9 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
   // match the selected tier. The in-run touch REGION itself is gated separately at
   // run start (Controls.setJumpEnabled, called from the lifecycle reset).
   function updateJumpCopy() {
-    const hasJump = getDifficultyConfig(selectedDifficulty).ski.manualJump;
+    const { manualJump: hasJump, freestyleTricks } = getDifficultyConfig(selectedDifficulty).ski;
+    const trickHelp = document.getElementById('trickControlRow');
+    if (trickHelp) trickHelp.hidden = !freestyleTricks;
     for (const id of ['jumpControlRow', 'hopControlRow', 'touchJumpNote']) {
       const el = document.getElementById(id);
       if (el) el.style.display = hasJump ? '' : 'none';
