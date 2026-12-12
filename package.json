@@ -20,7 +20,7 @@
     "test:trees": "node --import ./tests/loaders/register-ts-resolve.mjs tests/trees-tests.js",
     "test:ez-forest": "node --import ./tests/loaders/register-ts-resolve.mjs tests/ez-forest-tests.js",
     "test:avalanche": "node tests/avalanche-tests.js",
-    "test:snowtrails": "node tests/snowtrails-tests.js",
+    "test:snowtrails": "node --import ./tests/loaders/register-ts-resolve.mjs tests/snowtrails-tests.js",
     "test:snow-depth": "node --import ./tests/loaders/register-ts-resolve.mjs tests/snow-depth-tests.js",
     "test:rocks": "node --import ./tests/loaders/register-ts-resolve.mjs tests/rocks-shape-tests.js",
     "test:rocks:metrics": "node --import ./tests/loaders/register-ts-resolve.mjs tests/rock-visual-metrics-tests.js",

@@ -71,8 +71,8 @@ async function main() {
     for (let i = 0; i < 60; i++) pose(stance, -15);
     trails.update(1 / 60, rider, false);
     const before = rider.position.clone();
-    // The last of two stamps falls exactly at the fresh contact points.
-    pose(stance, before.z - 2.2 - 1e-7);
+    // End between fixed samples to check the live edge under each ski.
+    pose(stance, before.z - 2.23);
     const placed = rider.position.clone();
     trails.update(0.1, rider, false);
     const fresh = spray(1 / 60, downhill);
@@ -85,11 +85,12 @@ async function main() {
     });
     spans.push(expected[0].distanceTo(expected[1]));
     const nearContact = (p, ski, distance) => Math.hypot(p.x - ski.x, p.z - ski.z) < distance;
-    check(stance + ' grooves follow both running bases', trails.activeCount() === 4 && expected.every((ski, i) => {
-      const mat = new THREE.Matrix4();
-      trails.mesh.getMatrixAt(i + 2, mat);
-      return nearContact(new THREE.Vector3().setFromMatrixPosition(mat), ski, 0.10);
-    }));
+    const segments = trails.activeCount();
+    const positions = trails.mesh.geometry.getAttribute('position');
+    // Each span advances one row of two skis × three vertices (edge, center, edge).
+    const lastRow = 6 * (segments / 2);
+    check(stance + ' grooves follow both running bases', segments > 0 && expected.every((ski, i) =>
+      nearContact(new THREE.Vector3().fromBufferAttribute(positions, lastRow + 3 * i + 1), ski, 0.10)));
     check(stance + ' fans originate at both skis and eject outward',
       expected.every((ski, i) => fresh.some(p => nearContact(p.position, ski, 0.32)
         && p.userData.xSpeed * (i === 0 ? 1 : -1) > 0)));
@@ -103,7 +104,7 @@ async function main() {
     trails.update(0.1, rider, true);
     pose(stance, -34);
     trails.update(0.1, rider, false);
-    check('no airborne chord on touchdown', trails.activeCount() === 4);
+    check('no airborne chord on touchdown', trails.activeCount() === segments);
   }
   check('full brake leaves wider tracks than tuck', spans[1] > spans[0] + 0.9);
 

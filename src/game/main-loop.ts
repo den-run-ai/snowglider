@@ -799,13 +799,13 @@ export function createMainLoop(deps: MainLoopDeps) {
       snowman.position.set(renderX, renderY, renderZ);
 
       // Dynamic ski trails / snow accumulation (#17): carve fading grooves behind the
-      // skis that fresh snow covers back over. Purely cosmetic — reads position only.
+      // skis that fresh snow covers back over. Uses the interpolated ski base transforms.
       state.snowTrails?.update(frameDelta, snowman, player.isInAir);
 
       // Persistent snow-depth field (#246, PR 2): the skis pack the snow into lasting ski
       // lines that fresh snow slowly refills — driven off the same grounded/moving trigger
       // as the ski trails above. Purely cosmetic data: reads position + horizontal speed
-      // only, never writes physics; not yet rendered (a later PR samples it in the shader).
+      // only. The terrain shader samples the resulting compaction texture.
       const horizontalSpeed = Math.hypot(velocity.x, velocity.z);
       state.snowDepth?.update(frameDelta, snowman.position, player.isInAir, horizontalSpeed);
 

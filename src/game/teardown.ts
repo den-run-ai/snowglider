@@ -50,7 +50,7 @@ const disposedContexts = new WeakSet<object>();
  * caller is responsible for nulling any module-level caches that point at these
  * now-freed handles (see `resetTreePools`).
  *
- * InstancedMesh nodes (the forest, avalanche boulders, snow-trail grooves) own
+ * InstancedMesh nodes (the forest and avalanche boulders) own
  * per-instance GPU buffers (`instanceMatrix`/`instanceColor`) that `geometry.dispose()`
  * does NOT free — only `InstancedMesh.dispose()` does. They are disposed here too so the
  * sweep actually releases every GPU buffer, not just the shared geometry/material.
@@ -130,7 +130,7 @@ export function disposeGame(ctx: SceneContext, teardownListeners?: () => void): 
 
   // 3. Subsystems that own buffers/meshes (mirror their existing patterns). debris
   //    disposes its owned fragments via reset(); snowTrails detaches its
-  //    InstancedMesh and frees its geometry/material. Double-dispose with the scene
+  //    mesh and frees its geometry/material. Double-dispose with the scene
   //    sweep above is safe (THREE's dispose tolerates a second call).
   ctx.state.debris?.reset();
   ctx.state.snowTrails?.dispose();
