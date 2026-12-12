@@ -101,6 +101,7 @@
 .menu-details[open] { grid-column: 1 / -1; }
 .menu-details-body { padding: 0 12px 12px; color: #cfdef2; overflow-wrap: anywhere; }
 .menu-details-body p { margin: 8px 0 0; }
+.start-dialog .player-guide { display: flex; align-items: center; min-height: 44px; padding-block: 4px; text-align: left; line-height: 1.4; }
 #controlsGuide { max-height: none; max-width: none; margin: 0; padding: 0; overflow: visible; background: none; }
 #controlsGuide h3 { margin: 4px 0 10px; text-align: left; font-size: 14px; }
 .start-dialog .control-row { gap: 12px; align-items: start; }

@@ -1,7 +1,7 @@
 {
   "name": "SnowGlider",
   "short_name": "SnowGlider",
-  "description": "A cheerful snowman skiing game.",
+  "description": "A free 3D skiing game. Race a snowman on four levels and challenge friends on the Daily Mountain.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

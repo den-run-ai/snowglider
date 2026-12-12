@@ -111,6 +111,10 @@ export function shouldRegisterServiceWorker(loc: LocationLike): boolean {
  * check workbox's pathname-only NavigationRoute denylist can't do on its own.
  */
 export function shouldServeAppShell(url: Pick<LocationLike, 'pathname' | 'search'>): boolean {
+  // Workbox handles the precached guide first. Never fall through to the
+  // game for a tagged guide URL or a direct visit to a crawler document.
+  if (url.pathname === '/how-to-play' || url.pathname.startsWith('/how-to-play/') ||
+      url.pathname === '/robots.txt' || url.pathname === '/sitemap.xml') return false;
   if (isBypassedPath(url.pathname)) return false;
   if (isAutomationSearch(url.search)) return false;
   if (isSwDisabledRequest(url.search)) return false;

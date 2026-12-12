@@ -48,6 +48,9 @@ require_file() {
     exit 1
   fi
 }
+require_file dist/robots.txt
+require_file dist/sitemap.xml
+require_file dist/how-to-play/index.html
 require_file dist/manifest.webmanifest
 require_file dist/icons/icon.svg
 require_file dist/THIRD_PARTY_NOTICES.md

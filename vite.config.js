@@ -264,7 +264,8 @@ export default defineConfig({
         // so Vite discovers src/main.ts (and its imports: three + avalanche.ts)
         // from the page itself and emits one hashed chunk referenced by
         // dist/index.html — no separate standalone input needed anymore.
-        index: path.resolve(rootDir, 'index.html')
+        index: path.resolve(rootDir, 'index.html'),
+        guide: path.resolve(rootDir, 'how-to-play/index.html')
       }
     }
   },
@@ -291,7 +292,7 @@ export default defineConfig({
       manifest: false,
       injectRegister: false,
       injectManifest: {
-        globPatterns: ['index.html', 'manifest.webmanifest', 'assets/*.js', 'assets/*.css', 'icons/*.svg'],
+        globPatterns: ['index.html', 'how-to-play/index.html', 'manifest.webmanifest', 'assets/*.js', 'assets/*.css', 'icons/*.svg'],
         // Keep the pine-only chunk lazy. sw.ts caches it (CacheFirst) after
         // the first online visit. Cone trees cover an offline first run.
         globIgnores: [

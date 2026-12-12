@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How to Play SnowGlider – Ski Controls, Jumps and Tricks</title>
+  <meta name="description" content="Learn the keyboard and touch controls for SnowGlider. Finish your first Bunny run, dodge the avalanche on Blue, land tricks on Expert and race a friend.">
+  <link rel="canonical" href="https://snowglider.ai/how-to-play/">
+  <meta property="og:site_name" content="SnowGlider">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://snowglider.ai/how-to-play/">
+  <meta property="og:title" content="How to Play SnowGlider – Ski Controls, Jumps and Tricks">
+  <meta property="og:description" content="Learn the keyboard and touch controls for SnowGlider. Finish your first Bunny run, dodge the avalanche on Blue, land tricks on Expert and race a friend.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/den-run-ai/snowglider/assets/og-image/og-card.png">
+  <meta property="og:image:alt" content="SnowGlider with a snowman and a skier against snowy peaks">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#112f3b">
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+  <link rel="stylesheet" href="/styles/guide.css">
+</head>
+<body>
+  <header>
+    <nav aria-label="SnowGlider">
+      <a class="brand" href="/">
+        <svg width="32" height="28" viewBox="0 0 32 28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round" aria-hidden="true">
+          <path d="M1.5 24 13 4l6 10 4-6 8 16Z M8 13l5 2 4-4M19 14l3 5"/>
+        </svg>
+        SnowGlider
+      </a>
+      <a href="/">Play game <span aria-hidden="true">→</span></a>
+    </nav>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="title">
+      <div>
+        <h1 id="title">How to play <span>SnowGlider</span></h1>
+        <p>Guide a snowman past three checkpoints and across the finish line. For your first finish, pick <strong>Bunny</strong>. With no jumps or avalanches, you can focus on steering.</p>
+        <a class="play" href="/?play=bunny">Try Bunny <span aria-hidden="true">→</span></a>
+      </div>
+      <svg class="course" viewBox="0 0 460 352" role="img" aria-label="A winding line passes the green, blue and amber checkpoints in order before the finish.">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1">
+            <stop stop-color="#77b7ce"/><stop offset="1" stop-color="#dcf2ec"/>
+          </linearGradient>
+          <g id="pine">
+            <ellipse cy="2" cx="-8" rx="20" ry="4" fill="#accfdb"/>
+            <path fill="#295462" d="M0-49-11-27h5L-16-13h6L-21 1H21L10-13h6L6-27h5Z"/>
+            <path fill="#fff" d="M0-49-11-27l10-4 8 4ZM-6-26-15-13-2-17Z"/>
+          </g>
+          <g id="gate">
+            <path d="M-27 0v-32M27 0v-32" stroke="#173f4d" stroke-width="3"/>
+            <path fill="currentColor" d="M-29-32H29V-14H-29Z"/>
+          </g>
+        </defs>
+        <path fill="url(#sky)" d="M0 0h460v180H0Z"/>
+        <circle cx="367" cy="56" r="31" fill="#fff1c1"/>
+        <path fill="#598799" d="m0 83 62-39 72 63 68-42 67 67 52-45 27 18 48-30 64 54v56H0Z"/>
+        <path fill="#abd0dc" d="M0 112 109 20l81 89 77-43 63 70 76-46 54 39v96H0Z"/>
+        <path fill="#fff" d="m24 92 85-72 58 64-47-28 9 22-33-28-20 25 5-17Z"/>
+        <path fill="#e8f6f8" d="M0 146Q158 85 282 112T460 137V352H0Z"/>
+        <path fill="#d1eaf1" d="M0 236Q90 164 252 166T460 144V352H0Z"/>
+        <path fill="#f9fdfd" d="M0 255q105-46 217-34t243-31v162H0Z"/>
+        <path d="M246 114c-91 27-79 47 1 57s89 33-19 57-158 56 1 68q58 6 35 56" fill="none" stroke="#a0c6d5" stroke-width="12"/>
+        <path d="M246 114c-91 27-79 47 1 57s89 33-19 57-158 56 1 68q58 6 35 56" fill="none" stroke="#fff" stroke-width="6"/>
+        <use href="#pine" transform="translate(115 155) scale(.7)"/>
+        <use href="#pine" transform="translate(81 166) scale(.95)"/>
+        <use href="#pine" transform="translate(359 208) scale(.9)"/>
+        <use href="#pine" transform="translate(393 223) scale(1.28)"/>
+        <use href="#pine" transform="translate(326 280) scale(.83)"/>
+        <use href="#pine" transform="translate(57 307) scale(1.65)"/>
+        <use href="#pine" transform="translate(103 324) scale(1.25)"/>
+        <use href="#pine" transform="translate(402 361) scale(2.15)"/>
+        <use href="#gate" color="#087c64" transform="translate(191 146) scale(.83)"/>
+        <use href="#gate" color="#176cb6" transform="translate(300 193)"/>
+        <use href="#gate" color="#ffbd44" transform="translate(153 265) scale(1.16)"/>
+        <use href="#gate" color="#183f50" transform="translate(268 338) scale(1.4)"/>
+        <g text-anchor="middle" fill="white" font-family="system-ui, sans-serif" font-size="14" font-weight="800">
+          <text x="191" y="131">1</text><text x="300" y="175">2</text>
+          <text x="153" y="243" fill="#163847">3</text><text x="268" y="311">FINISH</text>
+        </g>
+      </svg>
+    </section>
+    <section aria-labelledby="controls">
+      <h2 id="controls">Keyboard and touch controls</h2>
+      <table aria-labelledby="controls">
+        <thead><tr><th scope="col">Move</th><th scope="col">Keyboard</th><th scope="col">Phone or tablet</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Turn</th><td>← / → or A / D</td><td>Left or right side</td></tr>
+          <tr><th scope="row">Tuck</th><td>↑ or W</td><td>Top center</td></tr>
+          <tr><th scope="row">Brake</th><td>↓ or S</td><td>Bottom center</td></tr>
+          <tr><th scope="row">Jump</th><td>Space</td><td>Tap the center</td></tr>
+        </tbody>
+      </table>
+      <p>Tap to make a tight turn. Hold to carve a wider arc and keep your speed. If you keep hitting the same tree, brake a little earlier and aim for the open snow beside it. Save the tuck for a clear, straight stretch.</p>
+    </section>
+    <section aria-labelledby="levels">
+      <h2 id="levels">Jumps, avalanches and tricks</h2>
+      <dl>
+        <dt><a href="/?play=blue">Blue</a></dt>
+        <dd>Jump straight to clear a rock. If the avalanche catches up, time a straight jump so you’re in the air as the snow reaches you. Jumping while steering gives you a hop turn instead, which won’t save you from the slide.</dd>
+        <dt><a href="/?play=black">Black</a></dt>
+        <dd>Watch the next bend as you pass each gate. The course winds between steep banks and the avalanche starts earlier. Turn before the bend to stay on the valley floor.</dd>
+        <dt><a href="/?play=expert">Expert</a></dt>
+        <dd>After takeoff, press left or right to spin, or up or down to flip. For a grab, release Jump and hold it again in the air. Start with one spin and let go as you line up for landing.</dd>
+      </dl>
+      <p>Air points reward tricks and clean landings. Your finish time sets your place on each level’s leaderboard.</p>
+    </section>
+    <section class="daily" aria-labelledby="daily">
+      <h2 id="daily">Race a friend on the Daily Mountain</h2>
+      <p>Pick a level and choose <strong>Daily mountain</strong> on the start screen. Finish a run and share your result. Your friend gets the same course and your time to beat, even after a new mountain arrives at midnight UTC.</p>
+      <p>Daily bests stay on your device, separate from the regular leaderboards. To play again offline, load the game online first and use the same browser when you return.</p>
+      <a class="play" href="/">Play SnowGlider <span aria-hidden="true">→</span></a>
+    </section>
+  </main>
+</body>
+</html>
