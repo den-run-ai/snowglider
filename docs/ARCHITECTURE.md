@@ -123,7 +123,7 @@ by name. The per-module `window.*` namespace bridges that used to link them were
 | `Sfx` | `sfx.ts` | IIFE | Procedural Web Audio sound effects (wind/carve/jump/land/avalanche/crash/finish, plus the forest needle-rustle bed and snow-shed whump, gated by `SFX_ENABLED`); synthesised at runtime (no assets), unlocked on the start gesture, off under automation, reads the physics result + the shared `Wind` field for the ambient bed (#158, #253) |
 | `Controls` | `controls.ts` | object + fns | Keyboard + touch input → shared `controls` state |
 | `AvalancheSystem` | `avalanche.ts` | `class` | Instanced snow-boulder physics & burial |
-| `SnowTrails` | `snowtracks.ts` | `class` | Cosmetic **fresh-cut** ski tracks: instanced grooves carved behind the skis that fade after a few seconds — the crisp immediate cue, paired with `SnowDepthField` which carries the *lasting* packed-track memory (#246); terrain-aware, reduced-motion-aware, never touches physics (#17) |
+| `SnowTrails` | `snowtracks.ts` | `class` | Two continuous, terrain-following grooves share one indexed mesh. They fade over four seconds and respect reduced motion. `SnowDepthField` keeps the longer-lasting packed snow (#246). Both are visual only. |
 | `SnowDepthField` | `mountains/snow-depth.ts` | `class` | Persistent snow-depth grid (#246, visual-only v1): a `[0..1]` per-cell depth field the skis compact and fresh snow refills, giving the slope *memory*. PR 1 is pure dependency-free logic (Node-tested, zero `Math.random`); later PRs drive it from the ski-track cadence and sample it into the terrain material. **Zero physics meaning** — never touches `pos`/`velocity`/`heightMap`/friction |
 | `SnowmanDebris` | `debris.ts` | `class` | Crash-shatter wipeout: owned snow-ball fragments + puff, own settle loop, terrain-aware, disposable (#53) |
 | `EffectsModule` | `effects.ts` | IIFE | Avalanche warning UI + camera FOV/shake |
@@ -243,7 +243,7 @@ advanceWeather(frameDelta)                       // one wind sample, forest, fal
 renderObservers(frameDelta, latestResult, events)   // HUD stats, Flex.update, Sfx jump/land
 Diag.record(frameDelta, …, step=maxSubstepStep)  // telemetry: REAL frame dt (FPS/clamped) + substep step (tunnelRisk)
 TreeShed.update(frameDelta, pos, trees, scene)   // gust fronts shed laden trees (puffs + load writes) → Sfx.treeShed per event
-snowTrails.update(frameDelta, snowman, isInAir)  // carve/fade ski grooves (cosmetic, reads pos only)
+snowTrails.update(frameDelta, snowman, isInAir)  // read the visible ski bases and shade fresh tracks
 Sky.update(frameDelta)                           // golden-hour↔midday sun cycle
 avalanche.checkBurial(...)                       // burial = game over — once per frame, BEFORE hasPassed (runs on no-step frames too)
 avalanche.hasPassed/reset                        // + EffectsModule.updateAvalanche + Sfx.setAvalanche

@@ -10,9 +10,8 @@
 // rate (a linear recovery, not a proportional lerp — v1 keeps it simple). PR 3 mirrors the
 // grid into a single-channel DataTexture that the terrain material samples
 // (`applySnowDepthModulation` via `onBeforeCompile`) so packed ski lines read darker/icier
-// and powder reads brighter/softer — giving the slope MEMORY that `src/snowtracks.ts` (its
-// own header: "temporary track feedback, NOT accumulation") explicitly names as its
-// larger follow-up.
+// and powder reads brighter/softer. This broad packed line remains after the fresh
+// grooves in `src/snowtracks.ts` fade.
 //
 // THE INVARIANTS (mirror the scenery / wind / ski-trail discipline; #246 guardrails):
 //   * physics-neutral    — NEVER reads or writes pos/velocity/heightMap/terrain vertices/
@@ -78,7 +77,7 @@ const DEF_COLS = 150;
 const DEF_ROWS = 200;
 const DEF_REFILL_RATE = 0.05;        // packed snow takes ~20 s of coverage to fully refill
 const DEF_COMPACTION_PER_PASS = 0.5; // one centred pass removes up to half the depth
-const DEF_STAMP_SPACING = 1.1;       // world units between driver stamps (matches SnowTrails)
+const DEF_STAMP_SPACING = 1.1;       // world units between compaction stamps
 const DEF_STAMP_STRENGTH = 0.2;      // per-stamp centre pack; overlapping stamps build the line
 const DEF_PACK_RADIUS = 2.4;         // a touch wider than the ski gauge so a line reads solid
 const DEF_UPDATE_RADIUS = 30;        // near-player refill window (PR 4 perf: bounds per-frame work)

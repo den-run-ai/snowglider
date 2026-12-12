@@ -240,13 +240,23 @@ blob) under each tree and large rock:
 
 This complements, rather than duplicates, the player-following directional shadow: the
 contact blob is a tight AO darkening right at the base, independent of sun direction.
+
+## Fresh ski grooves
+
+`src/snowtracks.ts` samples the same two rear ski bases as the powder spray.
+Each quarter unit of travel adds a shared cross section to one indexed mesh.
+A movable endpoint follows the visible skis between samples. Each edge and
+center follows the terrain independently. Stops and jumps break both lines.
+
+`src/snowtrack-material.ts` shades a compressed center and two powder ridges
+using the sun direction and grain fixed in world space. Edging narrows the
+cut. Braking and sideways travel broaden it. Opacity falls over four seconds
+without shrinking the tracks. The overlay uses one draw call, no textures and
+a fixed pool of 384 paired sections. Reduced motion disables it.
+
 ## Persistent snow-depth field (#246, visual-only v1)
 
-The transient ski grooves in `src/snowtracks.ts` are *temporary feedback, not
-accumulation* (their own header says so) — they fade in a few seconds and the slope
-forgets you. The persistent snow-depth field is the larger follow-up that gives the
-mountain memory. It is landing as a **staged PR stack** so the risky renderer work is
-isolated:
+The coarser field below keeps a packed line as the fresh grooves fade.
 
 | PR | Scope | Status |
 |---|---|---|
@@ -267,7 +277,7 @@ undisturbed powder, `0` is fully packed / skied-out.
   `refillNear(dt, x, z)` does the same over only the `updateRadius` window (PR 4 perf).
 - `update(dt, player, isInAir, speed)` — the main-loop driver: refill the near-player window,
   then, while grounded and moving, lay compaction stamps along the travelled path — one every
-  `stampSpacing` world units of distance (matching `SnowTrails`), so the packed line is
+  `stampSpacing` world units of distance (1.1 by default), so the packed line is
   continuous and frame-rate independent — then `flush()` the changed rows to the texture.
 - `sample(x, z)` / `reset()` / `dispose()` (frees the DataTexture as of PR 3) / `stats()`.
 

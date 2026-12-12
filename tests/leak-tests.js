@@ -15,9 +15,8 @@
 // cycle) so it owns no disposable per-cycle lifecycle to guard. The systems that
 // genuinely allocate GPU resources are SnowmanDebris, AvalancheSystem, and SnowTrails,
 // so the leak/dispose assertions live here for those three. SnowTrails has no per-cycle
-// churn (its InstancedMesh pool is an app-lifetime singleton; reset() only zeroes the
-// instance matrices), so for it we guard the teardown contract: dispose() detaches the
-// mesh and frees its geometry/material (the dispose-audit plan added it for disposeGame).
+// churn (its mesh and buffers are reused across resets), so we guard the teardown
+// contract: dispose() detaches the mesh and frees its geometry/material.
 //
 // Headless: both systems import only `three` (bare) and self-guard on
 // requestAnimationFrame, so they run under Node like debris-tests.js. Drive update(dt)
@@ -174,12 +173,10 @@ async function testAvalancheCycles(THREE, disposedGeo, disposedMat) {
   check('dispose() disposes the InstancedMesh material', disposedMat.has(meshMatUuid));
 }
 
-// ---- SnowTrails: the InstancedMesh + geometry + material are one-time assets built in
-// the constructor and reused for the page's life (reset() only zeroes matrices). The
-// dispose-audit plan added dispose() for the teardown path (disposeGame). Assert it
-// detaches the mesh from the scene and frees its geometry/material, and is idempotent. ----
+// ---- SnowTrails reuses its mesh, geometry and material for the page's life.
+// Teardown must detach the mesh and free both assets idempotently. ----
 async function testSnowTrailsDispose(THREE, disposedGeo, disposedMat) {
-  console.log('--- snowtrails: dispose() detaches the InstancedMesh and frees its assets ---');
+  console.log('--- snowtrails: dispose() detaches the mesh and frees its assets ---');
   const { SnowTrails } = await import('../src/snowtracks.ts');
 
   const scene = new THREE.Scene();
@@ -187,7 +184,7 @@ async function testSnowTrailsDispose(THREE, disposedGeo, disposedMat) {
   trails.setTerrainFunction(() => 0);
 
   // The mesh is attached at construction.
-  check('SnowTrails attaches its InstancedMesh to the scene on construction',
+  check('SnowTrails attaches its mesh to the scene on construction',
     scene.children.includes(trails.mesh));
 
   const meshGeoUuid = trails.mesh.geometry.uuid;
@@ -195,10 +192,10 @@ async function testSnowTrailsDispose(THREE, disposedGeo, disposedMat) {
   const childrenBeforeDispose = scene.children.length;
 
   trails.dispose();
-  check('dispose() detaches the SnowTrails InstancedMesh from the scene',
+  check('dispose() detaches the SnowTrails mesh from the scene',
     scene.children.length < childrenBeforeDispose && !scene.children.includes(trails.mesh));
-  check('dispose() disposes the SnowTrails InstancedMesh geometry', disposedGeo.has(meshGeoUuid));
-  check('dispose() disposes the SnowTrails InstancedMesh material', disposedMat.has(meshMatUuid));
+  check('dispose() disposes the SnowTrails mesh geometry', disposedGeo.has(meshGeoUuid));
+  check('dispose() disposes the SnowTrails mesh material', disposedMat.has(meshMatUuid));
 
   // Idempotent: a second dispose() must not throw (scene.remove of an absent child and
   // a repeat THREE dispose() are both no-ops) — disposeGame can run it after the scene

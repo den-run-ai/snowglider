@@ -1,42 +1,8 @@
-// snowtracks.ts - Transient ski-track overlay (issue #17 follow-up).
-//
-// The static surface never "did anything" as the snowman moved, so the slope read
-// as inert. This adds a transient track overlay: the skis carve faint grooves as
-// the snowman moves, and each groove fades over a few seconds (reading as fresh
-// snow settling back over it).
-//
-// TWO-LAYER SNOW MEMORY (#246). The persistent `SnowDepthField` that the "scope honesty"
-// note below named as a future follow-up now EXISTS (`src/mountains/snow-depth.ts`): it
-// packs a low-res depth grid into LASTING ski lines the terrain material samples. So the
-// two layers now split the job: this overlay is the **fresh-cut cue** — the crisp groove
-// right behind the skis, which fades quickly — while `SnowDepthField` carries the
-// **persistent** darker/icier memory of where you've skied. Because the depth field now
-// holds the lasting mark, this overlay's lifetime is trimmed (it no longer has to be the
-// sole memory). The overlay is deliberately KEPT (not removed): the sharp instanced groove
-// reads more immediately than the broad material modulation. Final overlay opacity/lifetime
-// (and any eventual removal) are a visual-tuning call — see docs/SNOW_RENDERING.md.
-//
-// Scope honesty (per PR #181 review): this overlay on its own is *temporary track feedback*,
-// NOT a snow-accumulation model — it never models depth building up or persistent compaction
-// (that is `SnowDepthField`'s job now). It still only carves fading grooves.
-//
-// Contract & safety:
-//  - Purely cosmetic. It only READS ski transforms and the injected terrain
-//    height; it never touches pos/velocity, the physics kernel, or the height
-//    field, so the determinism/physics-invariant harness is unaffected (the trails
-//    aren't even on the grounded path — they run from the main loop, gated on
-//    gameActive, after the physics step).
-//  - Perf-bounded: a fixed ring-buffer pool of instanced quads (no per-frame
-//    allocation, one InstancedMesh draw), mirroring AvalancheSystem.
-//  - Headless-safe: uses geometry + a colour material only (no canvas/DOM), so the
-//    Node tests construct it exactly like the avalanche system.
-//  - Respects `prefers-reduced-motion`: when set, stamping/animation are skipped
-//    (the mesh stays empty), matching EffectsModule's reduced-motion gating.
-//
-// Groundwork note: the persistent accumulation model this pool once anticipated shipped
-// separately as `SnowDepthField` (#246); this overlay stays the transient fresh-cut layer.
-// The stamping cadence and lifetime live behind named constants below.
+// Fresh ski grooves, drawn over the persistent compaction in mountains/snow-depth.
+// A render-only observer of the interpolated pose. Spray uses the same contacts.
 import * as THREE from 'three';
+import { withPrivateThreeRandom } from './scenery/scenery-rng.js';
+import { grooveMaterial } from './snowtrack-material.js';
 import type { SnowmanUserData } from './snowman/user-data.js';
 
 /** Minimal positional shape (accepts a THREE.Vector3 or a plain literal). */
@@ -49,23 +15,22 @@ export interface Vec3Like {
 /** Terrain sampler injected via {@link SnowTrails.setTerrainFunction}. */
 export type TerrainHeightFn = (x: number, z: number) => number;
 
-// --- Tunables ---
-const POOL = 220;                 // ring-buffer of trail dabs (110 stamps x 2 skis)
-const STAMP_SPACING = 1.1;        // world units of travel between stamps
-const TRAIL_LIFETIME = 4.0;       // seconds for a fresh-cut groove to fade (#246: trimmed from
-                                  // 5.5 — SnowDepthField now carries the LASTING track memory,
-                                  // so this overlay is just the crisp fresh-cut cue). Tunable.
-const DAB_WIDTH = 0.55;           // cross-track width of one ski groove
-const DAB_LENGTH = 2.2;           // along-track length of one dab
-const SKI_HALF_GAUGE = 1.1;       // fallback for position-only callers
-const SURFACE_LIFT = 0.06;        // sit just above terrain to avoid z-fighting
-const SLOPE_SAMPLE = 0.5;         // central-difference eps for the terrain normal
-const MIN_SPEED = 1.2;            // don't stamp when essentially stopped
+const POOL = 768;              // 384 pairs, up to 96 world units of history
+const SPACING = 0.25;           // world distance between permanent cross sections
+const LIFETIME = 4;            // seconds
+const SKI_HALF_GAUGE = 1.1;    // fallback for position-only callers
+const SURFACE_LIFT = 0.025;    // nominal clearance across triangle boundaries
+const MIN_SPEED = 1.2;
+// Beyond a hitch in the capped loop. Re-anchor on scene teleports and bound
+// the number of terrain samples even for an arbitrary position-only caller.
+const MAX_FRAME_TRAVEL = 16;
+const ROW_VERTICES = 6;        // shoulder, base, shoulder for each ski
+const INDICES_PER_PAIR = 24;   // two strips per ski, two triangles per strip
 
 interface SkiRider {
   position: Vec3Like;
   rotation: { y: number };
-  userData?: Pick<SnowmanUserData, 'parts'>;
+  userData?: Pick<SnowmanUserData, 'parts' | 'leftSki'>;
 }
 
 /** Sample the rear running bases where packed snow and spray leave the skis.
@@ -99,89 +64,78 @@ function prefersReducedMotion(): boolean {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+// At the rear contact the ski loft's base is ~0.445 wide. The center half of
+// the profile is compressed snow, the rest is room for the two powder ridges.
+// A rolled ski cuts a narrow edge. A wedged ski pushes snow farther sideways.
+function grooveRadius(rider: SkiRider): number {
+  const pose = rider.userData?.leftSki?.rotation;
+  return pose ? 0.445 - 0.26 * Math.abs(pose.z) + 0.65 * Math.abs(pose.y) : 0.445;
+}
+
+// A short span across a convex ridge can disappear below the snow even
+// with both ends above it. Probe the two diagonals around each new vertex
+// at roughly one ski width. Half the rise above the higher-curvature chord
+// covers small crests. Cap it so a large drop cannot lift the whole mark.
+function grooveHeight(x: number, z: number, height: TerrainHeightFn): number {
+  const y = height(x, z);
+  const r = 0.5;
+  const chord = Math.min(
+    height(x - r, z - r) + height(x + r, z + r),
+    height(x - r, z + r) + height(x + r, z - r)
+  ) * 0.5;
+  return y + THREE.MathUtils.clamp((y - chord) * 0.5, SURFACE_LIFT, 0.10);
+}
+
+class Section extends SkiContacts {
+  born = 0;
+  distance = 0; // zero starts a new uninterrupted path
+  radius = 0;
+  leftPressure = 1;
+  rightPressure = 1;
+}
+
 export class SnowTrails {
-  scene: THREE.Scene;
-  count: number;
-  enabled: boolean;
-  getTerrainHeight: TerrainHeightFn | null;
-  mesh: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  readonly scene: THREE.Scene;
+  readonly count: number;
+  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  enabled = !prefersReducedMotion();
+  getTerrainHeight: TerrainHeightFn | null = null;
 
-  // Per-dab state (ring buffer). age >= life => inactive (scaled to 0).
-  private ages: Float32Array;
-  private lives: Float32Array;
-  private px: Float32Array;
-  private pz: Float32Array;
-  private py: Float32Array;
-  private quats: Float32Array; // per-dab orientation (x,y,z,w), pitched to the slope
-  private next: number;
-
-  private dummy: THREE.Object3D;
-  private quat: THREE.Quaternion;
-  // Scratch for building a slope-conforming orientation basis (no per-frame allocs).
-  private basis: THREE.Matrix4;
-  private vUp: THREE.Vector3;
-  private vFwd: THREE.Vector3;
-  private vRight: THREE.Vector3;
-
-  // Stamp cadence: distance accumulated since the last pair of dabs.
-  private lastX: number | null;
-  private lastZ: number | null;
-  private sinceStamp: number;
-  private readonly contacts = new SkiContacts();
+  private readonly rows: Section[];
+  private readonly positions: THREE.BufferAttribute;
+  private readonly profiles: THREE.BufferAttribute;
+  private readonly indices: THREE.BufferAttribute;
+  private first = 0;
+  private size = 0;
+  private clock = 0;
   private readonly previous = new SkiContacts();
+  private readonly contacts = new SkiContacts();
+  private lastX: number | null = null;
+  private lastZ = 0;
+  private lastRadius = 0;
+  private distance = 0;
+  private nextSample = 0;
+  private liveEnd = false;
 
   constructor(scene: THREE.Scene, count: number = POOL) {
     this.scene = scene;
     this.count = count;
-    this.enabled = !prefersReducedMotion();
-    this.getTerrainHeight = null;
-    this.next = 0;
-    this.lastX = null;
-    this.lastZ = null;
-    this.sinceStamp = 0;
-
-    this.ages = new Float32Array(count);
-    this.lives = new Float32Array(count);
-    this.px = new Float32Array(count);
-    this.py = new Float32Array(count);
-    this.pz = new Float32Array(count);
-    this.quats = new Float32Array(count * 4);
-    for (let i = 0; i < count; i++) this.ages[i] = Infinity; // start inactive
-
-    this.dummy = new THREE.Object3D();
-    this.quat = new THREE.Quaternion();
-    this.basis = new THREE.Matrix4();
-    this.vUp = new THREE.Vector3();
-    this.vFwd = new THREE.Vector3();
-    this.vRight = new THREE.Vector3();
-
-    // A flat quad lying in the XZ plane; the per-instance matrix scales/orients it.
-    const geometry = new THREE.PlaneGeometry(1, 1);
-    geometry.rotateX(-Math.PI / 2);
-    // Carved snow shows a faint cool shadow groove — translucent so the surface
-    // texture shows through, depthWrite off so overlapping dabs don't z-fight.
-    const material = new THREE.MeshStandardMaterial({
-      color: 0x97a9bf,
-      roughness: 1.0,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.6,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1
+    const capacity = Math.max(2, Math.floor(count / 2));
+    this.rows = Array.from({ length: capacity }, () => new Section());
+    this.positions = new THREE.BufferAttribute(new Float32Array(capacity * ROW_VERTICES * 3), 3);
+    this.profiles = new THREE.BufferAttribute(new Float32Array(capacity * ROW_VERTICES * 4), 4);
+    this.indices = new THREE.BufferAttribute(new Uint16Array(capacity * INDICES_PER_PAIR), 1);
+    this.mesh = withPrivateThreeRandom(() => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', this.positions.setUsage(THREE.DynamicDrawUsage));
+      geometry.setAttribute('profile', this.profiles.setUsage(THREE.DynamicDrawUsage));
+      geometry.setIndex(this.indices.setUsage(THREE.DynamicDrawUsage));
+      return new THREE.Mesh(geometry, grooveMaterial());
     });
-    this.mesh = new THREE.InstancedMesh(geometry, material, count);
-    this.mesh.frustumCulled = false; // trails follow the player; never cull the batch
-    this.mesh.renderOrder = 1;        // draw over the terrain
-    // Hide every instance until it is stamped.
-    for (let i = 0; i < count; i++) {
-      this.dummy.position.set(0, -10000, 0);
-      this.dummy.scale.set(0, 0, 0);
-      this.dummy.updateMatrix();
-      this.mesh.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.name = 'skiGrooves';
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 1;
+    this.reset();
     scene.add(this.mesh);
   }
 
@@ -189,189 +143,176 @@ export class SnowTrails {
     this.getTerrainHeight = fn;
   }
 
-  /**
-   * Drop one dab into the ring buffer at the given ski-groove position, pitched to
-   * the local terrain slope. A flat horizontal dab on the downhill run (terrain
-   * drops ~0.12+/unit) would sink one end below the snow and get depth-culled, so
-   * the track flickers (PR #181 codex review). Here the dab's up axis is set to the
-   * terrain normal (finite-difference of getTerrainHeight) and its length axis to
-   * the heading projected onto that slope, so the whole quad sits just above the
-   * surface and reads as a continuous groove.
-   */
-  private stampDab(x: number, z: number, heading: number): void {
-    const i = this.next;
-    this.next = (this.next + 1) % this.count;
-    const getH = this.getTerrainHeight;
-    const groundY = getH ? getH(x, z) : 0;
-    this.px[i] = x;
-    this.pz[i] = z;
-    this.py[i] = groundY + SURFACE_LIFT;
-
-    // Terrain normal from a central difference; identity (flat) when no sampler.
-    if (getH) {
-      const e = SLOPE_SAMPLE;
-      const nx = -(getH(x + e, z) - getH(x - e, z)) / (2 * e);
-      const nz = -(getH(x, z + e) - getH(x, z - e)) / (2 * e);
-      this.vUp.set(nx, 1, nz).normalize();
-    } else {
-      this.vUp.set(0, 1, 0);
-    }
-    // Heading direction (the dab's local +Z / length axis before conforming).
-    this.vFwd.set(Math.sin(heading), 0, Math.cos(heading));
-    // Orthonormal slope basis: right ⟂ up & heading, fwd back in the slope plane.
-    this.vRight.crossVectors(this.vUp, this.vFwd).normalize();
-    this.vFwd.crossVectors(this.vRight, this.vUp).normalize();
-    this.basis.makeBasis(this.vRight, this.vUp, this.vFwd);
-    this.quat.setFromRotationMatrix(this.basis);
-    this.quats[i * 4] = this.quat.x;
-    this.quats[i * 4 + 1] = this.quat.y;
-    this.quats[i * 4 + 2] = this.quat.z;
-    this.quats[i * 4 + 3] = this.quat.w;
-
-    this.ages[i] = 0;
-    this.lives[i] = TRAIL_LIFETIME;
+  private slot(i: number): number {
+    return (this.first + i) % this.rows.length;
   }
 
-  /**
-   * Advance one frame. Stamps a fresh pair of ski grooves once the snowman has
-   * travelled `STAMP_SPACING`, then ages every live dab so it fades (shrinks) as
-   * fresh snow covers it. No-op when airborne (skis aren't in the snow), disabled,
-   * or before a terrain function is set.
-   */
+  private append(distance: number, t: number, dt: number, radius: number): void {
+    if (this.size === this.rows.length) {
+      this.first = this.slot(1);
+      this.size--;
+    }
+    const row = this.rows[this.slot(this.size++)]!;
+    row.left.lerpVectors(this.previous.left, this.contacts.left, t);
+    row.right.lerpVectors(this.previous.right, this.contacts.right, t);
+    row.radius = THREE.MathUtils.lerp(this.lastRadius, radius, t);
+    row.distance = distance;
+    row.born = this.clock - dt * (1 - t);
+  }
+
+  // Only the movable endpoint and its immediate neighbor need refitting as
+  // the path grows. Use the chord across the join for a single shared normal.
+  private project(i: number, side: 'left' | 'right', height: TerrainHeightFn): void {
+    const slot = this.slot(i);
+    const row = this.rows[slot]!;
+    const p = row[side];
+    const a = i > 0 && row.distance > 0 ? this.rows[this.slot(i - 1)]![side] : p;
+    const next = i + 1 < this.size ? this.rows[this.slot(i + 1)] : undefined;
+    const b = next ? next[side] : p;
+    // Round sudden steering/stance changes with a symmetric three-point
+    // filter. Ramp in the correction as the live partial span grows, so the
+    // contact stays pinned and the previous sample never jumps on insertion.
+    let cx = p.x, cz = p.z;
+    if (next && a !== p) {
+      const t = (next.distance - row.distance) / SPACING;
+      cx += 0.25 * ((a.x - p.x) * t + b.x - p.x);
+      cz += 0.25 * ((a.z - p.z) * t + b.z - p.z);
+    }
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const nx = -dz / len, nz = dx / len;
+    // A sideways sweep brushes a wider, softer patch than a straight cut.
+    // Project travel onto the line between the actual rear contacts, so even
+    // a rapid pivot of just the inside ski can wash out its own groove.
+    const acrossX = row.right.x - row.left.x, acrossZ = row.right.z - row.left.z;
+    const slip = (nz * acrossX - nx * acrossZ) / (Math.hypot(acrossX, acrossZ) || 1);
+    const smear = THREE.MathUtils.smoothstep(Math.abs(slip), 0.18, 0.95);
+    const radius = row.radius * (1 + 0.8 * smear);
+    if (side === 'left') row.leftPressure = 1 - 0.82 * smear;
+    else row.rightPressure = 1 - 0.82 * smear;
+    const center = slot * ROW_VERTICES + (side === 'left' ? 1 : 4);
+    for (let j = -1; j <= 1; j++) {
+      const x = cx + j * radius * nx;
+      const z = cz + j * radius * nz;
+      this.positions.setXYZ(center + j, x, grooveHeight(x, z, height), z);
+      this.profiles.setXYZW(center + j, j, 1, nx, nz);
+    }
+  }
+
+  private extend(moved: number, dt: number, radius: number, height: TerrainHeightFn): void {
+    // Replace the sub-spacing endpoint on every frame. Only distance-spaced
+    // samples enter the history, even at high refresh rates or across a hitch.
+    if (this.liveEnd) this.size--;
+    const starting = this.nextSample === 0;
+    const end = this.distance + moved;
+    let added = 0;
+    while (this.nextSample <= end) {
+      this.append(this.nextSample, (this.nextSample - this.distance) / moved, dt, radius);
+      this.nextSample += SPACING;
+      added++;
+    }
+    this.liveEnd = end > this.nextSample - SPACING + 1e-6;
+    if (this.liveEnd) {
+      this.append(end, 1, dt, radius);
+      added++;
+    }
+    this.distance = end;
+    for (let i = Math.max(0, this.size - added - (starting ? 0 : 1)); i < this.size; i++) {
+      this.project(i, 'left', height);
+      this.project(i, 'right', height);
+    }
+    this.positions.needsUpdate = true;
+  }
+
+  // Share the entire cross section at each join. No overlap band, no cap
+  // between samples, and no connection across a jump or a ring wrap to old snow.
+  private draw(): void {
+    let index = 0;
+    const buffer = this.indices.array;
+    let end = 0;
+    for (let i = this.size - 1; i >= 0; i--) {
+      const slot = this.slot(i);
+      const row = this.rows[slot]!;
+      const vertex = slot * ROW_VERTICES;
+      if (i === this.size - 1 || this.rows[this.slot(i + 1)]!.distance === 0) end = row.distance;
+      const age = this.clock - row.born;
+      // Fast runs can fill the pool before a section ages out. Fade the
+      // last few rows of capacity too, keeping the oldest edge transparent.
+      const fade = THREE.MathUtils.smoothstep(this.rows.length - this.size + i, 0, 8)
+        * (1 - THREE.MathUtils.smoothstep(age, 0.75, LIFETIME))
+        * THREE.MathUtils.smoothstep(row.distance, 0, 1.2)
+        * THREE.MathUtils.smoothstep(end - row.distance, 0, 0.35);
+      for (let j = 0; j < ROW_VERTICES; j++) {
+        this.profiles.setY(vertex + j, fade * (j < 3 ? row.leftPressure : row.rightPressure));
+      }
+      if (!i || row.distance === 0) continue;
+      const previous = this.slot(i - 1) * ROW_VERTICES;
+      for (let j = 0; j < ROW_VERTICES; j++) {
+        if (j === 2 || j === 5) continue;
+        const a = previous + j, b = vertex + j;
+        buffer[index++] = a;
+        buffer[index++] = a + 1;
+        buffer[index++] = b;
+        buffer[index++] = b;
+        buffer[index++] = a + 1;
+        buffer[index++] = b + 1;
+      }
+    }
+    this.mesh.visible = index > 0;
+    this.mesh.geometry.setDrawRange(0, index);
+    this.indices.needsUpdate = true;
+    this.profiles.needsUpdate = true;
+  }
+
+  /** Observe one displayed pose. Never join separate stretches of ground contact. */
   update(delta: number, snowman: SkiRider, isInAir: boolean): void {
-    if (!this.enabled) return;
-
-    const px = snowman.position.x;
-    const pz = snowman.position.z;
-
-    // Stamp new grooves only while grounded and moving.
-    if (!isInAir && this.getTerrainHeight) {
-      this.contacts.sample(snowman);
-      const { left, right } = this.contacts;
-      const { left: lastLeft, right: lastRight } = this.previous;
-      if (this.lastX === null || this.lastZ === null) {
-        this.lastX = px;
-        this.lastZ = pz;
-      } else {
-        const dx = px - this.lastX;
-        const dz = pz - this.lastZ;
-        const moved = Math.sqrt(dx * dx + dz * dz);
-        this.lastX = px;
-        this.lastZ = pz;
-        if (moved > 0 && moved / Math.max(delta, 1e-3) > MIN_SPEED) {
-          // Lay each missed stamp ALONG the segment travelled this frame, not all at
-          // the current position. A fast or hitchy frame (or the capped 0.1s delta)
-          // can cover several `STAMP_SPACING`s at once; stamping them all at `px/pz`
-          // stacked a clump of dabs under the snowman and left the crossed segment
-          // untracked (grooves became blobs + gaps). `sinceStamp` carries the residual
-          // distance across frames so spacing stays even. (codex review, #181.)
-          // First stamp completes the spacing left over from the previous frame.
-          let dist = STAMP_SPACING - this.sinceStamp;
-          if (dist > moved) {
-            this.sinceStamp += moved;
-          } else {
-            let lastDist = 0;
-            // Match each actual contact path through a change of stance or
-            // heading. Root travel alone clocks the stamps, so a stationary
-            // wedge cannot lay fresh tracks.
-            const leftYaw = Math.atan2(left.x - lastLeft.x, left.z - lastLeft.z);
-            const rightYaw = Math.atan2(right.x - lastRight.x, right.z - lastRight.z);
-            while (dist <= moved) {
-              const t = dist / moved;
-              this.stampDab(THREE.MathUtils.lerp(lastLeft.x, left.x, t),
-                THREE.MathUtils.lerp(lastLeft.z, left.z, t), leftYaw);
-              this.stampDab(THREE.MathUtils.lerp(lastRight.x, right.x, t),
-                THREE.MathUtils.lerp(lastRight.z, right.z, t), rightYaw);
-              lastDist = dist;
-              dist += STAMP_SPACING;
-            }
-            this.sinceStamp = moved - lastDist;
-          }
-        } else {
-          // Creeping/stopped: accumulate travel (capped) but don't lay grooves at a
-          // crawl, and don't let a backlog build up that would dump on the next glide.
-          this.sinceStamp = Math.min(this.sinceStamp + moved, STAMP_SPACING);
-        }
-      }
-      lastLeft.copy(left);
-      lastRight.copy(right);
+    if (!this.enabled) {
+      if (this.size || this.lastX !== null) this.reset();
+      return;
+    }
+    this.clock += delta;
+    while (this.size && this.clock - this.rows[this.first]!.born >= LIFETIME) {
+      this.first = this.slot(1);
+      this.size--;
+    }
+    const { x, z } = snowman.position;
+    const height = this.getTerrainHeight;
+    const grounded = !isInAir && height && Number.isFinite(x) && Number.isFinite(z);
+    const moved = this.lastX === null ? 0 : Math.hypot(x - this.lastX, z - this.lastZ);
+    const radius = grooveRadius(snowman);
+    if (grounded) this.contacts.sample(snowman);
+    if (grounded && moved > MIN_SPEED * Math.max(delta, 1e-3) && moved <= MAX_FRAME_TRAVEL && delta < LIFETIME) {
+      this.extend(moved, delta, radius, height);
     } else {
-      // The first grounded sample after a jump starts a new contact path.
-      this.lastX = this.lastZ = null;
-      this.sinceStamp = 0;
+      this.distance = this.nextSample = 0;
+      this.liveEnd = false;
     }
-
-    // Age + re-stamp the instance matrices (fade by shrinking the groove).
-    let anyActive = false;
-    for (let i = 0; i < this.count; i++) {
-      const age = this.ages[i]!;
-      if (!isFinite(age) || age >= this.lives[i]!) continue;
-      const next = age + delta;
-      this.ages[i] = next;
-      if (next >= this.lives[i]!) {
-        // Expired: hide it.
-        this.dummy.position.set(0, -10000, 0);
-        this.dummy.scale.set(0, 0, 0);
-        this.dummy.updateMatrix();
-        this.mesh.setMatrixAt(i, this.dummy.matrix);
-        this.ages[i] = Infinity;
-        continue;
-      }
-      anyActive = true;
-      const fade = 1 - next / this.lives[i]!; // 1 fresh -> 0 covered
-      this.dummy.position.set(this.px[i]!, this.py[i]!, this.pz[i]!);
-      this.dummy.quaternion.set(
-        this.quats[i * 4]!, this.quats[i * 4 + 1]!, this.quats[i * 4 + 2]!, this.quats[i * 4 + 3]!
-      );
-      // Groove narrows as it fills in; length holds so it reads as a track, not a dot.
-      this.dummy.scale.set(DAB_WIDTH * (0.35 + 0.65 * fade), 1, DAB_LENGTH);
-      this.dummy.updateMatrix();
-      this.mesh.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
-    // Fade the whole batch out near the end too, for a softer disappearance.
-    this.mesh.visible = anyActive;
+    this.lastX = grounded ? x : null;
+    this.lastZ = z;
+    this.lastRadius = radius;
+    this.previous.left.copy(this.contacts.left);
+    this.previous.right.copy(this.contacts.right);
+    this.draw();
   }
 
-  /** Clear all trails (called on reset/restart). */
+  /** Clear the strips and their distance anchors, retaining the GPU buffers. */
   reset(): void {
-    for (let i = 0; i < this.count; i++) {
-      this.ages[i] = Infinity;
-      this.dummy.position.set(0, -10000, 0);
-      this.dummy.scale.set(0, 0, 0);
-      this.dummy.updateMatrix();
-      this.mesh.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.mesh.instanceMatrix.needsUpdate = true;
+    this.first = this.size = this.clock = 0;
     this.lastX = null;
-    this.lastZ = null;
-    this.sinceStamp = 0;
-    this.next = 0;
+    this.distance = this.nextSample = 0;
+    this.liveEnd = false;
+    this.mesh.geometry.setDrawRange(0, 0);
+    this.mesh.visible = false;
   }
 
-  /**
-   * Free the GPU resources this system owns and detach it from the scene. The
-   * trail pool is an app-lifetime singleton during normal play (allocated once,
-   * reused for the page's life — `reset()` only zeroes the instance matrices), so
-   * this is called ONLY from the teardown path (`disposeGame`) / dev-HMR, never on
-   * a run reset. Mirrors {@link AvalancheSystem.dispose}: the InstancedMesh's
-   * geometry + material are the disposable GPU handles; the typed-array ring
-   * buffers are plain JS and are reclaimed with the instance. Idempotent — THREE's
-   * `dispose()` tolerates a second call, and `scene.remove` of an absent child is a
-   * no-op.
-   */
   dispose(): void {
     this.scene.remove(this.mesh);
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }
 
-  /** Number of currently-live dabs (used by tests). */
+  /** Number of live segments across both grooves. */
   activeCount(): number {
-    let n = 0;
-    for (let i = 0; i < this.count; i++) {
-      if (isFinite(this.ages[i]!) && this.ages[i]! < this.lives[i]!) n++;
-    }
-    return n;
+    return 2 * this.mesh.geometry.drawRange.count / INDICES_PER_PAIR;
   }
 }
