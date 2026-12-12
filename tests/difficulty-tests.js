@@ -95,7 +95,7 @@ function maxTrajDiff(a, b) {
   check('four tiers in easy->hard order (bunny, blue, black, expert)',
     ids.length === 4 && ids[0] === 'bunny' && ids[1] === 'blue' && ids[2] === 'black'
     && ids[3] === 'expert');
-  check('default tier is blue (the classic game)', D.DEFAULT_DIFFICULTY === 'blue');
+  check('classic physics and score APIs still default to Blue', D.DEFAULT_DIFFICULTY === 'blue');
   // Picker copy must not promise mechanics that aren't wired yet (labels-only stage):
   // no "avalanche"/"steep"/"dense" until the per-tier tuning PR makes them true.
   check('blurbs avoid promising unshipped mechanics',
@@ -126,37 +126,54 @@ function maxTrajDiff(a, b) {
     };
   };
   const store = fakeStorage();
-  check('readStoredDifficulty defaults to blue on an empty store',
-    D.readStoredDifficulty(store) === 'blue');
-  D.storeDifficulty('black', store);
-  check('storeDifficulty round-trips through readStoredDifficulty',
-    D.readStoredDifficulty(store) === 'black'
-    && store.getItem(D.DIFFICULTY_STORAGE_KEY) === 'black');
+  check('a new player starts on Bunny without creating a preference',
+    D.readStoredDifficulty(store) === 'bunny' && store.length === 0);
+  const PV = (await import('../src/run-context.ts')).PHYSICS_VERSION;
+  for (const key of [D.legacyBestTimeKey('blue'), `snowgliderBestTime_v${PV - 1}`, D.localBestTimeKey('blue')]) {
+    store.clear();
+    store.setItem(key, '26.7');
+    check(`a prior Blue finish under ${key} keeps Blue without migrating the score`,
+      D.readStoredDifficulty(store) === 'blue' && store.length === 1 && store.getItem(key) === '26.7');
+  }
+  for (const invalid of ['NaN', 'Infinity', '0.1', '9999']) {
+    store.setItem(D.localBestTimeKey('blue'), invalid);
+    check(`invalid Blue time ${invalid} does not change the welcome tier`, D.readStoredDifficulty(store) === 'bunny');
+  }
+  store.setItem(D.localBestTimeKey('blue'), '26.7');
+  for (const tier of ids) {
+    D.storeDifficulty(tier, store);
+    check(`returning players keep their saved ${tier} choice`,
+      D.readStoredDifficulty(store) === tier && store.getItem(D.DIFFICULTY_STORAGE_KEY) === tier);
+  }
+  store.clear();
   store.setItem(D.DIFFICULTY_STORAGE_KEY, 'rainbow');
-  check('readStoredDifficulty falls back to blue on a junk stored value',
-    D.readStoredDifficulty(store) === 'blue');
+  check('readStoredDifficulty falls back to Bunny on a junk stored value',
+    D.readStoredDifficulty(store) === 'bunny');
   check('read/store are no-throw when storage is null (Node / private mode)',
-    D.readStoredDifficulty(null) === 'blue' && (D.storeDifficulty('black', null), true));
+    D.readStoredDifficulty(null) === 'bunny' && (D.storeDifficulty('black', null), true));
+  const blocked = { ...fakeStorage(), getItem() { throw new Error('storage disabled'); } };
+  check('a blocked preference read offers Bunny and still allows a live choice',
+    D.readStoredDifficulty(blocked) === 'bunny' && D.resolveActiveDifficulty('expert', blocked) === 'expert');
 
   // resolveActiveDifficulty prefers a valid live pick, else storage, else default.
   const stored = fakeStorage();
-  stored.setItem(D.DIFFICULTY_STORAGE_KEY, 'bunny');
+  stored.setItem(D.DIFFICULTY_STORAGE_KEY, 'blue');
   check('resolveActiveDifficulty uses a valid live pick over storage',
     D.resolveActiveDifficulty('black', stored) === 'black');
   check('resolveActiveDifficulty falls back to storage when the live pick is junk',
-    D.resolveActiveDifficulty(undefined, stored) === 'bunny'
-    && D.resolveActiveDifficulty('rainbow', stored) === 'bunny');
-  check('resolveActiveDifficulty falls back to default with no pick + no storage',
-    D.resolveActiveDifficulty(undefined, null) === 'blue');
+    D.resolveActiveDifficulty(undefined, stored) === 'blue'
+    && D.resolveActiveDifficulty('rainbow', stored) === 'blue');
+  check('resolveActiveDifficulty falls back to Bunny with no pick + no storage',
+    D.resolveActiveDifficulty(undefined, null) === 'bunny');
 
   // runTierNeedsRebuild: the scene (corridor/gates/obstacles/avalanche) is baked from the
   // built tier, so a run needs a rebuild exactly when its tier differs — except for the
-  // legacy in-page test harness, which must stay on one navigation-free path.
+  // legacy in-page test harness, which must keep the same scene.
   check('runTierNeedsRebuild: same tier needs no rebuild',
     D.runTierNeedsRebuild('black', 'black', false) === false);
   check('runTierNeedsRebuild: a different tier needs a rebuild',
     D.runTierNeedsRebuild('black', 'blue', false) === true);
-  check('runTierNeedsRebuild: legacy in-page suites suppress navigation',
+  check('runTierNeedsRebuild: legacy in-page suites suppress rebuilds',
     D.runTierNeedsRebuild('black', 'blue', true) === false
     && D.runTierNeedsRebuild('black', 'black', true) === false);
 
@@ -314,7 +331,6 @@ function maxTrajDiff(a, b) {
   console.log('--- Per-tier scoring storage names (Blue == original, zero migration) ---');
   // The ACTIVE key is namespaced by physics/world version (#403 review); the
   // legacy unversioned key is retained read-only as the historical record.
-  const PV = (await import('../src/run-context.ts')).PHYSICS_VERSION;
   check('localBestTimeKey: versioned base; Blue un-suffixed within it; others suffixed',
     D.localBestTimeKey('blue') === `snowgliderBestTime_v${PV}`
     && D.localBestTimeKey('bunny') === `snowgliderBestTime_v${PV}_bunny`

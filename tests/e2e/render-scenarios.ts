@@ -72,6 +72,8 @@ export async function prepareRenderScenario(page: Page): Promise<string[]> {
     }
     Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => false });
     localStorage.setItem('snowgliderMuted', 'true');
+    // The reference scenes include Blue's jumps and avalanche.
+    localStorage.setItem('snowgliderDifficulty', 'blue');
     let seed = 0x9e3779b9;
     Math.random = () => {
       seed = (seed + 0x6d2b79f5) | 0;

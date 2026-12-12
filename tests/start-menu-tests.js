@@ -198,11 +198,13 @@ async function main() {
   const options = picker.querySelectorAll('.difficulty-option');
   check('picker builds one option per tier (4)', options.length === 4);
   check('exposes getSelectedDifficulty', typeof SM.getSelectedDifficulty === 'function');
-  check('default selection is blue (the classic game)',
-    SM.getSelectedDifficulty() === 'blue');
-  const blueOpt = picker.querySelector('[data-difficulty="blue"]');
-  check('default blue option is marked selected + aria-checked',
-    blueOpt.classList.contains('selected') && blueOpt.getAttribute('aria-checked') === 'true');
+  check('first visit selects Bunny without overwriting preferences',
+    SM.getSelectedDifficulty() === 'bunny' && window.localStorage.getItem('snowgliderDifficulty') === null);
+  const bunnyOpt = picker.querySelector('[data-difficulty="bunny"]');
+  check('default Bunny option is marked selected + aria-checked',
+    bunnyOpt.classList.contains('selected') && bunnyOpt.getAttribute('aria-checked') === 'true');
+  check('the first Daily Mountain invitation matches the selected Bunny tier',
+    new URL(document.querySelector('#dailyMountainLink').getAttribute('href')).searchParams.get('level') === 'bunny');
   check('options render the config labels (◆ Black present)',
     /◆ Black/.test(picker.textContent));
 
@@ -211,8 +213,8 @@ async function main() {
   check('clicking Black updates the live selection', SM.getSelectedDifficulty() === 'black');
   check('clicking Black persists to localStorage',
     window.localStorage.getItem('snowgliderDifficulty') === 'black');
-  check('clicking Black moves the selected highlight (blue deselected)',
-    blackOpt.classList.contains('selected') && !blueOpt.classList.contains('selected'));
+  check('clicking Black moves the selected highlight (Bunny deselected)',
+    blackOpt.classList.contains('selected') && !bunnyOpt.classList.contains('selected'));
 
   // Roving-tabindex arrow keys: only the selected option is tabbable, and arrows
   // move + select the prev/next tier so keyboard-only players can reach all four.
@@ -238,7 +240,7 @@ async function main() {
   check('rebuilt picker pre-selects the remembered tier (black)',
     SM.getSelectedDifficulty() === 'black'
     && document.querySelector('[data-difficulty="black"]').classList.contains('selected'));
-  // Reset to blue so the rest of the suite runs from the default.
+  // The remaining leaderboard checks use a returning Blue player.
   window.localStorage.setItem('snowgliderDifficulty', 'blue');
   SM.buildDifficultyPicker();
 

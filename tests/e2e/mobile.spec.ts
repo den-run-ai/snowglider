@@ -45,7 +45,22 @@ test.describe('mobile touch', () => {
     await expect(page.getByRole('button', { name: 'Orbit left (Q)', exact: true })).toHaveCount(0);
   });
 
-  test('touch regions drive the shared controls state', async ({ page }) => {
+  test('a first Bunny run shows only steering, tuck and brake pads and ignores center taps', async ({ page }) => {
+    await gotoGame(page);
+    await startGame(page);
+    await expect(page.locator('#levelValue')).toContainText('Bunny');
+    await expect(page.locator('.touch-jump')).toBeHidden();
+    for (const name of ['left', 'right', 'up', 'down']) {
+      await expect(page.locator(`.touch-${name}`)).toBeVisible();
+    }
+    const { width, height } = page.viewportSize()!;
+    await dispatchTouch(page, 'touchstart', width / 2, height / 2);
+    expect((await getControls(page))?.jump).toBe(false);
+    await dispatchTouch(page, 'touchend', width / 2, height / 2);
+  });
+
+  test('Blue touch regions drive the shared controls state', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('snowgliderDifficulty', 'blue'));
     await gotoGame(page);
     await startGame(page);
 
@@ -97,7 +112,8 @@ test.describe('mobile touch', () => {
     expect(await getControls(page)).toEqual(neutral);
   });
 
-  test('mobile renders the canvas and labeled touch affordances by default (regression)', async ({ page }) => {
+  test('mobile renders the canvas and all five Blue touch affordances (regression)', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('snowgliderDifficulty', 'blue'));
     await gotoGame(page);
     await startGame(page);
 
