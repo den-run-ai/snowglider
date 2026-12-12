@@ -48,8 +48,8 @@ registerRoute(
   new CacheFirst({ cacheName: `${CACHE_PREFIX}-audio` })
 );
 
-// --- EZ-Tree evergreen chunk (~4 MB, lazy, players only): NOT precached (would bloat
-// the install and exceed workbox's per-file ceiling). Runtime CacheFirst so it works
+// --- EZ-Tree evergreen chunk (lazy, players only). Keep the optional sprite
+// out of the shell install. Runtime CacheFirst so the detailed forest works
 // offline after one online load; without it the forest falls back to the stylized cone
 // trees, so gameplay is unaffected. Scoped to the same-origin hashed chunk.
 registerRoute(

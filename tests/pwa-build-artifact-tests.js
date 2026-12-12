@@ -10,6 +10,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { gzipSync } = require('node:zlib');
 
 let pass = 0;
 let fail = 0;
@@ -55,6 +56,20 @@ check('precaches the icon', urls.some((u) => u.includes('icons/') && u.endsWith(
 
 // The large ez-tree chunk is runtime-cached, NOT precached.
 check('does NOT precache the ez-tree chunk (runtime-cached)', !urls.some((u) => u.includes('ez-tree')));
+
+// The chunk name is also the worker route. Keep the original needle sprite
+// inside that single offline-cacheable response and bound cellular cost.
+const assets = path.join(root, 'dist', 'assets');
+const forest = fs.readdirSync(assets).filter((name) => /^ez-tree.*\.js$/.test(name));
+check('one lazy chunk matches the EZ-Tree runtime route', forest.length === 1);
+if (forest.length === 1) {
+  const code = fs.readFileSync(path.join(assets, forest[0]), 'utf8');
+  const sprite = fs.readFileSync(path.join(root,
+    'node_modules/@dgreenheck/ez-tree/src/lib/assets/leaves/pine_color.png'), 'base64');
+  check('retains the full pine needle sprite', code.includes('data:image/png;base64,' + sprite));
+  const bytes = gzipSync(code).byteLength;
+  check(`compressed EZ-Tree chunk fits 350 KiB (${bytes} bytes)`, bytes <= 350 * 1024);
+}
 
 // The raw worker TypeScript must not ship in the copied source tree.
 check('no raw dist/src/pwa/sw.ts in the artifact', !fs.existsSync(path.join(root, 'dist', 'src', 'pwa', 'sw.ts')));

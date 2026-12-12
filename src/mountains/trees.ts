@@ -824,7 +824,7 @@ function pickColorIndex(paletteLength: number): number {
 // needle cards); this section renders them with the SAME pipeline as the stylized
 // forest: InstancedMesh per archetype part, per-instance palette tint, procedural
 // bark maps, wind sway with matching shadow-depth materials, and instanced snow.
-// The archetype chunk loads lazily (it is ~4 MB of embedded textures), so the
+// The pine-only archetype chunk loads lazily, so the
 // visual forest is appended asynchronously a moment after addTrees returns —
 // collision (`treePositions`) is computed synchronously either way and never waits,
 // but the physics loop holds tree collision off (treeCollidersReady) until the
@@ -1083,8 +1083,8 @@ function buildFallbackForest(scene: THREE.Scene, placements: EzPlacement[]): voi
 }
 
 // A fallback forest is a downgrade the session should recover from (issue #282
-// follow-up, "EZ trees missing on mobile"): the ~4 MB archetype chunk routinely
-// outlives the 6s run-start hold on a slow cellular first visit, and a transient
+// follow-up, "EZ trees missing on mobile"): the lazy archetype chunk can
+// outlive the 6s run-start hold on a slow cellular first visit, and a transient
 // fetch error must not commit the player to cone trees until the next full reload.
 // After every fallback build the session keeps listening: as soon as an archetype
 // (re)load succeeds, the tagged stylized stand is swapped in place for the EZ

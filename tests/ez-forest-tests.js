@@ -125,7 +125,27 @@ async function main() {
     // private-stream swap must not span the fetch await, or every concurrent game
     // caller would read a deterministic sequence — see loadEzTreeModule). The
     // neutrality contract covers GENERATION, which is what re-runs in the game.
-    await EzForest.ensureEzArchetypes();
+    // Vite retains only the full pine sprite. Check what the actual recipes
+    // sample against the unmodified dependency, so a new species cannot
+    // silently turn into transparent cards in the optimized browser build.
+    const pine = 'data:image/png;base64,' + require('node:fs').readFileSync(
+      require('node:path').join(__dirname, '../node_modules/@dgreenheck/ez-tree/src/lib/assets/leaves/pine_color.png'),
+      'base64');
+    const loader = THREE.TextureLoader.prototype;
+    const load = loader.load;
+    const pineMaps = new Set();
+    loader.load = function(url, ...rest) {
+      const texture = load.call(this, url, ...rest);
+      if (url === pine) pineMaps.add(texture);
+      return texture;
+    };
+    try {
+      const builds = await EzForest.ensureEzArchetypes();
+      assert(builds.length > 0 && builds.every(a => pineMaps.has(a.leafMap)),
+        'every near and far recipe uses the pine needle sprite kept by Vite');
+    } finally {
+      loader.load = load;
+    }
     EzForest.resetEzForest();
 
     const seeded = mulberry(42);

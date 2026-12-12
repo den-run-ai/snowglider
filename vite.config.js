@@ -27,6 +27,42 @@ function injectBuildId() {
   };
 }
 
+// ez-tree 1.1.0 eagerly embeds 20 images in its ESM entry. SnowGlider keeps
+// only the pine needle sprite. Bark is procedural and every recipe is a pine.
+// Retain the texture objects (including their THREE UUID draws) by replacing
+// the unused bytes with one transparent pixel. Match the retained PNG by
+// content, never by minified variable name, size, or order in the bundle.
+// This load hook leaves the installed package and its generator untouched.
+/** @returns {import('vite').Plugin} */
+function pineOnlyTextures() {
+  const transparent = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  return {
+    name: 'pine-only-textures',
+    enforce: 'pre',
+    async load(id) {
+      const [entry] = id.split('?');
+      if (!entry.endsWith('/@dgreenheck/ez-tree/build/ez-tree.es.js')) return null;
+      const sprite = path.resolve(path.dirname(entry), '../src/lib/assets/leaves/pine_color.png');
+      const pine = 'data:image/png;base64,' + await readFile(sprite, 'base64');
+      const source = await readFile(entry, 'utf8');
+      let retained = 0;
+      let discarded = 0;
+      const code = source.replace(/data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+/g, (uri) => {
+        if (uri === pine) {
+          retained++;
+          return uri;
+        }
+        discarded++;
+        return transparent;
+      });
+      if (retained !== 1 || discarded !== 19) {
+        throw new Error('Unexpected ez-tree texture inventory. Recheck the pine-only adapter.');
+      }
+      return code;
+    }
+  };
+}
+
 function copyStaticAppFiles() {
   const entries = [
     ['src', 'src'],
@@ -169,6 +205,8 @@ async function rewriteCopiedThreeImports(dir) {
 
 export default defineConfig({
   base: '/',
+  // In dev, let the same load hook see the package before any prebundling.
+  optimizeDeps: { exclude: ['@dgreenheck/ez-tree'] },
   build: {
     outDir,
     sourcemap: true,
@@ -185,6 +223,7 @@ export default defineConfig({
   },
   plugins: [
     injectBuildId(),
+    pineOnlyTextures(),
     // PWA service worker (issue #358, PR 3). `injectManifest` lets us hand-author the
     // routing in src/pwa/sw.ts (rather than generateSW) — REQUIRED here because dist/
     // also carries the copied src/, tests/, node_modules/three, auth.html and a large
@@ -205,11 +244,8 @@ export default defineConfig({
       injectRegister: false,
       injectManifest: {
         globPatterns: ['index.html', 'manifest.webmanifest', 'assets/*.js', 'assets/*.css', 'icons/*.svg'],
-        // The ez-tree evergreen chunk is a ~4 MB lazy import (players only). Precaching
-        // it would bloat the install and blow workbox's 2 MiB per-file ceiling; sw.ts
-        // runtime-caches it (CacheFirst) instead, so it works offline after one online
-        // load and otherwise falls back to the stylized cone trees — the SHELL precache
-        // stays small (index + the core hashed chunk + css + manifest + icon).
+        // Keep the pine-only chunk lazy. sw.ts caches it (CacheFirst) after
+        // the first online visit. Cone trees cover an offline first run.
         globIgnores: [
           '**/*.map',
           'assets/**/*.mp3',

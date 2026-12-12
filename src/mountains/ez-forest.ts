@@ -12,7 +12,8 @@
 // Why the loading looks the way it does:
 //   - The published ez-tree build eagerly loads its bark/needle textures (base64
 //     data URIs) with THREE.TextureLoader AT IMPORT TIME, which both crashes
-//     headless Node (`document is not defined`) and weighs ~4 MB. So the package is
+//     headless Node (`document is not defined`) and weighs ~4 MB upstream. Vite
+//     retains only the pine sprite at full size (~430 KB chunk). The package is
 //     loaded via a LAZY dynamic import — the chunk is only ever fetched when the
 //     flag is on — and headless runs install a tiny document shim around the import
 //     (TextureLoader only needs createElementNS to mint <img> stubs; the textures
@@ -248,7 +249,7 @@ function asEzTreeModule(mod: unknown): EzTreeModule {
 }
 
 // Memoized module + archetypes. The import promise is shared so concurrent callers
-// (re-inits racing the first build) never double-fetch the 4 MB chunk.
+// (re-inits racing the first build) never double-fetch the lazy chunk.
 let ezModulePromise: Promise<EzTreeModule> | null = null;
 let archetypesPromise: Promise<EzArchetype[]> | null = null;
 let archetypesCache: EzArchetype[] | null = null;
@@ -271,7 +272,7 @@ export function __setEzModuleImporterForTests(importer: (() => Promise<unknown>)
  *  import-time texture table does mint ~20 THREE Texture uuids from the ambient
  *  Math.random, but holding the private-stream swap across the await would hand
  *  every concurrent caller (snowflake setup, snowman build — anything drawing
- *  randomness while the ~4 MB chunk fetches) the same deterministic xorshift
+ *  randomness while the lazy chunk fetches) the same deterministic xorshift
  *  sequence on every load. The seeded harnesses never reach this import (the flag
  *  is off headless), so the one-time import draws never land on an instrumented
  *  stream; per-archetype GENERATION, which re-runs after resets, stays
