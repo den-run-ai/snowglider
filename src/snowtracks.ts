@@ -21,7 +21,7 @@
 // (that is `SnowDepthField`'s job now). It still only carves fading grooves.
 //
 // Contract & safety:
-//  - Purely cosmetic. It only READS snowman.position and the injected terrain
+//  - Purely cosmetic. It only READS ski transforms and the injected terrain
 //    height; it never touches pos/velocity, the physics kernel, or the height
 //    field, so the determinism/physics-invariant harness is unaffected (the trails
 //    aren't even on the grounded path — they run from the main loop, gated on
@@ -37,6 +37,7 @@
 // separately as `SnowDepthField` (#246); this overlay stays the transient fresh-cut layer.
 // The stamping cadence and lifetime live behind named constants below.
 import * as THREE from 'three';
+import type { SnowmanUserData } from './snowman/user-data.js';
 
 /** Minimal positional shape (accepts a THREE.Vector3 or a plain literal). */
 export interface Vec3Like {
@@ -56,10 +57,41 @@ const TRAIL_LIFETIME = 4.0;       // seconds for a fresh-cut groove to fade (#24
                                   // so this overlay is just the crisp fresh-cut cue). Tunable.
 const DAB_WIDTH = 0.55;           // cross-track width of one ski groove
 const DAB_LENGTH = 2.2;           // along-track length of one dab
-const SKI_HALF_GAUGE = 1.1;       // half the distance between the two ski grooves
+const SKI_HALF_GAUGE = 1.1;       // fallback for position-only callers
 const SURFACE_LIFT = 0.06;        // sit just above terrain to avoid z-fighting
 const SLOPE_SAMPLE = 0.5;         // central-difference eps for the terrain normal
 const MIN_SPEED = 1.2;            // don't stamp when essentially stopped
+
+interface SkiRider {
+  position: Vec3Like;
+  rotation: { y: number };
+  userData?: Pick<SnowmanUserData, 'parts'>;
+}
+
+/** Sample the rear running bases where packed snow and spray leave the skis.
+ * The arm origin is at the binding. Its flat rear section is 1.7 units back
+ * and the base is 0.07 below the centerline (snowman/ski.ts). localToWorld
+ * updates just the two parent chains, even before Three's render traversal. */
+export class SkiContacts {
+  readonly left = new THREE.Vector3();
+  readonly right = new THREE.Vector3();
+
+  sample(rider: SkiRider): boolean {
+    const parts = rider.userData?.parts;
+    const left = parts?.leftSkiTail, right = parts?.rightSkiTail;
+    if (left instanceof THREE.Object3D && right instanceof THREE.Object3D) {
+      left.localToWorld(this.left.set(0, -0.07, -1.7));
+      right.localToWorld(this.right.set(0, -0.07, -1.7));
+      return true;
+    }
+    const { x, y, z } = rider.position;
+    const offX = Math.cos(rider.rotation.y) * SKI_HALF_GAUGE;
+    const offZ = -Math.sin(rider.rotation.y) * SKI_HALF_GAUGE;
+    this.left.set(x - offX, y, z - offZ);
+    this.right.set(x + offX, y, z + offZ);
+    return false;
+  }
+}
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' &&
@@ -95,6 +127,8 @@ export class SnowTrails {
   private lastX: number | null;
   private lastZ: number | null;
   private sinceStamp: number;
+  private readonly contacts = new SkiContacts();
+  private readonly previous = new SkiContacts();
 
   constructor(scene: THREE.Scene, count: number = POOL) {
     this.scene = scene;
@@ -204,15 +238,17 @@ export class SnowTrails {
    * fresh snow covers it. No-op when airborne (skis aren't in the snow), disabled,
    * or before a terrain function is set.
    */
-  update(delta: number, snowman: { position: Vec3Like; rotation: { y: number } }, isInAir: boolean): void {
+  update(delta: number, snowman: SkiRider, isInAir: boolean): void {
     if (!this.enabled) return;
 
     const px = snowman.position.x;
     const pz = snowman.position.z;
-    const heading = snowman.rotation.y;
 
     // Stamp new grooves only while grounded and moving.
     if (!isInAir && this.getTerrainHeight) {
+      this.contacts.sample(snowman);
+      const { left, right } = this.contacts;
+      const { left: lastLeft, right: lastRight } = this.previous;
       if (this.lastX === null || this.lastZ === null) {
         this.lastX = px;
         this.lastZ = pz;
@@ -220,8 +256,6 @@ export class SnowTrails {
         const dx = px - this.lastX;
         const dz = pz - this.lastZ;
         const moved = Math.sqrt(dx * dx + dz * dz);
-        const prevX = this.lastX;
-        const prevZ = this.lastZ;
         this.lastX = px;
         this.lastZ = pz;
         if (moved > 0 && moved / Math.max(delta, 1e-3) > MIN_SPEED) {
@@ -231,26 +265,23 @@ export class SnowTrails {
           // stacked a clump of dabs under the snowman and left the crossed segment
           // untracked (grooves became blobs + gaps). `sinceStamp` carries the residual
           // distance across frames so spacing stays even. (codex review, #181.)
-          const inv = 1 / moved;
-          const ux = dx * inv;
-          const uz = dz * inv;
-          // Two grooves, offset left/right of travel by the ski gauge.
-          const sin = Math.sin(heading);
-          const cos = Math.cos(heading);
-          // Lateral (cross-track) offset = perpendicular to heading in XZ.
-          const offX = cos * SKI_HALF_GAUGE;
-          const offZ = -sin * SKI_HALF_GAUGE;
           // First stamp completes the spacing left over from the previous frame.
           let dist = STAMP_SPACING - this.sinceStamp;
           if (dist > moved) {
             this.sinceStamp += moved;
           } else {
             let lastDist = 0;
+            // Match each actual contact path through a change of stance or
+            // heading. Root travel alone clocks the stamps, so a stationary
+            // wedge cannot lay fresh tracks.
+            const leftYaw = Math.atan2(left.x - lastLeft.x, left.z - lastLeft.z);
+            const rightYaw = Math.atan2(right.x - lastRight.x, right.z - lastRight.z);
             while (dist <= moved) {
-              const sx = prevX + ux * dist;
-              const sz = prevZ + uz * dist;
-              this.stampDab(sx + offX, sz + offZ, heading);
-              this.stampDab(sx - offX, sz - offZ, heading);
+              const t = dist / moved;
+              this.stampDab(THREE.MathUtils.lerp(lastLeft.x, left.x, t),
+                THREE.MathUtils.lerp(lastLeft.z, left.z, t), leftYaw);
+              this.stampDab(THREE.MathUtils.lerp(lastRight.x, right.x, t),
+                THREE.MathUtils.lerp(lastRight.z, right.z, t), rightYaw);
               lastDist = dist;
               dist += STAMP_SPACING;
             }
@@ -262,11 +293,12 @@ export class SnowTrails {
           this.sinceStamp = Math.min(this.sinceStamp + moved, STAMP_SPACING);
         }
       }
+      lastLeft.copy(left);
+      lastRight.copy(right);
     } else {
-      // Airborne / stopped: keep the cadence anchored to current position so we
-      // don't dump a burst of dabs on landing.
-      this.lastX = px;
-      this.lastZ = pz;
+      // The first grounded sample after a jump starts a new contact path.
+      this.lastX = this.lastZ = null;
+      this.sinceStamp = 0;
     }
 
     // Age + re-stamp the instance matrices (fade by shrinking the groove).
