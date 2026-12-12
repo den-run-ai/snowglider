@@ -8,6 +8,48 @@ import { VitePWA } from 'vite-plugin-pwa';
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const outDir = 'dist';
 
+// A waiting worker still serves the previous HTML + bundled game, while the
+// score scripts are network-only. Keep each shell's entire scoring graph at
+// stable URLs, including relative imports that an HTTP cache may retain.
+const scoreDir = 'scores-v5';
+
+function versionScoreScripts() {
+  return {
+    name: 'version-score-scripts',
+    apply: 'build',
+    transformIndexHtml(html) {
+      return html.replace(/src="src\/boot\/(local-auth|firebase-bootstrap)\.js"/g,
+        `src="${scoreDir}/boot/$1.js"`);
+    }
+  };
+}
+
+async function publishScoreScripts(distDir) {
+  const src = path.join(distDir, 'src');
+  const scores = path.join(distDir, scoreDir);
+  await mkdir(path.join(scores, 'boot'), { recursive: true });
+  const bootstrap = await readFile(path.join(src, 'boot/firebase-bootstrap.js'), 'utf8');
+  const authEntry = "authScript.src = 'src/auth.js'";
+  if (!bootstrap.includes(authEntry)) throw new Error('Review the score bootstrap entry path');
+  await writeFile(path.join(scores, 'boot/firebase-bootstrap.js'),
+    bootstrap.replace(authEntry, `authScript.src = '${scoreDir}/auth.js'`));
+  await cp(path.join(src, 'boot/local-auth.js'), path.join(scores, 'boot/local-auth.js'));
+  await copyModuleGraph(src, scores, 'auth.js');
+
+  // The old unversioned boot path serves the last deployed v4. Keep the standalone
+  // auth page and direct imports on the current version. The v4 and v5
+  // scorers share all keys, validators and floors except the version number.
+  // Never choose a version from a submitted time, run stamp or query string.
+  for (const name of ['run-context.js', 'boot/local-auth.js']) {
+    const file = path.join(src, name);
+    const code = await readFile(file, 'utf8');
+    const declaration = 'const PHYSICS_VERSION = 5;';
+    if (!code.includes(declaration)) throw new Error(`Review cached score compatibility for ${name}`);
+    await writeFile(file, code.replace(declaration,
+      `const PHYSICS_VERSION = typeof document !== 'undefined' && document.querySelector('script[src="src/boot/local-auth.js"]') ? 4 : 5;`));
+  }
+}
+
 // Replace the placeholder build-id meta in index.html with the actual build
 // timestamp, so the badge on the start screen can never go stale. Computed once
 // when the config is evaluated: build time for `vite build`, server-start time
@@ -107,7 +149,7 @@ function copyStaticAppFiles() {
       // the three build dir, never all of node_modules (issue #84).
       const threeBuildRel = path.join('node_modules', 'three', 'build');
       await mkdir(path.join(distDir, threeBuildRel), { recursive: true });
-      await copyThreeBuildGraph(
+      await copyModuleGraph(
         path.join(rootDir, threeBuildRel),
         path.join(distDir, threeBuildRel),
         'three.module.min.js'
@@ -116,6 +158,7 @@ function copyStaticAppFiles() {
       await transpileCopiedTypeScriptSources(path.join(distDir, 'src'));
       await rewriteCopiedThreeImports(path.join(distDir, 'src'));
       await rewriteCopiedThreeImports(path.join(distDir, 'tests'));
+      await publishScoreScripts(distDir);
     }
   };
 }
@@ -127,7 +170,7 @@ function copyStaticAppFiles() {
 // `?test=…` pages 404-ing the core chunk. Walking the local import graph copies
 // exactly the referenced sibling files (and survives any further split) without
 // pulling in unrelated build artifacts (webgpu/tsl/etc.).
-async function copyThreeBuildGraph(srcBuildDir, destBuildDir, entryFile) {
+async function copyModuleGraph(srcBuildDir, destBuildDir, entryFile) {
   const seen = new Set();
   const queue = [entryFile];
 
@@ -139,10 +182,14 @@ async function copyThreeBuildGraph(srcBuildDir, destBuildDir, entryFile) {
     seen.add(name);
 
     const source = await readFile(path.join(srcBuildDir, name), 'utf8');
+    await mkdir(path.dirname(path.join(destBuildDir, name)), { recursive: true });
     await writeFile(path.join(destBuildDir, name), source);
 
-    for (const match of source.matchAll(/(?:from|import)\s*['"]\.\/([\w.-]+)['"]/g)) {
-      queue.push(match[1]);
+    for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+      if (!fileName.startsWith('./') && !fileName.startsWith('../')) continue;
+      const child = path.normalize(path.join(path.dirname(name), fileName));
+      if (child.startsWith('..')) throw new Error(`Import outside module directory: ${child}`);
+      queue.push(child);
     }
   }
 }
@@ -223,6 +270,7 @@ export default defineConfig({
   },
   plugins: [
     injectBuildId(),
+    versionScoreScripts(),
     pineOnlyTextures(),
     // PWA service worker (issue #358, PR 3). `injectManifest` lets us hand-author the
     // routing in src/pwa/sw.ts (rather than generateSW) — REQUIRED here because dist/
