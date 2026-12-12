@@ -16,16 +16,21 @@ by each profile's own maximum: that incorrectly made a 0.1-unit steady breeze as
 strong as a gale. A zero gust range now reports zero gust. All tuning fields are
 finite and bounded before reaching shaders, particle integration or audio.
 
-The render loop advances `Wind` once, before scarf/snow/tree observers. The same
-sample drives every consumer; continuous audio updates after camera framing.
-Reset rewinds the field, tree sway, loads and scenery. Hidden-tab handling pauses
-the owning render loop. Wind stays outside the fixed-step gameplay solver.
+The flyover and gameplay call `advanceWeather(dt)` once per rendered frame.
+During the flyover this animates trees, snowfall and scenery while the skier
+and race clock wait. Finishing or skipping the flyover preserves that weather.
+During skiing the scarf and audio use the same sample, with audio updated after
+camera framing. A new run resets the field, tree sway, snow and scenery.
+Wind stays outside the fixed-step gameplay solver.
 
 ## Trees and shading
 
 The instanced forest keeps its existing EZ-Tree archetypes, placement, LOD and
-static collision arrays. Slow whole-tree bending and restrained needle flutter
-remain separate. Roots stay planted, motion uses normalized height and each tree
+static collision arrays. At the original 1.1 rad/s, most of the visible bend was
+a steady lean. A 2.85 rad/s wave and a smaller harmonic now move crowns past
+upright on the rebound. Fully loaded trees retain 80% of that motion.
+Peak lean of 1.17 units plus perpendicular flutter stays within the existing
+1.2-unit horizontal padding. Roots stay planted, motion uses normalized height and each tree
 has one phase derived from its root. This preserves the fix for the
 [#394 crumpled-pine regression](https://github.com/den-run-ai/snowglider/pull/394).
 
@@ -40,7 +45,9 @@ EZ branches and needles read the same snow load. Separately instanced snow shelv
 carry their host root's phase, so snow follows its branch instead of drifting to
 a different oscillation. Load shedding still changes only visual attributes and
 pooled powder, never colliders. Instancing, conservative wind bounds and shared
-materials remain in place; no new material families are required.
+materials remain in place. Ground collars have zero sway weight. The distant
+decorative trunks and crowns share a single instance transform buffer. Bending
+only its vertical axis preserves their roots and reuses the existing shaders.
 
 ## Snow, geometry and camera views
 
@@ -51,11 +58,19 @@ offset, replacing the old oscillating velocity that could overwhelm the shared
 wind. This preserves motion across 30/60/144 Hz and makes gust direction legible.
 
 The existing shared billboard batch projects fall/drift into the active camera
-plane and stretches crystals by at most 40%. Follow, Orbit, first-person and Drone
+plane. A short exposure scales with horizontal drift and caps the streak at
+2.2 times the crystal diameter. A vertical fall alone leaves the flake round.
+Follow, Orbit, first-person and Drone
 views therefore see the correct direction without camera-specific physics or
 shared-material rotation. Frustum bounds include that stretch. Normal blending,
 depth testing and the cool-white palette preserve snow readability against sky,
 terrain and dark trees. Reduced motion removes flutter, lateral drift and streaks.
+
+At reset, snow starts above the actual terrain with an initial wind velocity.
+Of the original 1,000 flakes, 220 smaller crystals now recycle around the
+skier. They fade at the boundary and near the lens. Twenty-four powder wisps
+from the existing batch pass across the route in two staggered layers.
+Moving the recycling boundaries leaves the particles in world space.
 
 Clouds and spindrift now integrate the actual vector rather than a hard-coded
 direction. Small overlapping tapered powder ribbons follow the terrain tangent,
@@ -99,6 +114,12 @@ camera-relative audio, private RNG, lifecycle and disposal. Real WebGL captures
 must opt into `?eztrees=1`, verify attached EZ branch meshes and exercise visible
 and depth shader variants. Before/after artifacts use the same world and camera;
 they are rendering fixtures, not a claim that an autonomous skier finished a run.
+
+The Chromium test in `tests/e2e/wind-motion.spec.ts` renders a single real EZ
+pine with a stationary camera. It measures the silhouette in pixels across
+half-second samples, checks that the crown reverses direction, bounds root
+movement and verifies stillness with reduced motion enabled. It uses the live
+render loop, so a frozen wind clock also fails this check.
 
 An offline audio preview renders the actual SFX graph through calm, gust, headwind,
 tailwind, forest, camera turn and mute segments, with peak/RMS/stereo checks. It

@@ -114,6 +114,7 @@ function makeCamera() {
     const cam = makeCamera();
     let completed = 0;
     let renders = 0;
+    let weatherTime = 0;
     /** @type {any} */
     let queued = null;
     let clock = 0;
@@ -127,7 +128,7 @@ function makeCamera() {
       endTarget,
       duration,
       onComplete: () => { completed++; },
-      render: () => { renders++; },
+      render: (dt) => { renders++; weatherTime += dt; },
       getTerrainHeight: () => 0, // flat, below the whole path -> no clamping
       now: () => clock,
       raf: (cb) => { queued = cb; return 1; },
@@ -151,6 +152,8 @@ function makeCamera() {
 
     assert(handle.done === true, 'fly-over completed');
     assert(completed === 1, 'onComplete fired exactly once');
+    assert(Number.isFinite(weatherTime), 'weather receives frame deltas');
+    near(weatherTime, duration, 1e-9, 'flyover weather advances in seconds');
     assert(renders >= steps, `rendered every frame (got ${renders})`);
     // Landed exactly on the gameplay pose (finish() snaps to the end pose).
     near(cam.pos.x, 0, 1e-9, 'final x'); near(cam.pos.y, 36, 1e-9, 'final y'); near(cam.pos.z, -30, 1e-9, 'final z');

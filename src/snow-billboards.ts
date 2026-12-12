@@ -4,6 +4,9 @@
 import * as THREE from 'three';
 import { withPrivateThreeRandom } from './scenery/scenery-rng.js';
 
+// A short exposure makes crosswind legible even for sub-pixel crystals.
+// Bound both the visible streak and its frustum test by the same ratio.
+const MAX_FLAKE_STRETCH = 2.2;
 const MAX_PARTICLES = 1000 + 250 + 260 + 18; // all four existing fixed-size pools
 type TextureSlot = 0 | 1 | 2 | 3 | 4;
 const TEXTURE_UNIFORMS = ['flakeMap', 'puffMap', 'clumpMap', 'avalancheMap', 'treeMap'] as const;
@@ -165,7 +168,7 @@ export class SnowBillboards {
       const sprite = entry.sprite;
       if (!sprite.visible || !sprite.material.visible || sprite.material.opacity <= 0) continue;
       const { x, y, z } = sprite.position;
-      const stretchBound = entry.texture === 0 && sprite.userData.windStreak === true ? 1.4 : 1;
+      const stretchBound = entry.texture === 0 && sprite.userData.windStreak === true ? MAX_FLAKE_STRETCH : 1;
       const scale = Math.max(Math.abs(sprite.scale.x), Math.abs(sprite.scale.y), Math.abs(sprite.scale.z)) * stretchBound;
       if (!(scale > 0)) continue;
       this.sphere.center.copy(sprite.position);
@@ -186,10 +189,10 @@ export class SnowBillboards {
       this.mesh.geometry.boundingSphere!.center.copy(median);
     }
     for (let i = 0; i < this.ordered.length; i++) {
-      const { sprite, texture } = this.ordered[i]!;
+      const { sprite, texture, depth } = this.ordered[i]!;
       this.position.setXYZ(i, sprite.position.x, sprite.position.y, sprite.position.z);
       let height = Math.abs(sprite.scale.y), rotation = sprite.material.rotation;
-      // Slight crystal streaks follow projected WORLD motion. Reproject here for
+      // Crystal streaks follow projected WORLD motion. Reproject here for
       // every view (Follow/Orbit/FP/Drone), never bake screen-space wind into the
       // simulation or rotate the shared opacity-bucket materials.
       if (texture === 0 && sprite.userData.windStreak === true) {
@@ -199,14 +202,21 @@ export class SnowBillboards {
         const screenX = view[0] * vx + view[4] * vy + view[8] * vz;
         const screenY = view[1] * vx + view[5] * vy + view[9] * vz;
         const speed = Math.hypot(screenX, screenY);
-        if (Number.isFinite(speed) && speed > 1e-6) {
-          height *= 1 + Math.min(0.4, speed * 0.04);
+        const drift = Math.hypot(vx, vz);
+        if (Number.isFinite(speed) && speed > 1e-6 && drift > 1e-6) {
+          height += Math.min(height * (MAX_FLAKE_STRETCH - 1), 0.052 * Math.min(speed, drift));
           rotation = Math.atan2(-screenX, screenY);
         }
       }
       this.sizeRotation.setXYZ(i, Math.abs(sprite.scale.x), height, rotation);
       this.center.setXY(i, sprite.center.x, sprite.center.y);
-      this.color.setXYZW(i, sprite.material.color.r, sprite.material.color.g, sprite.material.color.b, sprite.material.opacity);
+      // Fade flakes at the lens before perspective can turn them into white
+      // disks. Leave the near-camera ski spray and powder untouched.
+      let opacity = sprite.material.opacity;
+      if (texture === 0) {
+        opacity *= THREE.MathUtils.smoothstep(-depth, 1, 5) * (sprite.userData.edgeFade ?? 1);
+      }
+      this.color.setXYZW(i, sprite.material.color.r, sprite.material.color.g, sprite.material.color.b, opacity);
       this.texture.setX(i, texture);
     }
     if (this.ordered.length > 0) {

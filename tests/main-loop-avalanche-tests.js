@@ -384,6 +384,13 @@ async function main() {
       });
       h.loop.resetLoopState();
       const initial = Wind.sample();
+      h.loop.advanceWeather(0.1);
+      const flyoverGust = Wind.sample();
+      check('flyover advances wind and snow without skiing or sound',
+        operations.join(',') === 'wind,snow' && h.state.simElapsed === 0 && flyoverGust.gust !== initial.gust);
+      h.loop.resetLoopState(true);
+      check('handoff preserves flyover weather', Wind.sample().gust === flyoverGust.gust);
+      operations.length = samples.length = 0;
       h.loop.animate(17);
       check('wind advances before scarf and snowfall read the frame',
         operations.indexOf('wind') < operations.indexOf('scarf') && operations.indexOf('wind') < operations.indexOf('snow'));

@@ -55,6 +55,14 @@ function testStructure(THREE, build, makeSceneryRng, budget, ctx) {
   let finite = true;
   for (const im of inst) for (let i = 0; i < im.count; i++) { im.getMatrixAt(i, m); if (m.elements.some((v) => !Number.isFinite(v))) finite = false; }
   check('all instance matrices finite', finite);
+  const before = inst[0].instanceMatrix.array.slice();
+  g.bend(0.5, 6, 0);
+  const moving = inst[0].instanceMatrix.array;
+  check('distant crowns bend downwind', moving.some((v, i) => i % 16 === 4 && Math.abs(v) > 0.05));
+  check('roots remain planted and both parts bend together', inst[1].instanceMatrix === inst[0].instanceMatrix &&
+    before.every((v, i) => i % 16 === 4 || v === moving[i]));
+  g.bend(1, 0, 0);
+  check('calm restores every belt transform', before.every((v, i) => v === moving[i]));
 }
 
 function testOutsideLane(THREE, build, makeSceneryRng, budget, ctx) {

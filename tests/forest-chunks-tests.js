@@ -48,9 +48,9 @@ async function main() {
       mesh.getColorAt(local, a); source.getColorAt(original, b);
       assert(a.equals(b));
       // Full-size and shed snow, plus every corner of a displacement envelope
-      // larger than the shader's max 1.008u lean, 0.144u flutter, 0.6u droop.
+      // larger than the shader's max 1.17u lean, 0.144u flutter, 0.6u droop.
       for (const ratio of [0.3, 0.65, 1]) for (let v = 0; v < geometry.getAttribute('position').count; v++) {
-        for (const dx of [-1.152, 1.152]) for (const dz of [-1.152, 1.152]) for (const dy of [-0.6, 0]) {
+        for (const dx of [-1.18, 1.18]) for (const dz of [-1.18, 1.18]) for (const dy of [-0.6, 0]) {
           point.fromBufferAttribute(geometry.getAttribute('position'), v).multiplyScalar(ratio).applyMatrix4(matrix);
           point.add(new THREE.Vector3(dx, dy, dz));
           assert(mesh.boundingBox.containsPoint(point), 'moving/shed vertex remains in padded bounds');
@@ -80,6 +80,18 @@ async function main() {
   const forest = scene.children.filter(c => c instanceof THREE.InstancedMesh);
   assert(forest.length > 5);
   assert.equal(forest.filter(m => m.userData.forestPart === 'trunk').reduce((sum, m) => sum + m.count, 0), collisionPositions.length);
+  const patches = forest.filter(m => m.userData.forestPart === 'snowPatch');
+  const weights = patches.flatMap(m => Array.from(m.geometry.getAttribute('aSwayWeight').array));
+  assert.equal(weights.filter(weight => weight === 0).length, collisionPositions.length,
+    'one fixed ground collar per tree, independent of snow load');
+  assert(weights.includes(1), 'snow on branches still moves');
+  for (const mesh of forest.filter(m => m.userData.forestPart !== 'trunk')) {
+    const roots = mesh.geometry.getAttribute('aSwayOrigin');
+    for (let i = 0; i < mesh.count; i++) {
+      assert(collisionPositions.some(p => Math.fround(p.x) === roots.getX(i) && Math.fround(p.z) === roots.getY(i)),
+        'offset parts use a planted tree origin');
+    }
+  }
   // A tree in any chunk still updates its own snow parts; no geographically
   // unrelated tree may inherit its load when source-index ranges are remapped.
   for (const index of [0, 42, 130, collisionPositions.length - 1]) {

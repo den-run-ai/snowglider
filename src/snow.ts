@@ -40,6 +40,8 @@ interface PlanarVelocity {
 
 /** App-owned state shared by checked construction and every particle update. */
 interface FlakeState {
+  near: boolean;
+  edgeFade?: number;
   speed: number;
   wobble: number;
   wobbleSpeed: number;
@@ -95,7 +97,14 @@ let snowfallScene: THREE.Scene | null = null;
 const snowflakeCount = 1000;
 const snowflakeSpread = 100; // Spread area around player
 const snowflakeHeight = 50; // Height above player
-const snowflakeFallSpeed = 5;
+const snowflakeFallSpeed = 4.5;
+// Keep a fraction of the existing pool within readable distance on narrow
+// screens. Only the recycling volume follows the skier. Flakes travel in world
+// space, crossing the camera even when the skier is still.
+const NEAR_FLAKES = 220;
+const NEAR_HALF_WIDTH = 18;
+const NEAR_HEIGHT = 26;
+const NEAR_AHEAD = 6;
 
 // --- Wind drift (issue #253) ---
 // The shared wind field (wind.ts) blows the falling snow sideways and pushes the ski
@@ -167,22 +176,22 @@ function createSnowflakes(scene: THREE.Scene): readonly THREE.Sprite[] {
     const snowflake = new THREE.Sprite(materials[i % materials.length]);
 
     // More varied size range for realistic snow
-    const size = 0.1 + cosmeticRandom('snowParticles') * 0.4; // Wider range for more varied flakes
+    const near = i >= snowflakeCount - NEAR_FLAKES;
+    const sizeNorm = cosmeticRandom('snowParticles');
+    const size = near ? 0.09 + sizeNorm * 0.18 : 0.1 + sizeNorm * 0.4;
     snowflake.scale.set(size, size, size);
-
-    // Small crystals follow the air more closely; heavier clumps lag behind it.
-    const sizeNorm = (size - 0.1) / 0.4; // 0..1 across the size range
 
     // Random positions in a box above the player
     resetSnowflakePosition(snowflake, { x: 0, y: 0, z: -40 });
 
     // Movement state (typed — see FlakeState) for realistic snow behaviour.
     const flake: FlakeState = {
+      near,
       speed: (0.5 + cosmeticRandom('snowParticles') * 1.0) * snowflakeFallSpeed,
       wobble: 0.05 + cosmeticRandom('snowParticles') * 0.15,      // More natural wobble
       wobbleSpeed: 0.3 + cosmeticRandom('snowParticles') * 2.0,   // Varied wobble speeds
       wobblePos: cosmeticRandom('snowParticles') * Math.PI * 2,
-      windFactor: 0.45 + 0.45 * (1 - sizeNorm),
+      windFactor: 1 - (near ? 0.15 : 0.35) * sizeNorm,
       windVelocityX: 0,
       windVelocityZ: 0,
       windStreak: true,
@@ -232,6 +241,28 @@ function resetSnowflakePosition(snowflake: THREE.Sprite, playerPos: Vec3Like) {
   snowflake.position.y = playerPos.y + cosmeticRandom('snowParticles') * snowflakeHeight;
 }
 
+/** Start and replay with airborne crystals over the actual start gate, already
+ * travelling with the wind. The first frame should not wait for a drag ramp. */
+function resetSnowflakes(playerPos: Vec3Like): void {
+  const reduced = prefersReducedMotion();
+  const wind = Wind.sample();
+  for (const sprite of snowflakes) {
+    const flake = sprite.userData;
+    const coupling = reduced ? 0 : flake.windFactor ?? 1;
+    flake.windVelocityX = wind.x * coupling;
+    flake.windVelocityZ = wind.z * coupling;
+    flake.windStreak = !reduced;
+    flake.edgeFade = 1;
+    flake.wobblePos = cosmeticRandom('snowParticles') * Math.PI * 2;
+    const half = flake.near ? NEAR_HALF_WIDTH : snowflakeSpread / 2;
+    const x = playerPos.x + (2 * cosmeticRandom('snowParticles') - 1) * half;
+    const z = playerPos.z + (2 * cosmeticRandom('snowParticles') - 1) * half - (flake.near ? NEAR_AHEAD : 0);
+    const ground = Mountains.getTerrainHeightUncached(x, z);
+    const height = flake.near ? NEAR_HEIGHT : snowflakeHeight;
+    sprite.position.set(x, ground + cosmeticRandom('snowParticles') * height, z);
+  }
+}
+
 function updateSnowflakes(delta: number, playerPos: Vec3Like, _scene: THREE.Scene) {
   if (!Number.isFinite(delta) || delta <= 0) return;
   // Sample the shared wind once per frame (zero under reduced motion); each flake drifts
@@ -268,20 +299,26 @@ function updateSnowflakes(delta: number, playerPos: Vec3Like, _scene: THREE.Scen
       flake.windVelocityZ = vz + (tz - vz) * ease;
     }
 
-    // Check if snowflake has fallen below the terrain or is too far from player
-    // Cache-NEUTRAL sampler (#401): up to 1000 falling flakes query moving ad-hoc
-    // coordinates every frame — routing them through the memoizing getTerrainHeight
-    // grew and contaminated the gameplay-owned heightMap cache (whichever query
-    // first lands in a 0.1-unit cell fixes that cell for later physics/placement
-    // reads). Same rationale as the rock collars (#390 review).
-    const terrainHeight = Mountains.getTerrainHeightUncached(snowflake.position.x, snowflake.position.z);
-    const distanceToPlayer = Math.sqrt(
-      Math.pow(snowflake.position.x - playerPos.x, 2) + 
-      Math.pow(snowflake.position.z - playerPos.z, 2)
-    );
-    
-    if (snowflake.position.y < terrainHeight || distanceToPlayer > snowflakeSpread) {
-      resetSnowflakePosition(snowflake, playerPos);
+    const p = snowflake.position;
+    if (flake.near) {
+      // Wrap at the edge instead of respawning in front of the lens. The
+      // relative box moves downhill, the velocity inside it stays wind-only.
+      const span = 2 * NEAR_HALF_WIDTH;
+      p.x -= span * Math.floor((p.x - playerPos.x + NEAR_HALF_WIDTH) / span);
+      p.z -= span * Math.floor((p.z - playerPos.z + NEAR_AHEAD + NEAR_HALF_WIDTH) / span);
+      const ground = Mountains.getTerrainHeightUncached(p.x, p.z);
+      p.y -= NEAR_HEIGHT * Math.floor((p.y - ground) / NEAR_HEIGHT);
+      // Hide the wrap while the volume moves across the slope.
+      const margin = Math.min(NEAR_HALF_WIDTH - Math.abs(p.x - playerPos.x),
+        NEAR_HALF_WIDTH - Math.abs(p.z - playerPos.z + NEAR_AHEAD),
+        p.y - ground, NEAR_HEIGHT - (p.y - ground));
+      flake.edgeFade = THREE.MathUtils.smoothstep(margin, 0, 2);
+    } else {
+      // Keep moving particles out of the gameplay height cache (#401).
+      const ground = Mountains.getTerrainHeightUncached(p.x, p.z);
+      if (p.y < ground || Math.hypot(p.x - playerPos.x, p.z - playerPos.z) > snowflakeSpread) {
+        resetSnowflakePosition(snowflake, playerPos);
+      }
     }
   });
 }
@@ -659,6 +696,7 @@ export const Snow = {
   
   // Snow effects (snowman code moved to snowman.js)
   createSnowflakes,
+  resetSnowflakes,
   updateSnowflakes,
   teardownSnowflakes,
   createSnowSplash,

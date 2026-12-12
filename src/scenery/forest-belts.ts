@@ -10,13 +10,14 @@
 // terrain exists) just outside the play area. They are NEVER added to treePositions, so they
 // borrow the forest's LOOK but none of its collision semantics.
 //
-// INVARIANTS (issue #320): render-only (lit like the scene but casts/receives no shadow, no
-// per-frame update), collision-neutral (not in treePositions/rockPositions) & physics-neutral,
+// INVARIANTS (issue #320): render-only (lit like the scene but casts/receives no shadow, only
+// visual instance transforms change), collision-neutral (not in treePositions/rockPositions) & physics-neutral,
 // and Math.random-stream-neutral — ALL placement from the seeded `rng`, every THREE
 // construction wrapped in withPrivateThreeRandom. Two InstancedMeshes (foliage + trunks) keep
 // it to two draws; the scenery dispose sweep frees their instance buffers.
 
 import * as THREE from 'three';
+import { WIND_REFERENCE_SPEED } from '../wind.js';
 import { withPrivateThreeRandom } from './scenery-rng.js';
 import type { SceneryBudget } from './scenery-budget.js';
 import type { SceneryContext } from './scenery.js';
@@ -111,10 +112,10 @@ function trunkGeometry(): THREE.BufferGeometry {
 
 /**
  * Build the decorative forest belts: two InstancedMeshes (foliage + trunks) of conifers along
- * the outer flanks, seeded off `rng` and grounded on the terrain. Static (no per-frame update);
- * the caller (createScenery) parents the group under the scenery group.
+ * the outer flanks, seeded off `rng` and grounded on the terrain.
+ * The caller (createScenery) parents the group under the scenery group.
  */
-export function buildForestBelts(rng: () => number, budget: SceneryBudget, ctx: SceneryContext): THREE.Group {
+export function buildForestBelts(rng: () => number, budget: SceneryBudget, ctx: SceneryContext) {
   const count = Math.max(60, Math.min(400, Math.floor(budget.forestBeltTrees)));
 
   // Precompute per-instance transforms from the seeded rng (no THREE-uuid draws here). Terrain
@@ -143,8 +144,7 @@ export function buildForestBelts(rng: () => number, budget: SceneryBudget, ctx: 
 
     const foliage = new THREE.InstancedMesh(
       foliageGeometry(),
-      // vertexColors carries the green→snow gradient; flatShading+fog+vertexColors shares the
-      // SAME shader program the cliff outcrops already compile, so this adds no new program.
+      // Vertex colors carry the green-to-snow gradient.
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, fog: true }),
       count,
     );
@@ -163,12 +163,33 @@ export function buildForestBelts(rng: () => number, budget: SceneryBudget, ctx: 
     for (let i = 0; i < count; i++) {
       const m = transforms[i] as THREE.Matrix4;
       foliage.setMatrixAt(i, m);
-      trunks.setMatrixAt(i, m);
     }
-    foliage.instanceMatrix.needsUpdate = true;
-    trunks.instanceMatrix.needsUpdate = true;
+    // Both meshes have their base at local y=0 and identical upright transforms.
+    // Share one buffer. Shearing just its Y column bends both parts together,
+    // retaining the two existing flat-shaded programs shared with cliffs/props.
+    trunks.instanceMatrix = foliage.instanceMatrix;
+    const matrices = foliage.instanceMatrix;
+    matrices.setUsage(THREE.DynamicDrawUsage);
+    matrices.needsUpdate = true;
+    for (const mesh of [foliage, trunks]) {
+      mesh.computeBoundingSphere();
+      mesh.boundingSphere!.radius += 1.2;
+    }
+    foliage.geometry.computeBoundingBox();
+    const height = foliage.geometry.boundingBox!.max.y;
+    const phases = transforms.map(m => m.elements[12] * 0.35 + m.elements[14] * 0.27);
+    function bend(time: number, wx: number, wz: number) {
+      // Bounded lean in world units at the tip, even at extreme wind settings.
+      const scale = 0.9 / (height * Math.max(WIND_REFERENCE_SPEED, Math.hypot(wx, wz)));
+      for (let i = 0; i < count; i++) {
+        const slope = scale * (0.4 + 0.75 * Math.sin(time * 2.85 - phases[i]!));
+        matrices.array[16 * i + 4] = wx * slope;
+        matrices.array[16 * i + 6] = wz * slope;
+      }
+      matrices.needsUpdate = true;
+    }
 
     group.add(foliage, trunks);
-    return group;
+    return Object.assign(group, { bend });
   });
 }

@@ -632,6 +632,18 @@ export function createMainLoop(deps: MainLoopDeps) {
     try { showFatalErrorOverlay(err); } catch { /* overlay must never re-throw into the loop */ }
   }
 
+  // Both the flyover and the run draw this scene. The flyover must advance
+  // weather too, without starting physics, scoring, audio or load shedding.
+  function advanceWeather(dt: number) {
+    Wind.update(dt);
+    Snow.updateTreeWind(dt);
+    Snow.updateSnowflakes(dt, pos, scene);
+    const field = Wind.sample();
+    state.scenery?.update(dt, snowman.position, {
+      windStrength: field.strength, windGust: field.gust, windX: field.x, windZ: field.z,
+    });
+  }
+
   function animate(time: number) {
     if (loopFailed) return; // a prior frame failed fatally; stay stopped until reload
     if (state.gameActive) {
@@ -748,7 +760,7 @@ export function createMainLoop(deps: MainLoopDeps) {
 
       // Advance once BEFORE every visual/audio observer. Scarf, snowfall, forest,
       // shedding and sound now read the same gust, including on >60 Hz frames.
-      Wind.update(frameDelta);
+      advanceWeather(frameDelta);
 
       // Per-render-frame observers + telemetry — once per frame on the REAL delta.
       // `result` is null only before the very first physics step has ever run; on a
@@ -763,11 +775,6 @@ export function createMainLoop(deps: MainLoopDeps) {
         if (rawDelta > 0) recordDiag(rawDelta, result, maxSubstepStep);
       }
 
-      // Advance the shared wind field (issue #253). Deterministic and cosmetic-only —
-      // every wind consumer (snow drift, scarf, tree sway, audio bed) reads this one
-      // clock-advanced sample, so they all agree on the same gust at the same instant.
-      // Push the wind into the instanced forest's vertex sway (GPU; a few uniform writes).
-      Snow.updateTreeWind(frameDelta);
       // Dynamic snow load (#253 Phase B): a strong gust dumps the snow off the most
       // laden trees near the player — a powder puff bursts, the shelves shrink, the
       // branches spring back — and each shed is voiced by its distance. The collider-
@@ -777,7 +784,6 @@ export function createMainLoop(deps: MainLoopDeps) {
       for (const shed of TreeShed.update(frameDelta, snowman.position, shedTrees, scene)) {
         Sfx.treeShed(shed.distance);
       }
-      Snow.updateSnowflakes(frameDelta, pos, scene);
 
       // --- Render at the interpolated position --------------------------------
       // Sample trails and spray at the displayed pose too. Otherwise on a 120 Hz
@@ -806,17 +812,6 @@ export function createMainLoop(deps: MainLoopDeps) {
       // Advance the golden-hour<->midday sun cycle (sun position/colour, sky exposure,
       // fog). Purely atmospheric; a no-op under reduced motion. (#163)
       Sky.update(frameDelta);
-
-      // Background scenery (#320): cosmetic-only tick in the render-frame zone (NOT the
-      // fixed physics substep). Reads the render delta, the player position, and the
-      // shared wind signals; never writes pos/velocity/treePositions/rockPositions/
-      // terrain/course state. A no-op until later PRs add animated layers.
-      state.scenery?.update(frameDelta, snowman.position, {
-        windStrength: Wind.strength(),
-        windGust: Wind.gust(),
-        windX: Wind.sample().x,
-        windZ: Wind.sample().z,
-      });
 
       // --- Avalanche warning UI + audio — render frame only (#403 review) -------
       // Every GAMEPLAY decision (burial, dodge, hasPassed/reset/re-arm) resolves
@@ -896,7 +891,7 @@ export function createMainLoop(deps: MainLoopDeps) {
   // keeps the loop running (no startLoop), so without this the stale pre-reset position
   // would leak into the render lerp (a visible camera/snowman jump) and into the first
   // diagnostics step (a huge maxSubstepStep false tunnel-risk sample). Idempotent.
-  function resetLoopState() {
+  function resetLoopState(keepWeather = false) {
     Controls.syncInputHistory();
     renderQuality?.resetTiming();
     accumulator = 0;
@@ -911,9 +906,12 @@ export function createMainLoop(deps: MainLoopDeps) {
     interpPrev.y = interpCur.y = pos.y;
     interpPrev.z = interpCur.z = pos.z;
     // Restart each run from the same deterministic point in the gust cycle (#253).
-    Wind.reset();
-    state.scenery?.reset();
-    Snow.resetTreeWind();
+    if (!keepWeather) {
+      Wind.reset();
+      state.scenery?.reset();
+      Snow.resetTreeWind();
+      Snow.resetSnowflakes(pos);
+    }
     Snow.resetSnowSplash(snowSplash);
     // Re-laden every shed tree and clear in-flight puffs so each run starts from the
     // same forest state the deterministic gust cycle expects.
@@ -924,9 +922,9 @@ export function createMainLoop(deps: MainLoopDeps) {
   // `lastTime = performance.now(); animate(lastTime)` so the first delta stays ~0 while
   // `lastTime`/`accumulator` remain private to the loop. resetLoopState() clears the
   // per-run carry-over so a restart doesn't render one stale frame from the previous run.
-  function startLoop() {
+  function startLoop(keepWeather = false) {
     lastTime = performance.now();
-    resetLoopState();
+    resetLoopState(keepWeather);
     animate(lastTime);
   }
 
@@ -937,5 +935,5 @@ export function createMainLoop(deps: MainLoopDeps) {
     renderer.setSize(window.innerWidth, window.innerHeight);
   }
 
-  return { updateSnowman, updateCamera, animate, startLoop, resetLoopState, handleResize };
+  return { updateSnowman, updateCamera, advanceWeather, animate, startLoop, resetLoopState, handleResize };
 }

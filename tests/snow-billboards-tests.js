@@ -123,6 +123,13 @@ async function main() {
   assert.ok(sizes.getY(0) > 1.5 && sizes.getY(0) <= 1.5 * 1.4,
     'snow stretch stays subtle rather than rain-like');
   assert.equal(far.material.rotation, 0.63, 'shared flake material is never rotated');
+  far.scale.setScalar(0.16);
+  batch.sync(camera);
+  assert.ok(sizes.getY(0) / sizes.getX(0) > 1.8 && sizes.getY(0) / sizes.getX(0) < 2.201,
+    'small crystals visibly slant under crosswind, within the culling envelope');
+  far.userData.windVelocityX = 0;
+  batch.sync(camera);
+  assert.equal(sizes.getY(0), sizes.getX(0), 'vertical fall alone does not create wind streaks');
   far.userData.windStreak = false;
 
   // Moving/turning the camera must repack THIS render, not lag by one frame.

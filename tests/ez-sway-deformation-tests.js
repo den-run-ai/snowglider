@@ -38,7 +38,7 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
 // Shader constants mirrored from src/mountains/trees.ts (TREE_SWAY_HEAD_BASE /
 // TREE_SWAY_PROJECT_VERTEX / EZ_TREE_TARGET_HEIGHT / TREE_SWAY_MAX_AMP).
-const RATE = 1.1;
+const RATE = 2.85;
 const MAX_AMP = 0.9;
 const TARGET_HEIGHT = 10;
 
@@ -46,9 +46,9 @@ const TARGET_HEIGHT = 10;
 function dispNew(v, origin, rootHeight, t) {
   const weight = clamp01(v.y / rootHeight);
   const phase = 0.35 * origin.x + 0.27 * origin.z;
-  const osc = Math.sin(RATE * t + phase) + 0.3 * Math.sin(RATE * 2.1 * t + phase * 1.7);
-  const ampVar = 0.82 + 0.18 * Math.sin(phase * 5.7 + 2.1);
-  const lean = MAX_AMP * ampVar * weight * (0.6 + 0.4 * osc);
+  const osc = Math.sin(RATE * t - phase) + 0.2 * Math.sin(RATE * 2.1 * t - phase * 1.7);
+  const ampVar = 0.9 + 0.1 * Math.sin(phase * 5.7 + 2.1);
+  const lean = MAX_AMP * ampVar * weight * (0.4 + 0.75 * osc);
   const flutter = MAX_AMP * weight *
     (0.10 * Math.sin(5.3 * t + phase * 3.9 + weight * 6.0) +
      0.06 * Math.sin(8.9 * t + phase * 7.1 + weight * 11.0));
@@ -59,7 +59,7 @@ function dispNew(v, origin, rootHeight, t) {
 function dispOld(v, origin, rootHeight, scale, t) {
   const weight = clamp01(v.y / rootHeight);
   const phase = 0.35 * (origin.x + scale * v.x) + 0.27 * (origin.z + scale * v.z);
-  const osc = Math.sin(RATE * t + phase) + 0.3 * Math.sin(RATE * 2.1 * t + phase * 1.7);
+  const osc = Math.sin(1.1 * t + phase) + 0.3 * Math.sin(1.1 * 2.1 * t + phase * 1.7);
   const ampVar = 0.82 + 0.18 * Math.sin(phase * 5.7 + 2.1);
   const lean = MAX_AMP * ampVar * weight * (0.6 + 0.4 * osc);
   const flutter = MAX_AMP * weight *
