@@ -221,6 +221,26 @@ async function main() {
     delete window.firebaseModules;
   }
 
+  // Multiple paints between physics ticks must not leave the visible grooves
+  // on the leading physics pose or feed a rendered pose back into simulation.
+  {
+    let grooveZ = NaN;
+    let renderedZ = NaN;
+    const h = makeLoop({
+      state: { snowTrails: { update(_dt, rider) { grooveZ = rider.position.z; } } },
+      renderer: { render() { renderedZ = h.snowman.position.z; }, setSize() {} },
+    });
+    h.loop.resetLoopState();
+    h.loop.animate(25);
+    const firstZ = grooveZ;
+    const physicsZ = h.player.pos.z;
+    check('tracks and image share the interpolated position', grooveZ === renderedZ && renderedZ > physicsZ);
+    h.loop.animate(30);
+    check('a render between steps advances the groove smoothly', grooveZ === renderedZ && grooveZ < firstZ);
+    check('render interpolation never moves the authoritative skier',
+      h.snowman.position.z === physicsZ && h.player.pos.z === physicsZ);
+  }
+
   {
     score = 0;
     flashes = 0;
