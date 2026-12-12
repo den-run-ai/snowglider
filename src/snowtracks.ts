@@ -19,7 +19,7 @@ const POOL = 768;              // 384 pairs, up to 96 world units of history
 const SPACING = 0.25;           // world distance between permanent cross sections
 const LIFETIME = 4;            // seconds
 const SKI_HALF_GAUGE = 1.1;    // fallback for position-only callers
-const SURFACE_LIFT = 0.025;    // small clearance across triangle boundaries
+const SURFACE_LIFT = 0.025;    // nominal clearance across triangle boundaries
 const MIN_SPEED = 1.2;
 // Beyond a hitch in the capped loop. Re-anchor on scene teleports and bound
 // the number of terrain samples even for an arbitrary position-only caller.
@@ -70,6 +70,20 @@ function prefersReducedMotion(): boolean {
 function grooveRadius(rider: SkiRider): number {
   const pose = rider.userData?.leftSki?.rotation;
   return pose ? 0.445 - 0.26 * Math.abs(pose.z) + 0.65 * Math.abs(pose.y) : 0.445;
+}
+
+// A short span across a convex ridge can disappear below the snow even
+// with both ends above it. Probe the two diagonals around each new vertex
+// at roughly one ski width. Half the rise above the higher-curvature chord
+// covers small crests. Cap it so a large drop cannot lift the whole mark.
+function grooveHeight(x: number, z: number, height: TerrainHeightFn): number {
+  const y = height(x, z);
+  const r = 0.5;
+  const chord = Math.min(
+    height(x - r, z - r) + height(x + r, z + r),
+    height(x - r, z + r) + height(x + r, z - r)
+  ) * 0.5;
+  return y + THREE.MathUtils.clamp((y - chord) * 0.5, SURFACE_LIFT, 0.10);
 }
 
 class Section extends SkiContacts {
@@ -180,7 +194,7 @@ export class SnowTrails {
     for (let j = -1; j <= 1; j++) {
       const x = cx + j * radius * nx;
       const z = cz + j * radius * nz;
-      this.positions.setXYZ(center + j, x, height(x, z) + SURFACE_LIFT, z);
+      this.positions.setXYZ(center + j, x, grooveHeight(x, z, height), z);
       this.profiles.setXYZW(center + j, j, 1, nx, nz);
     }
   }

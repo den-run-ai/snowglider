@@ -57,6 +57,23 @@ async function main() {
     close(pos.getY(i) - slope(pos.getX(i), pos.getZ(i)), lift);
   }
 
+  // A convex fold halfway between two rows can hide a whole band of the
+  // imprint even when the sampled vertices are individually above ground.
+  const ridge = make();
+  const fold = (_x, z) => -0.6 * Math.abs(z + 1.625);
+  ridge.setTerrainFunction(fold);
+  ridge.update(0.1, at(0), false);
+  ridge.update(0.1, at(-3), false);
+  const line = checkStrip(ridge);
+  for (const center of [1, 4]) {
+    for (let i = center; i < 6 * ridge.activeCount() / 2; i += 6) {
+      const z = (line.getZ(i) + line.getZ(i + 6)) / 2;
+      const y = (line.getY(i) + line.getY(i + 6)) / 2;
+      assert.ok(y > fold(0, z), 'groove must clear a convex ridge between samples');
+      assert.ok(line.getY(i) - fold(0, line.getZ(i)) < 0.101, 'bounded clearance');
+    }
+  }
+
   // One hitch versus a full second at several refresh rates. The final
   // partial span must still reach the ski, without changing the spacing.
   function glide(frames) {
