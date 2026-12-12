@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 async function main() {
   const THREE = await import('three');
   const { batchStaticRocks } = await import('../src/mountains/rock-batches.js');
-  const { addRocks, createRock, resetRockCaches } = await import('../src/mountains/rocks.js');
+  const { addRocks, createRock, resetRockCaches, rockCollisionRadius, ROCK_COLLISION_MIN_SIZE } =
+    await import('../src/mountains/rocks.js');
   const { makeSceneryRng } = await import('../src/scenery/scenery-rng.js');
   const { setActiveCourseLine, courseLineFor } = await import('../src/course-line.js');
   const { getDifficultyConfig } = await import('../src/difficulty.js');
@@ -92,6 +93,16 @@ async function main() {
       runs.push({ built, rendered, hazards, sentinel, rocks });
     }
     const [off, on] = runs;
+    // The protected corridor used to contain decorative, pass-through boulders.
+    // Check actual scene meshes as well as the shadow and collision inventories.
+    assert.deepEqual(off.rocks.map(r => [r.position.x, r.position.z]), off.rendered.map(r => [r.x, r.z]));
+    for (const { x, z, size } of off.rendered) {
+      const radius = rockCollisionRadius(size);
+      assert(Math.abs(x - (line?.laneX(z) ?? 0)) >= 5 + radius, `${tier}: visible rock in ski lane at ${z}`);
+      assert(Math.hypot(x, z + 15) >= 10 + radius, `${tier}: visible rock at spawn`);
+    }
+    assert.deepEqual(off.rendered.filter(r => r.size >= ROCK_COLLISION_MIN_SIZE),
+      off.hazards.map(({ x, y, z, size }) => ({ x, y, z, size })), `${tier}: every large visible rock collides`);
     assert.deepEqual(on.hazards, off.hazards, `${tier}: collision tops/positions unchanged`);
     assert.deepEqual(on.rendered, off.rendered, `${tier}: contact-shadow positions unchanged`);
     assert.equal(on.sentinel, off.sentinel, `${tier}: downstream RNG unchanged`);

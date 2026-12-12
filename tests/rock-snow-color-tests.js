@@ -19,7 +19,7 @@
  *   - Determinism: same {seed, size, cliff} ⇒ byte-identical colour buffer; a
  *     different seed repatterns the snow on IDENTICAL geometry (scrape disabled).
  *   - RNG budget: the pass consumes zero global Math.random() draws (the per-rock
- *     448/340 budget is pinned absolutely by rock-material-tests.js).
+ *     444/336 budget is pinned absolutely by rock-material-tests.js).
  *
  * Run: node --import ./tests/loaders/register-ts-resolve.mjs tests/rock-snow-color-tests.js
  */
