@@ -261,6 +261,6 @@ body:not(.start-screen-active) .startup-indicator { animation-play-state: paused
 @media (max-width: 359px) and (orientation: portrait) {
   #dailyMountainLink { padding-inline: 2px; }
   .start-dialog { padding: 9px; }
-  .start-heading { padding-right: 76px; }
-  .start-visual { width: 70px; }
+  .start-heading { padding-right: 86px; }
+  .start-visual { width: 80px; }
 }
