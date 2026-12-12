@@ -38,6 +38,8 @@ async function main() {
   const { Mountains } = await import('../src/mountains.js');
 
   const newCamera = () => new Camera(new THREE.Scene());
+  // The actual reset faces the skier's local +Z down the mountain (-world Z).
+  const downhill = new THREE.Euler(0, Math.PI, 0);
 
   console.log('--- construction defaults ---');
   {
@@ -101,8 +103,8 @@ async function main() {
   {
     const cam = newCamera();
     const player = new THREE.Vector3(10, 50, -15);
-    cam.initialize(player, new THREE.Euler(0, 0, 0));
-    // rotation.y = 0 -> offset (sin0*15, 8, cos0*15) = (0, 8, 15)
+    cam.initialize(player, downhill);
+    // Facing -Z, the trailing offset points toward +Z.
     const p = cam.camera.position;
     check('places camera at player + (0,8,15) when facing forward',
       approx(p.x, 10) && approx(p.y, 58) && approx(p.z, 0));
@@ -118,12 +120,12 @@ async function main() {
   console.log('\n--- initialize: third-person with yaw ---');
   {
     const cam = newCamera();
-    // rotation.y = PI/2 -> offset (sin*15, 8, cos*15) = (15, 8, ~0)
+    // Facing +X, the trailing offset points toward -X.
     // Isolate the yaw offset above terrain; a below-ground fixture now correctly clamps.
     cam.initialize(new THREE.Vector3(0, 1000, 0), new THREE.Euler(0, Math.PI / 2, 0));
     const p = cam.camera.position;
     check('rotates the follow offset around the player by yaw',
-      approx(p.x, 15) && approx(p.y, 1008) && approx(p.z, 0));
+      approx(p.x, -15) && approx(p.y, 1008) && approx(p.z, 0));
   }
 
   console.log('\n--- initialize: first-person ---');
@@ -144,7 +146,7 @@ async function main() {
     const side = newCamera();
     side.setMode('orbit');
     side.setOrbitYaw(Math.PI / 2); // 90°
-    side.initialize(new THREE.Vector3(0, 50, 0), new THREE.Euler(0, 0, 0));
+    side.initialize(new THREE.Vector3(0, 50, 0), downhill);
     check('orbit yaw 90° swings the camera to the side (+x, z~0)',
       approx(side.camera.position.x, 15) && approx(side.camera.position.z, 0) &&
       approx(side.camera.position.y, 58));
@@ -152,7 +154,7 @@ async function main() {
     const front = newCamera();
     front.setMode('orbit');
     front.setOrbitYaw(Math.PI); // 180°
-    front.initialize(new THREE.Vector3(0, 50, 0), new THREE.Euler(0, 0, 0));
+    front.initialize(new THREE.Vector3(0, 50, 0), downhill);
     check('orbit yaw 180° puts the camera in front (z flips to ~-15)',
       approx(front.camera.position.x, 0) && approx(front.camera.position.z, -15));
 
@@ -179,7 +181,7 @@ async function main() {
     const zc = newCamera();
     zc.setMode('orbit');
     zc.adjustZoom(2);
-    zc.initialize(new THREE.Vector3(0, 50, 0), new THREE.Euler(0, 0, 0));
+    zc.initialize(new THREE.Vector3(0, 50, 0), downhill);
     check('zoom 2 doubles the initial follow distance (z ~30)',
       approx(zc.camera.position.z, 30));
   }
@@ -203,8 +205,8 @@ async function main() {
   {
     const cam = newCamera();
     const player = new THREE.Vector3(0, 50, 0);
-    cam.initialize(player, new THREE.Euler(0, 0, 0));
-    cam.update(player, new THREE.Euler(0, 0, 0), { x: 0, z: 0 }, () => 0);
+    cam.initialize(player, downhill);
+    cam.update(player, downhill, { x: 0, z: 0 }, () => 0);
     check('first update clears isFirstFrame', cam.isFirstFrame === false);
     const p = cam.camera.position;
     check('first update snaps directly to player + (0,8,15)',
@@ -255,7 +257,7 @@ async function main() {
     // framing / into Follow/Orbit (codex review, PR #306).
     const cam = newCamera(); // auto
     const player = new THREE.Vector3(0, 50, 0);
-    const rot = new THREE.Euler(0, 0, 0);
+    const rot = downhill;
     cam.initialize(player, rot);
     cam.update(player, rot, { x: 0, z: 30 }, () => 0); // snap
     for (let i = 0; i < 80; i++) cam.update(player, rot, { x: 0, z: 30 }, () => 0); // fast Auto run
@@ -263,7 +265,7 @@ async function main() {
     check('auto speed zoom leaves the persisted manual zoom at 1', approx(cam.zoom, 1));
 
     // Restart (re-initialize) after the fast run must re-seat at the neutral view: the
-    // transient autoZoom is cleared so spawn distance is the classic 15 (z at yaw 0).
+    // transient autoZoom is cleared so stationary spawn distance is 15.
     cam.initialize(player, rot);
     check('re-initialize clears the transient autoZoom', approx(cam.autoZoom, 1));
     check('spawn framing is neutral after a fast Auto run (z ~15)',
@@ -540,11 +542,11 @@ async function main() {
     man.update(player, rot, { x: 0, z: 0 }, () => 0);
     check('cameraman first-frame snap keeps the side-trailing pose', Math.abs(man.camera.position.x) > 3);
 
-    // The entry offset for a non-cinematic mode is byte-identical to followOffset (no regression).
+    // A downhill entry without a velocity uses a trailing +Z offset.
     const auto = newCamera(); // auto
-    const entry = auto.entryOffset(auto.minDistance, 0, player);
+    const entry = auto.entryOffset(auto.minDistance, downhill.y, player);
     const classic = auto.followOffset(auto.minDistance, 0);
-    check('entryOffset falls back to followOffset for non-cinematic modes',
+    check('stationary auto entry falls back to a trailing offset',
       approx(entry.x, classic.x) && approx(entry.y, classic.y) && approx(entry.z, classic.z));
   }
 

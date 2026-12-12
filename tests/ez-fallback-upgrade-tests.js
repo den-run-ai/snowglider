@@ -1,6 +1,6 @@
 /**
  * EZ forest fallback self-upgrade (issue #282 follow-up: "EZ trees missing on
- * mobile"). When the ~4 MB archetype chunk outlives the 6s run-start hold (slow
+ * mobile"). When the lazy archetype chunk outlives the 6s run-start hold (slow
  * cellular) or a fetch fails, the run starts on the stylized fallback forest —
  * but the session must RECOVER: the moment an archetype (re)load succeeds, the
  * tagged fallback stand is swapped in place for the EZ evergreens on the same

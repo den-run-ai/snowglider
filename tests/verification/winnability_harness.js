@@ -365,9 +365,9 @@ function fakeSnowman() {
   // corridor bound is the makeable-envelope check — a skilled line stays inside the walled
   // channel; drifting past it means the numbers made the line unfollowable (fail, retune).
   const CORRIDOR_BOUND = 16; // u off the centerline; Black's wall is fully up by ~channelHalfWidth+wallRamp
-  // Expert joined the list at JP-6: its line rider goes straight off all three
-  // sculpted kickers (they sit ON laneX) with lipLaunch arcs — the gate proves the
-  // designed air still lands in the corridor, finishes, and out-skis the slide.
+  // G5 isolates terrain and avalanche timing. The Expert rider can miss a lip
+  // or cross it too slowly to launch. The real collider field and paced rider
+  // are exercised separately in run-seed-world-tests.js.
   console.log('\n--- G5: each tier\'s winding line is winnable at its own physics [GATING] ---');
   for (const tier of ['bunny', 'blue', 'black', 'expert']) {
     const runs = SEEDS.map(s => runTierDescent(s, tier));

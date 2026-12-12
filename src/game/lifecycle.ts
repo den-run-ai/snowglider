@@ -81,6 +81,13 @@ export function createLifecycle(deps: LifecycleDeps) {
     const runStamp = getRunStamp();
     rewindRunStreams(runStamp.seed !== null && !isPracticeRun() ? drawRunNonce() : 0);
 
+    // A replay should not open on an old side/front view from a chase-mode
+    // nudge. Keep zoom preferences and the explicit manual Orbit mode intact.
+    if (cameraManager.mode === 'auto' || cameraManager.mode === 'follow') {
+      cameraManager.recenter();
+      syncOrbitSlider();
+    }
+
     // Reset the snowman + player physics state (position, velocity, camera, and the
     // air/auto-turn scalars) to the start of a run.
     Physics.resetPlayer(player, snowman, Snow.getTerrainHeight, cameraManager);
@@ -123,7 +130,13 @@ export function createLifecycle(deps: LifecycleDeps) {
     // single call site covers first start, restart, and the in-game Reset button.
     // The kernel's `tuning.manualJump` gate stays the physics source of truth; this
     // only stops the touch UI advertising a dead verb (e.g. on Bunny).
-    Controls.setJumpEnabled(getDifficultyConfig(state.difficulty).ski.manualJump);
+    const { manualJump, freestyleTricks } = getDifficultyConfig(state.difficulty).ski;
+    Controls.setJumpEnabled(manualJump);
+    document.querySelectorAll<HTMLElement>('#controlsContent .jump-help').forEach(row => {
+      row.hidden = !manualJump;
+    });
+    const trickHelp = document.getElementById('trickRunHelp');
+    if (trickHelp) trickHelp.hidden = !freestyleTricks;
 
     // Reseed the loop's per-run carry-over to the spawn position resetPlayer() just set.
     // The in-game Reset button keeps the loop running (no startLoop), so without this the
@@ -181,9 +194,6 @@ export function createLifecycle(deps: LifecycleDeps) {
 
     resetSnowman();
 
-    // Initialize camera with the snowman's position and rotation
-    cameraManager.initialize(snowman.position, snowman.rotation);
-
     // Resume the background music for the new run (audio is ENABLED — see audio.ts;
     // this is a no-op only if AUDIO_ENABLED is ever set false there).
     if (AudioModule) {
@@ -218,6 +228,7 @@ export function createLifecycle(deps: LifecycleDeps) {
   // and the camera tray's pressed state. Safe to call when any of those are absent.
   function syncCameraModeUi(mode: CameraMode) {
     const label = cameraModeLabel(mode);
+    syncOrbitSlider();
 
     // Update the camera mode text in the controls info. Target the camera row by a
     // stable id (not :last-child) so appending more control items after it — e.g. the

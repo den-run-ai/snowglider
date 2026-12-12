@@ -21,6 +21,8 @@ import { cosmeticRandom } from './run-context.js';
 import { Mountains } from './mountains.js';
 import { Trees } from './trees.js';
 import { Wind } from './wind.js';
+import { SkiContacts } from './snowtracks.js';
+import type { SnowmanUserData } from './snowman/user-data.js';
 import { snowBillboardsFor, type SnowBillboards } from './snow-billboards.js';
 
 /** Minimal positional shape the snow systems read from the player. */
@@ -79,6 +81,8 @@ interface SnowSplash {
    * old lightweight Sprite seam without needing a scene/rendering subsystem. */
   batched?: boolean;
   batch?: SnowBillboards;
+  contacts?: SkiContacts;
+  emitTicks?: number;
 }
 
 // Mountains features are now in mountains.js
@@ -392,20 +396,10 @@ function createSnowSplash(): SnowSplash {
   };
 }
 
-// Update snow splash particles each frame.
-// `landingBurst` (JP-5, optional — absent keeps every existing caller byte-identical):
-// a one-shot 0..1 intensity for the frame a graded manual jump touches down. Emits a
-// wide skidding ring of spray at the skis scaled by the intensity (the loop maps
-// CLEAN → a crisp small puff, SKETCHY → a wide wash), independent of the grounded
-// speed-gated emission below.
-// 60 Hz-referenced accumulator for the ski-spray emission roll (#400) — see the
-// emission block below. Module-level like the splash pool itself.
-let splashEmitAccum = 0;
-
 /** Clear the reused pool on a new run, including any banked emission tick. */
 function resetSnowSplash(splash: SnowSplash | null): void {
-  splashEmitAccum = 0;
   if (!splash) return;
+  splash.emitTicks = 0;
   for (const particle of splash.particles) {
     particle.userData.active = false;
     particle.visible = false;
@@ -434,6 +428,7 @@ function teardownSnowSplash(splash: SnowSplash | null): void {
   splash.particleCount = 0;
 }
 
+/** Advance ski spray and optionally kick up a graded landing burst (0 to 1). */
 function updateSnowSplash(splash: SnowSplash | null, delta: number, snowman: THREE.Object3D, velocity: PlanarVelocity, isInAir: boolean, scene: THREE.Scene, landingBurst?: number) {
   // Early return if not initialized
   if (!splash || !splash.particles || splash.particles.length === 0) return;
@@ -473,8 +468,8 @@ function updateSnowSplash(splash: SnowSplash | null, delta: number, snowman: THR
     particle.position.x += wind.x * SPLASH_WIND * delta;
     particle.position.z += wind.z * SPLASH_WIND * delta;
 
-    // Apply gravity with slight random variation
-    particle.userData.ySpeed -= (11 + cosmeticRandom('snowParticles') * 2) * delta;
+    // One gravity value avoids drawing from the emission RNG per render frame.
+    particle.userData.ySpeed -= 12 * delta;
     
     // Apply slight air resistance/drag
     particle.userData.xSpeed *= (1 - 0.2 * delta);
@@ -497,38 +492,31 @@ function updateSnowSplash(splash: SnowSplash | null, delta: number, snowman: THR
     particle.scale.set(size, size, size);
   });
   
-  // Only generate particles when in contact with snow and moving
-  if (!isInAir && speed > 1.3) { // Lower threshold for earlier particles
-    // Generate more particles when turning or at high speeds
-    const turnFactor = Math.abs(velocity.x) / (speed + 0.1); // 0 to ~1
-    
-    // Emit chance increases with speed and turning
-    const emissionChance = Math.min(1, 0.7 + (speed / 16) + (turnFactor * 0.8));
-
-    // Frame-rate-independent emission (#400): the old per-render-frame roll made a
-    // 144 Hz panel spray ~2.4x the particles of a 60 Hz one (and at the common
-    // chance=1 it emitted every frame unconditionally). The accumulator rolls the
-    // SAME chance at the 60 Hz reference cadence — identical expected particles
-    // per second at any render rate. Catch-up after a stall is capped.
-    splashEmitAccum = Math.min(splashEmitAccum + delta * 60, 4);
-    while (splashEmitAccum >= 1) {
-      splashEmitAccum -= 1;
+  const moving = !isInAir && speed > 1.3;
+  const contacts = splash.contacts ??= new SkiContacts();
+  const hasSkis = (moving || !!landingBurst) && contacts.sample(snowman);
+  if (moving) {
+    const sin = Math.sin(snowman.rotation.y), cos = Math.cos(snowman.rotation.y);
+    const rider: SnowmanUserData | undefined = snowman.userData;
+    // A clean traverse can have a large world X velocity. Measure slip across
+    // the ski heading instead, with a separate contribution from a brake wedge.
+    const slip = Math.abs(velocity.x * cos - velocity.z * sin) / speed;
+    const brake = rider?.technique === 'snowplow' ? 0.35 + 0.65 * (rider.plowCharge ?? 0) : 0;
+    const load = Math.min(1, slip + brake + (rider?.technique === 'carve' ? 0.2 : 0));
+    const emissionChance = Math.min(1, 0.7 + speed / 16 + load * 0.8);
+    // A bounded 60 Hz accumulator per pool. Preserve fractional ticks at high
+    // refresh rates and cap catch-up after a stall. More pressure widens the
+    // fan without adding a second particle pool or draw call.
+    splash.emitTicks = Math.min((splash.emitTicks ?? 0) + delta * 60, 4);
+    while (splash.emitTicks >= 1 - 1e-10) {
+      splash.emitTicks = Math.max(0, splash.emitTicks - 1);
       if (cosmeticRandom('snowParticles') >= emissionChance) continue;
-      // Get ski positions (left and right of snowman)
-      const skiOffsetLeft = new THREE.Vector3(-1.1, 0.1, 1);
-      const skiOffsetRight = new THREE.Vector3(1.1, 0.1, 1);
-      
-      // Apply snowman's rotation to get correct ski positions
-      skiOffsetLeft.applyAxisAngle(new THREE.Vector3(0, 1, 0), snowman.rotation.y);
-      skiOffsetRight.applyAxisAngle(new THREE.Vector3(0, 1, 0), snowman.rotation.y);
-      
       // Choose which ski to emit from (or both at high speeds)
       const emitBoth = speed > 7 || cosmeticRandom('snowParticles') < 0.8; // Increased chance for both
       const emitLeft = emitBoth || cosmeticRandom('snowParticles') < 0.5;
       const emitRight = emitBoth || !emitLeft;
       
-      // Calculate particle count based on speed and turning
-      const particlesToEmit = Math.floor(2 + speed / 5 + turnFactor * 6);
+      const particlesToEmit = Math.floor(1 + Math.min(speed / 8, 2) + load * 3);
       
       // Emit particles
       for (let i = 0; i < particlesToEmit; i++) {
@@ -546,52 +534,28 @@ function updateSnowSplash(splash: SnowSplash | null, delta: number, snowman: THR
         // Update next particle index
         splash.nextParticle = (nextIdx + 1) % splash.particleCount;
         
-        // If we couldn't find an inactive particle, skip this one
-        if (tries >= maxTries) continue;
-        
-        // Get the particle
+        if (tries >= maxTries) break; // the whole pool is occupied
         const particle = splash.particles[nextIdx]!;
-        
-        // Choose which ski to emit from
-        const skiOffset = (emitLeft && emitRight) 
-          ? (i % 2 === 0 ? skiOffsetLeft : skiOffsetRight)
-          : (emitLeft ? skiOffsetLeft : skiOffsetRight);
-        
-        // Create randomness for more natural effect
-        const randomX = (cosmeticRandom('snowParticles') - 0.5) * 1.2;
-        const randomY = cosmeticRandom('snowParticles') * 0.3;
-        const randomZ = (cosmeticRandom('snowParticles') - 0.5) * 1.2;
-        
-        // Position at ski
-        const snowmanPos = new THREE.Vector3(
-          snowman.position.x,
-          snowman.position.y,
-          snowman.position.z
-        );
-        particle.position.x = snowmanPos.x + skiOffset.x + randomX;
-        particle.position.y = snowmanPos.y + skiOffset.y + randomY;
-        particle.position.z = snowmanPos.z + skiOffset.z + randomZ;
-        
-        // Generate random speed components with more realistic spread
-        // Side velocity depends on turn factor
-        const sideBase = 2 + turnFactor * 4;
-        const sideVelocity = sideBase + cosmeticRandom('snowParticles') * 3 * speed / 8;
-        const upVelocity = 1.5 + cosmeticRandom('snowParticles') * 3 * speed / 10;
-        const forwardVelocity = 0.8 + cosmeticRandom('snowParticles') * 2.0;
-        
-        // Set velocities - direction depending on which ski
-        particle.userData.xSpeed = (skiOffset === skiOffsetLeft ? -1 : 1) * sideVelocity;
-        particle.userData.ySpeed = upVelocity;
-        particle.userData.zSpeed = -forwardVelocity; // Always spray behind
-        
-        // Additional velocity in direction of travel
-        particle.userData.xSpeed += velocity.x * 0.35;
-        particle.userData.zSpeed += velocity.z * 0.35;
-        
-        // Set larger base size for better visibility
-        const baseSize = 1.3 + (speed / 16); // Increased base size
-        particle.userData.size = baseSize + cosmeticRandom('snowParticles') * baseSize * 0.7;
-        
+        const left = emitLeft && (!emitRight || nextIdx % 2 === 0);
+        const contact = left ? contacts.left : contacts.right;
+        const x = contact.x + (cosmeticRandom('snowParticles') - 0.5) * 0.30;
+        const z = contact.z + (cosmeticRandom('snowParticles') - 0.5) * 0.30;
+        const y = hasSkis ? Mountains.getTerrainHeightUncached(x, z) : contact.y;
+        particle.position.x = x;
+        particle.position.y = y + 0.04 + cosmeticRandom('snowParticles') * 0.12;
+        particle.position.z = z;
+
+        // Resolve the ejection velocity in the skier's yaw frame. A left ski
+        // facing downhill is on world +X, and the spray trails toward +Z.
+        const side = (left ? -1 : 1) * (1.2 + load * 3 + cosmeticRandom('snowParticles') * speed / 5);
+        const back = 0.8 + cosmeticRandom('snowParticles') * 2;
+        particle.userData.xSpeed = side * cos - back * sin + velocity.x * 0.2;
+        particle.userData.zSpeed = -side * sin - back * cos + velocity.z * 0.2;
+        particle.userData.ySpeed = 1.1 + load * 1.4 + cosmeticRandom('snowParticles') * speed / 5;
+
+        const baseSize = 0.65 + speed / 24 + load * 0.5;
+        particle.userData.size = baseSize * (1 + cosmeticRandom('snowParticles') * 0.6);
+
         // Set initial scale
         particle.scale.set(
           particle.userData.size,
@@ -602,9 +566,8 @@ function updateSnowSplash(splash: SnowSplash | null, delta: number, snowman: THR
         // Set higher opacity for better visibility
         particle.material.opacity = 0.9 + cosmeticRandom('snowParticles') * 0.1;
         
-        // Set lifetime and activate with more variation
-        const speedFactor = Math.min(1, speed / 15);
-        particle.userData.maxLifetime = 0.7 + cosmeticRandom('snowParticles') * 0.9 * (1 + speedFactor * 0.5);
+        // Short-lived powder keeps room in the pool for braking and impacts.
+        particle.userData.maxLifetime = 0.5 + cosmeticRandom('snowParticles') * 0.4;
         particle.userData.lifetime = particle.userData.maxLifetime;
         particle.userData.active = true;
         particle.visible = true;
@@ -618,7 +581,7 @@ function updateSnowSplash(splash: SnowSplash | null, delta: number, snowman: THR
   } else {
     // Not grounded-and-moving: drop any banked emission ticks so touchdown doesn't
     // fire a phantom backlog on top of the explicit landing burst below (#400).
-    splashEmitAccum = 0;
+    splash.emitTicks = 0;
   }
 
   // Touchdown burst (JP-5): a one-shot radial puff on a graded manual-jump landing,
@@ -637,12 +600,17 @@ function updateSnowSplash(splash: SnowSplash | null, delta: number, snowman: THR
       if (tries >= splash.particleCount) break;
       const particle = splash.particles[nextIdx]!;
 
-      // A ring around the skis: spray kicked outward + up on impact.
+      // Two small fans from the contact patches. Keep the touchdown burst
+      // on the slope even when one ski is higher than the other.
+      const contact = i % 2 === 0 ? contacts.left : contacts.right;
       const ang = (i / burstCount) * Math.PI * 2 + cosmeticRandom('snowParticles') * 0.5;
-      const ringR = 0.6 + cosmeticRandom('snowParticles') * 0.9;
-      particle.position.x = snowman.position.x + Math.cos(ang) * ringR;
-      particle.position.y = snowman.position.y + 0.15 + cosmeticRandom('snowParticles') * 0.2;
-      particle.position.z = snowman.position.z + Math.sin(ang) * ringR;
+      const ringR = 0.04 + cosmeticRandom('snowParticles') * 0.20;
+      const x = contact.x + Math.cos(ang) * ringR;
+      const z = contact.z + Math.sin(ang) * ringR;
+      const y = hasSkis ? Mountains.getTerrainHeightUncached(x, z) : contact.y;
+      particle.position.x = x;
+      particle.position.y = y + 0.05 + cosmeticRandom('snowParticles') * 0.15;
+      particle.position.z = z;
 
       const kick = 2.5 + landingBurst * 5;
       particle.userData.xSpeed = Math.cos(ang) * kick * (0.6 + cosmeticRandom('snowParticles') * 0.6) + velocity.x * 0.25;

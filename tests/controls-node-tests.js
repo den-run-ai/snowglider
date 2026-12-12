@@ -451,11 +451,32 @@ async function main() {
     [...document.querySelectorAll('.touch-control')]
       .every(el => /** @type {HTMLElement} */ (el).style.pointerEvents === 'none'));
   const padEl = /** @type {HTMLElement} */ (document.querySelector('.touch-control.touch-left'));
-  check('affordance pads use the faint idle fill (no "snow plates")',
-    padEl.style.backgroundColor === 'rgba(255, 255, 255, 0.07)');
-  // The pad is a small centered marker, NOT the full screen-third hit region.
+  check('affordance pads use the dark idle fill (no "snow plates")',
+    padEl.style.backgroundColor === 'rgba(16, 38, 57, 0.66)');
+  // The pad is a small marker, NOT the full screen-third hit region.
   check('affordance pads are far smaller than the hit region they mark',
     parseFloat(padEl.style.width) <= 72 && parseFloat(padEl.style.height) <= 72);
+  for (const [width, height] of [[320, 568], [390, 844], [568, 320], [844, 390]]) {
+    Object.assign(window, { innerWidth: width, innerHeight: height });
+    window.dispatchEvent(new window.Event('resize'));
+    for (const name of Object.keys(regionCentres)) {
+      const pad = /** @type {HTMLElement} */ (document.querySelector('.touch-' + name));
+      const size = parseFloat(pad.style.width);
+      const x = parseFloat(pad.style.left) + size / 2;
+      const y = parseFloat(pad.style.top) + size / 2;
+      check(name + ' marker has a usable target at ' + width, size >= 44 && y + size / 2 <= height);
+      if (name === 'jump') {
+        check('Jump sits below the rider at ' + width, y - size / 2 > height / 2);
+      }
+      const point = { identifier: 92, clientX: x, clientY: y };
+      dispatchTouch('touchstart', document, [point]);
+      check(name + ' marker activates the matching action at ' + width, Controls.getControls()[name]);
+      dispatchTouch('touchend', document, [point]);
+    }
+  }
+  Object.assign(window, { innerWidth: W, innerHeight: H });
+  window.dispatchEvent(new window.Event('resize'));
+  Controls.resetControls();
   check('toggleTouchControls(false) removes the visual controls and returns false',
     Controls.toggleTouchControls(false) === false &&
     document.querySelectorAll('.touch-control').length === 0);
@@ -480,20 +501,20 @@ async function main() {
   const leftPad = /** @type {HTMLElement} */ (document.querySelector('.touch-control.touch-left'));
   dispatchTouch('touchstart', document, [{ identifier: 20, clientX: W / 6, clientY: H / 2 }]);
   check('touching a region paints its pad with the active highlight',
-    leftPad.style.backgroundColor === 'rgba(255, 255, 255, 0.3)');
+    leftPad.style.backgroundColor === 'rgba(0, 100, 99, 0.95)');
   dispatchTouch('touchend', document, [{ identifier: 20, clientX: W / 6, clientY: H / 2 }]);
   check('releasing the touch repaints the pad back to idle',
-    leftPad.style.backgroundColor === 'rgba(255, 255, 255, 0.07)');
+    leftPad.style.backgroundColor === 'rgba(16, 38, 57, 0.66)');
   // A press that starts on a control and DRIFTS OUT of its region before lifting: the
   // release coordinates match no region, so processTouchInput can't clear the original
   // flag — the zero-touches reset does. The reset must also repaint, or the pad sits
   // stuck highlighted until the next touch (Codex review, PR #383).
   dispatchTouch('touchstart', document, [{ identifier: 21, clientX: W / 6, clientY: H / 2 }]);
-  check('drift-out: the press paints the left pad', leftPad.style.backgroundColor === 'rgba(255, 255, 255, 0.3)');
+  check('drift-out: the press paints the left pad', leftPad.style.backgroundColor === 'rgba(0, 100, 99, 0.95)');
   dispatchTouch('touchend', document, [{ identifier: 21, clientX: 5, clientY: 5 }]);
   check('drift-out release still clears the control', controls.left === false);
   check('drift-out release repaints the pad back to idle (no stuck highlight)',
-    leftPad.style.backgroundColor === 'rgba(255, 255, 255, 0.07)');
+    leftPad.style.backgroundColor === 'rgba(16, 38, 57, 0.66)');
 
   console.log('\n--- shouldShowTouchAffordances (production visibility gate) ---');
   // Pure predicate, so drive its branches directly (no setupControls re-run, which would

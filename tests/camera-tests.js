@@ -205,46 +205,17 @@ import * as THREE from 'three';
     
     // Test 1: Camera Initialization
     function testCameraInitialization() {
-      // Save original camera position
-      const originalCameraPos = camera.position.clone();
-      
-      // Reset the snowman to trigger camera initialization
+      // Check actual motion, including the initial -Z push. A model-yaw based
+      // expectation would repeat the sign error that put the camera in front.
       resetSnowman();
-      
-      // Get current camera position after reset
-      const currentCameraPos = camera.position.clone();
-      
-      // Verify camera is positioned correctly behind snowman
-      const angle = snowman.rotation.y;
-      const expectedOffset = new THREE.Vector3(
-        Math.sin(angle) * 15, // default z-offset of 15
-        8, // default y-offset of 8
-        Math.cos(angle) * 15
-      );
-      const expectedPos = new THREE.Vector3().copy(snowman.position).add(expectedOffset);
-      
-      // Use a different tolerance depending on test mode
-      // In unified testing mode, we need a higher tolerance due to test interactions
-      const isUnifiedMode = window.location.search.includes('test=unified') || window._unifiedTestRunnerActive;
-      const toleranceThreshold = isUnifiedMode ? 10.0 : 6.0;
-      
-      // Check if camera is within tolerance units of expected position
-      const distanceToExpected = currentCameraPos.distanceTo(expectedPos);
-      const withinTolerance = distanceToExpected < toleranceThreshold;
-      
-      console.log(`  Using tolerance threshold: ${toleranceThreshold} (${isUnifiedMode ? 'unified mode' : 'standalone mode'})`);
-      
-      // Log debug info
-      console.log('CAMERA TEST: Camera Initialization');
-      console.log(`  Snowman position: ${snowman.position.x.toFixed(2)}, ${snowman.position.y.toFixed(2)}, ${snowman.position.z.toFixed(2)}`);
-      console.log(`  Camera position: ${currentCameraPos.x.toFixed(2)}, ${currentCameraPos.y.toFixed(2)}, ${currentCameraPos.z.toFixed(2)}`);
-      console.log(`  Expected position: ${expectedPos.x.toFixed(2)}, ${expectedPos.y.toFixed(2)}, ${expectedPos.z.toFixed(2)}`);
-      console.log(`  Distance to expected: ${distanceToExpected.toFixed(4)}`);
-      
-      assert(withinTolerance, 'Camera Initialization Position', 
-        withinTolerance ? 'Camera correctly positioned behind snowman on initialization' : 
-        `Camera position deviates from expected position by ${distanceToExpected.toFixed(2)} units`);
-      
+      const offset = camera.position.clone().sub(snowman.position);
+      const trailing = offset.x * velocity.x + offset.z * velocity.z < 0;
+      const seated = Math.abs(Math.hypot(offset.x, offset.z) - 16.5) < 0.001 &&
+        camera.position.y >= window.getTerrainHeight(camera.position.x, camera.position.z) + 5 - 0.001;
+      assert(trailing && seated, 'Camera Initialization Position',
+        trailing && seated ? 'Camera starts behind the skier, clear of terrain' :
+        `Unexpected camera offset from skier: ${offset.toArray()}`);
+
       // Check that camera is looking at snowman
       const lookAtDir = new THREE.Vector3();
       camera.getWorldDirection(lookAtDir);
@@ -283,12 +254,16 @@ import * as THREE from 'three';
       // Consume the camera's first-frame snap and sync the target to the now
       // stationary snowman before injecting the offset, so this exercises smoothing
       // rather than initialization behavior.
+      cameraManager.initialize(snowman.position, snowman.rotation, velocity);
       updateCamera();
+      // The uphill chase seat can be raised well above the unclamped target.
+      // Measure convergence to the terrain-safe position reached at rest.
+      const restingSeat = camera.position.clone();
 
       // Force camera position to be offset from target - larger offset for clearer test
       const offset = new THREE.Vector3(10, 5, 10);
       camera.position.add(offset);
-      const injectedDistance = camera.position.distanceTo(cameraManager.smoothingVectors.targetPosition);
+      const injectedDistance = camera.position.distanceTo(restingSeat);
 
       // Drive a fixed number of smoothing frames and record distance + position each
       // step. With a stationary target the offset decays geometrically (~0.92^n).
@@ -298,7 +273,7 @@ import * as THREE from 'three';
       for (let i = 0; i < FRAMES; i++) {
         updateCamera();
         positions.push(camera.position.clone());
-        distances.push(camera.position.distanceTo(cameraManager.smoothingVectors.targetPosition));
+        distances.push(camera.position.distanceTo(restingSeat));
       }
 
       const finalDistance = distances[distances.length - 1];
@@ -383,8 +358,10 @@ import * as THREE from 'three';
           updateCamera();
         }
         
-        // Measure actual camera distance
-        const actualDistance = camera.position.distanceTo(snowman.position);
+        // The speed ramp governs horizontal distance. Vertical distance also
+        // depends on uphill terrain clearance, covered by a separate test.
+        const actualDistance = Math.hypot(camera.position.x - snowman.position.x,
+          camera.position.z - snowman.position.z);
         
         // Allow for more tolerance due to camera smoothing (within 5 units)
         const tolerance = 5;

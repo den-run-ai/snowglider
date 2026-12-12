@@ -1,8 +1,8 @@
 /**
- * Active leaderboard score-time bounds (physics v4).
+ * Active leaderboard score-time bounds (physics v5).
  *
  * `npm run test:floor` measures 60 seeds × three jump policies for each tier.
- * Fastest sampled finishes: Bunny 33.18s, Blue 21.87s, Black 21.73s, Expert 20.38s.
+ * Fastest v4 reference finishes: Bunny 33.18s, Blue 21.87s, Black 21.73s, Expert 20.38s.
  * Course distance / observed peak speed is only an estimate, not a proven lower
  * bound. The conservative review candidates were 22 / 15 / 10 / 10 seconds.
  * Bunny retains the previously accepted 15-second score floor so enabling its

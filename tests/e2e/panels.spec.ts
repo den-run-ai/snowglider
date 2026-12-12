@@ -70,6 +70,15 @@ async function setExpanded(page: Page, toggle: string, expanded: boolean, touch:
   }
 }
 
+async function scrollToLastPanelRow(content: Locator): Promise<void> {
+  // Lower tiers keep unavailable jump and trick instructions in the DOM.
+  // Exclude only intentionally hidden rows so CSS regressions still fail.
+  const row = content.locator(':scope > :not([hidden])').last();
+  await expect(row).toBeVisible();
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeInViewport();
+}
+
 async function resizeAndSettle(page: Page, viewport: { width: number; height: number }): Promise<void> {
   await page.setViewportSize(viewport);
   // The protocol viewport updates before Android's layout viewport necessarily
@@ -201,7 +210,7 @@ test('responsive panel layout has one consistent disclosure and no HUD collision
     }
     // A short landscape viewport may scroll the body, but its final instruction,
     // statistic, or zoom row must remain reachable without moving the header.
-    await content.locator(':scope > :last-child').scrollIntoViewIfNeeded();
+    await scrollToLastPanelRow(content);
     const scroll = await content.evaluate((el) => ({
       height: el.clientHeight, total: el.scrollHeight, top: el.scrollTop,
     }));
@@ -234,7 +243,7 @@ test('responsive panel layout has one consistent disclosure and no HUD collision
         const content = page.locator(`#${panel.content}`);
         expect(await content.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
           `${panel.content} clips at ${viewport.width}×${viewport.height}`).toBe(true);
-        await content.locator(':scope > :last-child').scrollIntoViewIfNeeded();
+        await scrollToLastPanelRow(content);
         await expectHudLayout(page);
         await setExpanded(page, panel.toggle, false, hasTouch);
       }

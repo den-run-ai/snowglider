@@ -231,8 +231,8 @@ async function main() {
     }
   }
 
-  // Ski spray: same double-run comparison. The accumulator is module-level, so
-  // drain it to a known state via an airborne frame (which resets it) first.
+  // Ski spray: same double-run comparison. Start each pool with an airborne
+  // frame so the first contact always begins with zero banked ticks.
   {
     const countSpray = (dt, seconds) => {
       RC.resetRunStreams();

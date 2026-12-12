@@ -141,6 +141,11 @@ they read clearly differently to drive and to watch.
 | **Tuck**  | Up, no steer or brake, grounded | 25% less base drag (`TUCK_DRAG_FACTOR = 0.75`), with `accel = 10` on `-z` (Blue). Steering, braking, releasing Up, or taking off restores the corresponding normal drag model. |
 | **Hop turn** | Jump **+** Left/Right (grounded) | A quick edge-set pivot: snaps heading ~0.4 rad toward the steer, scrubs ~18% speed, small pop; lands on a fresh edge (see §4) |
 
+**Ranked physics v5.** Geometric takeoffs on Expert (§4.3) can change race times.
+The game starts separate v5 records on all four levels to keep one physics
+version per client. Older clients retain their v4 boards. Score floors remain
+15 / 15 / 10 / 10 seconds for Bunny / Blue / Black / Expert.
+
 The v4 tuck corrects an advertised low-drag stance that previously kept all of
 coasting's drag. On the actual Blue surface, three seconds of Up from spawn now
 reaches 10.13 m/s (previously 7.76), while coasting is byte-identical at 3.91 m/s.
@@ -293,13 +298,16 @@ its `!jump` takeoff-precedence term, so holding Jump on such a tier would suppre
 auto-pops and diverge from the no-input trajectory. No shipped tier uses it.
 
 ```
-// Auto-jump over terrain lips / moguls. Skipped while Jump is held so a deliberate
+// Natural terrain lips / moguls. The separate designed-ramp test (§4.3) runs
+// on the resulting grounded step. Skipped while Jump is held so a deliberate
 // jump input wins on a combined lip+jump frame (meaningful jumps #47, §3.1); the
 // `!jump` term is a no-op on every no-input/coasting frame, so the baseline is
 // unchanged. A terrain auto-jump is never player-initiated: playerJump := false.
 // `tuning.autoJump` (true on Blue == default) gates the whole branch per tier.
 if (!isInAir && tuning.autoJump && !jump && heightDifference < -0.8 && currentSpeed > 12 && jumpCooldown <= 0):
-    verticalVelocity = 6 + currentSpeed * 0.3 ; isInAir = true ; playerJump = false
+    verticalVelocity = lipLaunch ? naturalLipVelocity : 6 + currentSpeed * 0.3  // §4.3
+    isInAir = true
+    playerJump = false
 
 // Manual jump (Space / touch) — straight pop when NOT steering. Marks this air
 // phase player-initiated so the landing can grade it and award a boost (#47, §3.1).
@@ -408,30 +416,29 @@ frame's burial overlap to `safe` / `buried` / `dodgedFirst` / `dodged`:
 
 ### 4.1 Freestyle tricks (#32 — Expert tier only)
 
-On the ◆◆ **Expert** tier (`ski.freestyleTricks` in `src/difficulty.ts` — the only
-tier that sets it), **every** jump's air phase accepts trick input — a deliberate
-manual pop *and* a sculpted terrain **kicker** (auto-jump). Kicker air is the main
-way you get big air on Expert, and on **touch** it is the *only* air a player reaches
-(a manual pop needs a steer-free tap in the CENTER region), so a kicker sets a
-`freestyleAir` flag — gated on `tuning.freestyleTricks`, so every other tier's kicker
-stays non-freestyle and byte-identical (#32 mobile fix). `freestyleAir` is a *superset*
-of `playerJump`: it opts the phase into trick input + a graded landing **without**
-marking it a deliberate jump, so a passive kicker never triggers the deliberate-jump-only
-**avalanche-dodge** or **obstacle-clear** rewards (those stay strictly on `playerJump` —
-a natural lip is not an avalanche-immunity farm). The tricks re-use the existing controls
-while airborne:
+On **Expert** (`ski.freestyleTricks`), manual jumps and terrain launches
+both set `freestyleAir`. That flag enables airborne tricks and a graded landing.
+Only a straight manual jump sets `playerJump`, which grants eligibility for
+avalanche dodges and obstacle-clear rewards. Hop turns set neither flag.
+
+**Held controls on a passive takeoff.** The kernel records the four direction
+buttons held when a ramp or natural terrain lip launches the skier. A continuous
+tuck or brake does not start a flip. Held steering keeps its lateral drift
+without adding spin. A new press in the air starts the corresponding trick,
+including a change of direction. Releasing a button re-arms only that button.
+Landing, resetting or jumping manually clears the held-button mask. A deliberate
+jump still accepts an immediate flip.
 
 ```
 // Double gate: tuning.freestyleTricks (Expert only) AND the freestyleAir flag —
 // set at a deliberate manual pop AND at an Expert kicker, so kicker air is a full
 // freestyle phase (manual pops and kickers both count). playerJump (dodge/clear) is
 // left FALSE on a kicker, so a passive lip launch is never dodge-worthy.
-// Pure userData accumulator writes — pos/velocity are NEVER touched here (the
-// existing ±5 m/s² airControl drift above is unchanged and still applies):
+// Apply only newly pressed or re-armed directions. Air steering runs independently.
 Left/Right : trickSpin ∓= 360 * delta      // SPIN_RATE_DEG (deg/s of yaw, right = +)
 Up/Down    : trickFlip ±= 300 * delta      // FLIP_RATE_DEG (+ = frontflip, − = backflip)
-Jump       : re-press → grab               // released after takeoff first (arms), then held:
-             trickGrabTime += delta        // the takeoff press itself can never grab
+Jump       : press in air → grab           // release a manual takeoff press first
+             trickGrabTime += delta
 
 // At touchdown, the landing branch settles the tricks (gradeFreestyleTrick):
 spinHalves = floor((|trickSpin| + 60) / 180)   // completed 180s within SPIN_LAND_TOL_DEG
@@ -528,8 +535,41 @@ launch nothing on a steep base slope. The ramp term is added in the **one canoni
 the physics sampler — the §2.2 shared-surface contract — and `setTerrainKickers`
 resets the height cache like the corridor. Pinned by `tests/kicker-tests.js`.
 
-**Lip-consistent launch** (`tuning.lipLaunch` — Expert only; every other tier keeps
-the frozen constant):
+**Crossing a designed lip in v5.** The mesh spreads the drop over a two-unit
+cell. A centered rider approaching at 13–25 m/s saw a maximum drop of 0.712
+units in one 60 Hz step, below the natural jump threshold of 0.8. The Expert
+kernel now intersects the grounded step with the lip after steering and drag.
+It samples the shared taper at the crossing, starts at the rendered crest height
+and integrates vertical motion only for the remaining fraction of that step.
+
+```
+crossing    = previousZ >= lip.z && nextZ < lip.z
+forward     = -velocity.z
+rise        = kickerRampHeight(crossingX, lip.z)
+launch      = crossing && forward > 7 && rise > 0.8
+pitch       = 2 × rise / length
+initial_v_y = clamp(forward × pitch × LIP_K, LIP_MIN, LIP_MAX)
+```
+
+The speed component normal to the lip prevents a sideways skid from
+triggering a launch. The center of the ramp gives more lift than the shoulders.
+The pitch comes from the quadratic ramp at a fixed offset from the course
+line. The launch requires `autoJump` and `lipLaunch`, an expired cooldown and
+no manual jump or hop. A passive launch enables tricks on Expert and leaves
+`playerJump` false, so the skier gains no dodge or clear reward.
+
+The bends slow riders considerably. A test rider from spawn reached the first
+lip at 7.51 m/s downhill and landed cleanly. The paced route crossed all three
+below 6.6 m/s downhill. A 7 m/s threshold lets players choose either line.
+`tests/kicker-launch-tests.js` checks a real approach, takeoff timing, side
+and cooldown exclusions, control precedence and 15 centered takeoffs and
+landings across all three ramps. Holding Up throughout must give the same
+grade and air score as releasing it at takeoff. The full-course winnability
+test separately checks that riders can out-ski the avalanche.
+
+**Natural terrain launches.** The original one-tick drop trigger remains in
+place for unmarked terrain. Expert derives lift from these slope samples.
+The other jumping tiers keep the original velocity formula.
 
 ```
 // In the auto-jump branch, when tuning.lipLaunch. NOTE: by the time the auto-jump
@@ -544,14 +584,8 @@ slopeAhead  = (h(pos + u·2) − h(pos)) / 2                // − = keeps dropp
 v_y         = clamp(speed · Δslope · LIP_K(1), LIP_MIN(4), LIP_MAX(16))
 ```
 
-Bigger ramps at higher speed give proportionally bigger, physically plausible arcs
-— which is what makes the kickers *work*. The manual-jump pop stays a constant
-"ollie" on all tiers (it's an input, not terrain). Pinned by the harness's
-**lipLaunch gate**: flag off ⇒ the legacy `6 + 0.3·speed` bytes; flag on ⇒ exactly
-the exported formula (cap + speed-scaling asserted); off-lip descents are
-byte-identical under either flag. The follow-the-line **winnability** gate now runs
-Expert too — the line rider goes straight off all three kickers and must still
-finish, stay in the corridor, and out-ski the slide, every seed.
+The physics harness checks the natural launch formula, cap and speed scaling.
+Ordinary descents away from lips remain identical with either flag setting.
 
 ---
 
@@ -829,6 +863,7 @@ then reverted so the camera manager's smoothing never re-ingests its own shake.
 | Avalanche dodge score / escape impulse (JP-3) | 250 / ×1.10 (once per slide) | `game/main-loop.ts` |
 | Lip launch (JP-6): K / min / max / sample dist | 1.0 / 4 / 16 m/s / 2 u | `snowman/physics.ts` |
 | Combo chain (JP-7): step factor / cap | ×1.25 / ×3 | `game/combo.ts` |
+| Expert lip crossing (v5) | Forward > 7 m/s, rise > 0.8 u | `snowman/physics.ts` |
 | Expert kickers (JP-6) | 3 × `{length 7, halfWidth 7, height 3.0}` (u² ramp) | `difficulty.ts` `features` |
 | Freestyle spin / flip rate (Expert, #32) | 360 / 300 deg/s | `snowman/physics.ts` |
 | Freestyle score (per 180° spin / 360° flip / grab s) | 40 / 120 / 60 | `snowman/physics.ts` |

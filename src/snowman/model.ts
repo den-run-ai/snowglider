@@ -4,6 +4,7 @@ import { setSnowmanUserData, type BaseTransform, type SnowmanUserData } from './
 import { getSnowmanSnowMaterial } from './snow-material.js';
 import { createSkis } from './ski.js';
 import { createFace } from './face.js';
+import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
 
 // The shaped skis (issue #189) — geometry, loft builder, and per-tier top-sheet
 // colours — live in ./ski.ts. SKI_TOP_SHEET is re-exported here so existing importers
@@ -79,6 +80,7 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   const bottom = new THREE.Mesh(bottomGeo, snowMaterial);
   bottom.position.y = 2;
   bottom.castShadow = true;
+  bottom.receiveShadow = true;
   group.add(bottom);
 
   // Middle sphere
@@ -87,6 +89,7 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   const middle = new THREE.Mesh(middleGeo, snowMaterial);
   middle.position.y = 4.5;
   middle.castShadow = true;
+  middle.receiveShadow = true;
   group.add(middle);
 
   // Head sphere
@@ -95,6 +98,7 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   const head = new THREE.Mesh(headGeo, snowMaterial);
   head.position.y = 7.0; // Lowered head to sit on middle sphere (4.5 + 1.5 + 1.0)
   head.castShadow = true;
+  head.receiveShadow = true;
   group.add(head);
   
   // Eyes
@@ -341,20 +345,24 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   // flip applied to the root orbits the feet — visually wrong (a somersault rotates
   // about the body's center of mass). Interpose one child group at the mass-weighted
   // center (radii 2 / 1.5 / 1 ⇒ masses ∝ 8 / 3.375 / 1 ⇒ COM ≈ y 3.1) holding EVERY
-  // part (skis included — the whole snowman flips), each child re-based by −COM_Y so
-  // world placement is identical at rest. pose.ts applies `trickFlip` to THIS pivot
-  // while the root keeps position / yaw / terrain tilt — so the follow camera (which
-  // reads the root) stays steady through a flip. Purely structural: the userData
+  // part (skis included — the whole snowman flips). Two independent frames at
+  // the soles let the torso tuck and bank while the skis follow the snow plane.
+  // The root keeps position/yaw so camera tracking stays steady. The userData
   // part/shatter registries keep their references (debris resolves world transforms
   // via getWorldPosition), and partBaseTransforms below is recorded AFTER the
   // restructure so the flex layer's neutral bases match the new locals.
   const COM_Y = 3.1;
   const flipPivot = new THREE.Group();
   flipPivot.position.y = COM_Y;
+  const { bodyPose, skiFrame } = withPrivateThreeRandom(() => ({
+    bodyPose: new THREE.Group(), skiFrame: new THREE.Group()
+  }));
+  bodyPose.position.y = skiFrame.position.y = -COM_Y;
   for (const child of [...group.children]) {
-    child.position.y -= COM_Y;
-    flipPivot.add(child); // Object3D.add() reparents from `group`
+    const frame = child === leftSki || child === rightSki ? skiFrame : bodyPose;
+    frame.add(child);
   }
+  flipPivot.add(bodyPose, skiFrame);
   group.add(flipPivot);
 
   // Neutral local transforms, kept OFF the registries so a generic loop over .parts
@@ -365,7 +373,7 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   const modelData = {
     leftSki, rightSki,
     leftSkiBaseX: leftSki.position.x, rightSkiBaseX: rightSki.position.x,
-    parts, shatterRoots, flipPivot,
+    parts, shatterRoots, flipPivot, bodyPose, skiFrame,
     partBaseTransforms: recordBaseTransforms(parts)
   };
   const userData: SnowmanUserData & typeof modelData = modelData;

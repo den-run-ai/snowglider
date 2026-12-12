@@ -23,11 +23,12 @@ async function main() {
 
   for (const bad of [
     { plowCharge: '0.5' }, { currentRotX: NaN }, { trickSpin: Infinity },
+    { heldAtTakeoff: 16 }, { heldAtTakeoff: -1 }, { heldAtTakeoff: 0.5 },
     { playerJump: 'false' }, { technique: 'teleport' },
     { leftSki: { position: { x: 0 }, rotation: { y: 'zero', z: 0 } } },
     { clearedObstacles: { 'tree:1': 'yes' } }, { parts: { bottom: {} } },
     { partBaseTransforms: { bottom: { position: {}, rotation: {}, scale: {} } } },
-    { flipPivot: {} }, { shatterRoots: [{}] }
+    { flipPivot: {} }, { skiFrame: {} }, { bodyPose: {} }, { shatterRoots: [{}] }
   ]) {
     rig.userData = bad;
     assert.throws(() => getSnowmanUserData(rig), TypeError,
@@ -53,6 +54,8 @@ async function main() {
   assert.strictEqual(modelData.parts, model.userData.parts);
   assert.ok(modelData.parts?.bottom instanceof THREE.Mesh);
   assert.ok(modelData.flipPivot instanceof THREE.Group);
+  assert.ok(modelData.bodyPose instanceof THREE.Group);
+  assert.ok(modelData.skiFrame instanceof THREE.Group);
   assert.ok(modelData.shatterRoots?.every(part => part instanceof THREE.Object3D));
   console.log('PASS: snowman metadata validates external rigs, shares typed state and has a cached hot path');
 }

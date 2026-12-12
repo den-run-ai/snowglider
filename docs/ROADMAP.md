@@ -177,7 +177,7 @@ The replacement work is tracked in **#381** — attack the static descent by dee
 The next attempt needs a clear goal and an immediate replay action.
 
 - **Implemented:** Bunny, Blue, Black and Expert have distinct course/tuning configurations, start/result pickers and separate local bests, splits and ghost records. The seeded course line drives terrain, gates, obstacles and per-tier avalanche behavior; the follow-the-line harness checks winnability.
-- **All-level ranking (#473):** all four tiers are ranked and deployed. Physics v4 floors are 15 / 15 / 10 / 10 seconds for Bunny / Blue / Black / Expert, with a 600-second cap ([score-limits.ts](../src/score-limits.ts)); historical schemas keep their old bounds. Save/restore uses account-owned bests, while the device best remains separate. Real-provider and shared-device acceptance remains.
+- **All-level ranking (#473):** all four tiers are ranked and deployed. Physics v5 floors are 15 / 15 / 10 / 10 seconds for Bunny / Blue / Black / Expert, with a 600-second cap ([score-limits.ts](../src/score-limits.ts)); historical schemas keep their old bounds. Save/restore uses account-owned bests, while the device best remains separate. Real-provider and shared-device acceptance remains.
 - **Daily mountain and friend challenge (#474/#477):** implemented in this source stack with a named UTC course, locked reproducible identity, isolated device personal bests, target comparison and replay/share actions. Global daily boards and account saving remain open. The #475 funnel records actual playable first/second/later attempts and terminal outcomes independently of saving, with bounded daily/friend attribution.
 - **Next:** qualify the daily play/compare/retry loop and measure repeat runs; extend daily saving under separate rules and ownership. Split comparison, optional personal ghost and small earned cosmetics can follow. Keep replay available through sign-in or save failures.
 - **Later:** achievements, missions and cross-player ghosts. The existing hidden-ghost implementation is a foundation, not an already-visible replay feature.
@@ -440,7 +440,7 @@ several landed after this roadmap was first written):
 | Update three.js + validate testing/audio | #29 | ✅ **closed** — r160 upgrade (#75/#76) + native-audio rewrite |
 | Frame-rate-independent physics (fixed-timestep, no tunneling) + runtime diagnostics | #209 | ✅ shipped — fixed-timestep accumulator in `main-loop.ts` (physics on a 1/60 grid, render interpolation), avalanche friction made FPS-independent, and a read-only telemetry layer (`src/diagnostics.ts`, [`DIAGNOSTICS.md`](DIAGNOSTICS.md)) that watches the tunneling/runaway-speed bug class live |
 | Rendering test tiers (perf/draw-call budget + visual regression) | #248 | ◐ perf budgets (#220) and exact BASE/HEAD scene comparisons (#447) shipped; DOM-overlay coverage and approved persistent baselines remain |
-| Leaderboard floors, historical data and global ghosts | #235, #473 | ◐ current v4 per-tier floors and all-level boards implemented; historical cleanup and cross-player ghost work remain separate. No historical data purge is implied. |
+| Leaderboard floors, historical data and global ghosts | #235, #473 | ◐ current v5 per-tier floors and all-level boards implemented; historical cleanup and cross-player ghost work remain separate. No historical data purge is implied. |
 | Ghost-attested score submissions (anti-cheat ceiling) | — | ○ design sketch — see [Anti-cheat ceiling](#anti-cheat-ceiling-ghost-attested-submissions) below |
 | Leaderboard unavailable / sign-in dropout + testing | #28 | ◐ scores/auth hardening + tests (#67, #73, #128/#129); Firestore-rules deploy now automated via the Rules REST API (#250/#264) |
 | Performance monitoring via Firebase | #30 | ○ open |
@@ -451,7 +451,7 @@ several landed after this roadmap was first written):
 #### Anti-cheat ceiling: ghost-attested submissions
 
 Current Firestore rules enforce account ownership, key allowlists, monotonic bests
-and v4 per-tier time bounds: 15 seconds for Bunny/Blue, 10 seconds for Black/Expert,
+and v5 per-tier time bounds: 15 seconds for Bunny/Blue, 10 seconds for Black/Expert,
 and a 600-second cap ([firestore.rules](../firestore.rules), [score-limits.ts](../src/score-limits.ts)).
 Historical namespaces retain their original validators. Scoring remains
 **client-authoritative**: a patched client can forge a plausible time within its
@@ -470,7 +470,7 @@ Admin SDK:
 - start/finish positions match the course (`z = -15` → `FINISH_Z`).
 
 Then lock direct client writes on the affected ranked boards with `allow write: if false`;
-the server would own validated submissions. The current v4 boards still accept
+the server would own validated submissions. The current v5 boards still accept
 owner-authenticated client writes.
 
 Costs and limits, stated honestly: this is the project's first backend (Blaze plan,

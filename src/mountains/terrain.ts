@@ -55,9 +55,8 @@ let activeCorridor: TerrainCorridor | null = null;
 // --- Designed air: kickers on the course line (jump-system completion JP-6) -------
 //
 // A tier can ship sculpted kickers/tabletops sitting ON its descent centerline: a
-// ramp that rises smoothly (smootherstep — no gradient kink on the approach) to a
-// lip and then DROPS — the drop is what the kernel's auto-jump reads as a terrain
-// lip, and with `tuning.lipLaunch` the takeoff velocity derives from the ramp
+// ramp that rises quadratically to a lip and then drops. The kernel checks the
+// actual swept crossing of that lip. Takeoff velocity derives from the ramp
 // geometry the player actually rode off. Same guardrail pattern as the corridor:
 // tiers without `features` never set kickers, the term is skipped entirely, and the
 // terrain is byte-identical.
@@ -134,6 +133,26 @@ export function kickerRampHeight(x: number, z: number): number {
     add += spec.height * u * u * smootherstep01(lat);
   }
   return add;
+}
+
+/**
+ * Intersect one grounded downhill step with the active ramp crests. The rendered
+ * grid spreads the drop over a whole cell, so a per-tick height delta alone can
+ * miss the lip. Use the same taper as the terrain at the exact crossing point.
+ * The lip belongs to the step leaving it, including a step starting exactly on it.
+ */
+export function crossedKickerLip(x: number, z: number, nextX: number, nextZ: number) {
+  if (!activeKickers || nextZ >= z) return null;
+  for (const spec of activeKickers.specs) {
+    if (z < spec.z || nextZ >= spec.z) continue;
+    const lipX = x + (nextX - x) * ((z - spec.z) / (z - nextZ));
+    const rise = kickerRampHeight(lipX, spec.z);
+    if (rise > 0) {
+      // d(height * u²)/d(distance) at u = 1, at a fixed offset from the lane.
+      return { x: lipX, z: spec.z, rise, pitch: 2 * rise / spec.length };
+    }
+  }
+  return null;
 }
 
 /**

@@ -50,12 +50,9 @@ export type RockPosition = RenderedRockPosition;
 
 export const ROCK_COLLISION_MIN_SIZE = 1.25;
 
-// Keep the central ski line and the spawn pocket clear of *collidable* rocks: the
-// run must always stay navigable (mirrors the tree clear-corridor in trees.ts) and
-// the player must never spawn on, or right next to, a hazard. Decorative rocks are
-// still rendered everywhere — only their hazard status is suppressed here. Both
-// exclusions are widened by the rock's own collision radius below, so a rock whose
-// *center* sits just outside the corridor/pocket can't still reach into it.
+// Keep the central ski line and the spawn pocket clear of visible rocks and
+// hazards alike. Both exclusions include the rock's own collision radius so
+// colliders just outside the corridor/pocket can't still reach into it.
 const ROCK_COLLISION_PATH_HALF_WIDTH = 5;     // central ski-line corridor half-width, before the rock radius is added
 const ROCK_COLLISION_START_CLEAR_RADIUS = 10; // clear pocket around the snowman start, before the rock radius is added
 // Snowman spawn, mirroring resetSnowman() in snowman.ts (pos.x = 0, pos.z = -15).
@@ -81,7 +78,11 @@ export function rockCollisionRadius(size: number): number {
  * off the run, or crash the player on spawn.
  */
 export function rockIsCollisionHazard(x: number, z: number, size: number): boolean {
-  if (size < ROCK_COLLISION_MIN_SIZE) return false;
+  return size >= ROCK_COLLISION_MIN_SIZE && clearsSkiLaneAndSpawn(x, z, size);
+}
+
+/** Keep the same safety area free of both colliders and decorative rocks. */
+function clearsSkiLaneAndSpawn(x: number, z: number, size: number): boolean {
   const radius = rockCollisionRadius(size);
   // Clearance is measured from the run's centerline at this z (the winding corridor for
   // Black); lane === 0 for straight tiers, so this stays `Math.abs(x)` for Bunny/Blue.
@@ -148,12 +149,6 @@ function getRockNormalTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-// Number of global Math.random() values THREE draws for one Material's UUID. main built
-// one MeshStandardMaterial per rock (that draw happened per rock); with the shared
-// materials below it happens once, so createRock burns this many draws per rock to keep
-// the per-rock global budget — and thus downstream placement — byte-identical to main.
-const ROCK_MATERIAL_UUID_DRAWS = 4;
-
 // Two shared rock materials (boulder / cliff), built once and reused across the few
 // hundred rock meshes instead of one MeshStandardMaterial per rock. Safe because the
 // per-rock stone hue + snow cap ride in each geometry's vertex-colour attribute (see
@@ -166,8 +161,7 @@ function getRockMaterial(cliff: boolean): THREE.MeshStandardMaterial {
   if (existing) return existing;
   // Resolve the shared normal map OUTSIDE the private-RNG guard so its one-time texture
   // UUID draw still lands on the global stream exactly as main's did (main created it on
-  // the first rock). Only the material's own UUID draw is guarded, and it is compensated
-  // per rock by the burn in createRock.
+  // the first rock). The shared material's UUID stays on its own private stream.
   const normalMap = getRockNormalTexture();
   const mat = withPrivateThreeRandom(() => new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -457,7 +451,7 @@ function faceHash01(seed: number, face: number): number {
  *    seat instead of glowing.
  *
  * Deterministic and RNG-stream-neutral: every per-face variation comes from
- * faceHash01(seed, face) — zero global Math.random() draws (the 448/340 per-rock
+ * faceHash01(seed, face) — zero global Math.random() draws (the 444/336 per-rock
  * budget is pinned by rock-material-tests.js). Same {seed, size, cliff} ⇒
  * byte-identical colour buffer (pinned by rock-snow-color-tests.js).
  *
@@ -650,7 +644,7 @@ export interface RockOptions {
 //    covers — tightest on the Black pinch gates.
 //  - RADIAL ENVELOPES unchanged: boulders stay inside 1.25·size, cliffs 1.8·size
 //    (the grounding envelopes placement's sink depths were tuned against).
-//  - Private seeded stream only — zero global Math.random() draws (the 448/340
+//  - Private seeded stream only — zero global Math.random() draws (the 444/336
 //    budget and downstream tree placement are untouched).
 const WARP_MAX_RADIAL_BOULDER = 1.25;
 const WARP_MAX_RADIAL_CLIFF = 1.8;
@@ -899,14 +893,11 @@ export function createRock(size: number, opts: RockOptions = {}): THREE.Mesh {
   // rocks are dodecahedra; the flag is geometry-agnostic and survives a future change.
   rock.userData.isRock = true;
 
-  // Compatibility burn: sharing the material removed the per-rock MeshStandardMaterial
-  // UUID draw (4 global Math.random values) that main made for every rock. Consume the
-  // same 4 here so createRock leaves the global stream exactly where main did — otherwise
-  // rock/tree placement (terrain-mesh runs addRocks before addTrees on the same stream)
-  // shifts and the byte-identical physics/winnability baselines break. Pinned by the
-  // RNG-budget test in rock-material-tests.js.
-  for (let i = 0; i < ROCK_MATERIAL_UUID_DRAWS; i++) Math.random();
-
+  // The ranked production layout consumes 444 draws per boulder and 336 per
+  // cliff after texture warmup. The old four unused Math.random() calls here
+  // were optimized away in dist, changing every subsequent hazard in dev/tests.
+  // Keep the shipped sequence everywhere. The production course tests fingerprint
+  // the full ordered collider lists as well as the source-side draw counts.
   return rock;
 }
 
@@ -941,9 +932,8 @@ function hazardTopY(rock: THREE.Mesh, terrainHeight: number, size: number, cliff
 //
 // `outAllRendered`, when supplied, is filled with EVERY rendered rock (scatter boulders
 // + cliff blocks), not just the collision-hazard subset that's returned. Contact shadows
-// (mountains/contact-shadows.ts) need the full rendered set so decorative rocks — and
-// large rocks filtered out of the hazard list by the ski-lane/spawn safety checks — still
-// get a grounding blob (Codex review #243). Optional, so existing callers are unchanged.
+// (mountains/contact-shadows.ts) need the full rendered set, including small stones
+// off the course. Suppressed rocks must leave neither shadows nor snow collars.
 export function addRocks(
   scene: THREE.Scene,
   outAllRendered?: RenderedRockPosition[],
@@ -1035,6 +1025,15 @@ export function addRocks(
     rock.rotation.x = Math.atan(gradient.z) * 0.8;
     rock.rotation.z = -Math.atan(gradient.x) * 0.8;
 
+    // The protected lane and spawn pocket must LOOK clear too. A large rock
+    // whose collider was suppressed used to appear directly under the skis.
+    // Cull after the geometry and rotation draws so removing a decoration never
+    // shifts the next rock or the downstream forest. Only the geometry is owned.
+    if (!clearsSkiLaneAndSpawn(pos.x, pos.z, pos.size)) {
+      rock.geometry.dispose();
+      return;
+    }
+
     if (grounding && pos.size >= COLLAR_MIN_SIZE) {
       collarEntries.push({ x: pos.x, z: pos.z, size: pos.size, seed: shapeSeed(pos.x, pos.z) });
     }
@@ -1042,7 +1041,7 @@ export function addRocks(
     scene.add(rock);
     outAllRendered?.push({ x: pos.x, y: terrainHeight, z: pos.z, size: pos.size });
 
-    if (rockIsCollisionHazard(pos.x, pos.z, pos.size)) {
+    if (pos.size >= ROCK_COLLISION_MIN_SIZE) {
       collisionRockPositions.push({
         x: pos.x, y: terrainHeight, z: pos.z, size: pos.size,
         topY: hazardTopY(rock, terrainHeight, pos.size, false),
@@ -1088,6 +1087,10 @@ export function addRocks(
         const g = getTerrainGradient(bx, bz);
         rock.rotation.x = Math.atan(g.z) * 0.8;
         rock.rotation.z = -Math.atan(g.x) * 0.8;
+        if (!clearsSkiLaneAndSpawn(bx, bz, bSize)) {
+          rock.geometry.dispose();
+          continue;
+        }
         scene.add(rock);
         outAllRendered?.push({ x: bx, y: bHeight, z: bz, size: bSize });
 
@@ -1098,7 +1101,7 @@ export function addRocks(
           chipEntries.push({ x: bx, z: bz, size: bSize, seed: shapeSeed(bx, bz) });
         }
 
-        if (rockIsCollisionHazard(bx, bz, bSize)) {
+        if (bSize >= ROCK_COLLISION_MIN_SIZE) {
           collisionRockPositions.push({
             x: bx, y: bHeight, z: bz, size: bSize,
             topY: hazardTopY(rock, bHeight, bSize, true),

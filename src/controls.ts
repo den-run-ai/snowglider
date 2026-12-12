@@ -50,7 +50,7 @@ interface TouchState {
    *  a keyboard key is holding at the same time. */
   touchHeld: Record<ControlName, boolean>;
   controlRegions: Partial<Record<ControlName, TouchRegion>>;
-  showVisualControls: boolean;   // production affordances (small faint pads, default ON on mobile)
+  showVisualControls: boolean;   // production pads (default ON on mobile)
   showDebugTouchZones: boolean;  // full-region debug rectangles (?debugTouchZones=1 only)
 }
 
@@ -97,6 +97,44 @@ function controlAtPoint(x: number, y: number): ControlName | null {
 }
 
 const CONTROL_NAMES: readonly ControlName[] = ['left', 'right', 'up', 'down', 'jump'];
+
+// The UI needs the latest held state immediately. Physics needs the state at
+// each 60 Hz tick: a press and release can both arrive between two paints.
+// Keep transitions only (no repeated keydowns or touch moves within a pad).
+const pendingInputs: { time: number; state: ControlState }[] = [];
+let sampledControls = { ...gameControls };
+// Reconstructing the same 60 Hz boundary from different render intervals
+// can put a 50 ms tick a fraction below 50. Allow one nanosecond of roundoff.
+const TICK_EPSILON_MS = 1e-6;
+
+function syncInputHistory(): void {
+  pendingInputs.length = 0;
+  sampledControls = { ...gameControls };
+}
+
+function recordInput(event: Event): void {
+  const previous = pendingInputs.at(-1)?.state ?? sampledControls;
+  if (CONTROL_NAMES.every(name => previous[name] === gameControls[name])) return;
+  // Older WebKit timestamps may be epoch-based, while rAF uses timeOrigin.
+  const time = event.timeStamp > 1e12 ? event.timeStamp - performance.timeOrigin : event.timeStamp;
+  // Bound memory even during a suspended loop. Keep the most recent changes.
+  if (pendingInputs.length >= 32) sampledControls = pendingInputs.shift()!.state;
+  pendingInputs.push({ time, state: { ...gameControls } });
+}
+
+function sampleControls(stepEndMs: number): ControlState {
+  // Preserve the mutable test seam and avoid allocations on idle frames.
+  if (pendingInputs.length === 0) return gameControls;
+  while (pendingInputs.length && pendingInputs[0]!.time <= stepEndMs + TICK_EPSILON_MS) {
+    const previous = sampledControls;
+    sampledControls = pendingInputs.shift()!.state;
+    // A sub-tick jump tap must occupy one step. Keep the steering state
+    // at takeoff (hop vs straight jump), and preserve the release needed
+    // to arm an Expert grab even if the next press has already arrived.
+    if (previous.jump !== sampledControls.jump) break;
+  }
+  return sampledControls;
+}
 
 // Which controls a physical KEY is currently holding. The shared gameControls bit
 // is the OR of this ledger and touchState.touchHeld, so on hybrid/touchscreen
@@ -161,6 +199,7 @@ let jumpEnabled = true;
 // the camera once per stale keydown listener). Omitted by the internal re-init call in
 // toggleTouchControls and any caller that never tears down.
 function setupControls(signal?: AbortSignal): ControlState {
+  signal?.addEventListener('abort', resetControls, { once: true });
   // Set up keyboard controls
   setupKeyboardControls(signal);
 
@@ -184,6 +223,7 @@ function setupKeyboardControls(signal?: AbortSignal) {
     if (event.repeat && !pressedKeys.has(identity)) return;
     pressedKeys.set(identity, name);
     applyKeyboardOwnership();
+    recordInput(event);
   };
 
   // Handle keyboard down events
@@ -234,7 +274,10 @@ function setupKeyboardControls(signal?: AbortSignal) {
   // Release by physical identity even if Shift/layout/focus changed the key's
   // text since keydown. A key not owned by gameplay cannot release another key.
   const handleKeyUp = (event: KeyboardEvent) => {
-    if (pressedKeys.delete(keyIdentity(event))) applyKeyboardOwnership();
+    if (pressedKeys.delete(keyIdentity(event))) {
+      applyKeyboardOwnership();
+      recordInput(event);
+    }
   };
 
   // Register on `window` ONLY. A keydown dispatched at the focused element bubbles
@@ -259,7 +302,7 @@ function setupKeyboardControls(signal?: AbortSignal) {
 // Two SEPARATE visual concepts share the touch-region math (both pointer-events:none,
 // neither affects touch INPUT, which is always active):
 //
-// 1. Production touch AFFORDANCES — small, faint, centered pads (one per region) that
+// 1. Production touch AFFORDANCES — compact labeled pads (one per region) that
 //    tell a phone player where left/right/up/down/jump live. Gameplay UI, ON by default
 //    on mobile: when they were removed outright, players reported the touch controls as
 //    having disappeared (the mobile regression this guards against).
@@ -268,10 +311,10 @@ function setupKeyboardControls(signal?: AbortSignal) {
 //    plates" over the scene (the snow-plates complaint), so they stay behind the
 //    explicit `?debugTouchZones=1` opt-in and are never the production UI.
 
-// Production affordance styling: faint enough to never read as scene geometry.
-const AFFORDANCE_IDLE_BG = 'rgba(255, 255, 255, 0.07)';
-const AFFORDANCE_ACTIVE_BG = 'rgba(255, 255, 255, 0.3)';
-const AFFORDANCE_BORDER = '1px solid rgba(255, 255, 255, 0.14)';
+// Dark, compact pads keep white labels readable against snow and sky.
+const AFFORDANCE_IDLE_BG = 'rgba(16, 38, 57, 0.66)';
+const AFFORDANCE_ACTIVE_BG = 'rgba(0, 100, 99, 0.95)';
+const AFFORDANCE_BORDER = '1px solid rgba(255, 255, 255, 0.78)';
 // Debug hit-zone styling: dimmer than the pre-gate 0.2/0.4 originals but full-region.
 const DEBUG_ZONE_IDLE_BG = 'rgba(255, 255, 255, 0.16)';
 const DEBUG_ZONE_ACTIVE_BG = 'rgba(255, 255, 255, 0.4)';
@@ -355,10 +398,22 @@ function setupTouchControls(signal?: AbortSignal) {
     setupButtonTouchHandlers(signal);
   }
   
-  // Calculate and update touch regions based on screen dimensions
+  // Keep the familiar screen thirds, but extend the steering zones toward
+  // the thumbs. Leave the skier visible by drawing the jump pad below it.
+  // Reserve room for the collapsed camera and action buttons on small phones.
+  const padY: Record<ControlName, number> = { left: 0, right: 0, up: 0, down: 0, jump: 0 };
+  let padSize = 0;
   const updateTouchRegions = () => {
     const width = window.innerWidth;
     const height = window.innerHeight;
+    padSize = Math.max(44, Math.min(58, width / 6, height / 7));
+    const narrow = width < 480;
+    const aboveCamera = height - (height > 500 ? 142 : 120) - padSize / 2;
+    padY.left = padY.right = Math.min(height * 0.73, aboveCamera);
+    padY.up = Math.min(height / 3 - padSize / 2, narrow ? Math.max(165, height * 0.22) : height / 6);
+    padY.down = Math.min(height * 5 / 6, narrow ? aboveCamera : height - 6 - padSize / 2);
+    padY.jump = Math.min(height * 0.69, padY.down - padSize - 10);
+    const brakeStart = (padY.jump + padY.down) / 2;
     
     // Define regions for touch controls
     touchState.controlRegions = {
@@ -367,14 +422,14 @@ function setupTouchControls(signal?: AbortSignal) {
         x: 0,
         y: height / 3,
         width: width / 3,
-        height: height / 3
+        height: height / 2
       },
       // Right side of screen (right third)
       right: {
         x: width * 2 / 3,
         y: height / 3,
         width: width / 3,
-        height: height / 3
+        height: height / 2
       },
       // Upper middle of screen
       up: {
@@ -386,16 +441,16 @@ function setupTouchControls(signal?: AbortSignal) {
       // Lower middle of screen
       down: {
         x: width / 3,
-        y: height * 2 / 3,
+        y: brakeStart,
         width: width / 3,
-        height: height / 3
+        height: height - brakeStart
       },
       // Center of screen (for jump)
       jump: {
         x: width / 3,
         y: height / 3,
         width: width / 3,
-        height: height / 3
+        height: brakeStart - height / 3
       }
     };
     
@@ -474,8 +529,16 @@ function setupTouchControls(signal?: AbortSignal) {
   // its region before lifting releases its control because its owner entry is gone,
   // not because a blanket reset clobbered every control (including keyboard-held ones).
 
+  // A touch can skip the fly-over on pointerdown. Remember that before
+  // the intro removes its class so the following touchstart cannot jump.
+  let skippingIntro = false;
+  window.addEventListener('pointerdown', (event) => {
+    skippingIntro = event.pointerType === 'touch' && document.body.classList.contains('intro-active');
+  }, { ...opts, capture: true });
+
   // Handle touch start
   const handleTouchStart = (event: TouchEvent) => {
+    if (skippingIntro) { skippingIntro = false; return; }
     if (isNonGameplayTouch(event)) return; // let UI controls + scrollable guides own their touch
     // Skip preventDefault during tests to avoid interfering with test automation
     if (!isTestModeSearch(window.location.search)) {
@@ -493,6 +556,7 @@ function setupTouchControls(signal?: AbortSignal) {
       touchState.owners[touch.identifier] = controlAtPoint(touch.clientX, touch.clientY);
     }
     applyTouchOwnership();
+    recordInput(event);
     // Repaint on every press/move/release so pads track the recomputed state (a pad
     // gated on the raw event used to sit stuck highlighted after a drift-out lift).
     repaintVisualControls();
@@ -516,9 +580,14 @@ function setupTouchControls(signal?: AbortSignal) {
         x: touch.clientX,
         y: touch.clientY
       };
-      touchState.owners[touch.identifier] = controlAtPoint(touch.clientX, touch.clientY);
+      const next = controlAtPoint(touch.clientX, touch.clientY);
+      // Only a fresh center press can jump. A steering swipe crossing
+      // the center passes through neutral instead of launching the skier.
+      touchState.owners[touch.identifier] =
+        next === 'jump' && touchState.owners[touch.identifier] !== 'jump' ? null : next;
     }
     applyTouchOwnership();
+    recordInput(event);
     repaintVisualControls();
   };
 
@@ -540,6 +609,8 @@ function setupTouchControls(signal?: AbortSignal) {
       delete touchState.owners[touch.identifier];
     }
     applyTouchOwnership();
+    if (event.type === 'touchcancel') syncInputHistory();
+    else recordInput(event);
     repaintVisualControls();
   };
 
@@ -549,21 +620,17 @@ function setupTouchControls(signal?: AbortSignal) {
   document.addEventListener('touchend', handleTouchEnd, touchOpts);
   document.addEventListener('touchcancel', handleTouchEnd, touchOpts);
   
-  // Shrink a full hit-region down to the small centered pad the production
-  // affordance draws: large enough to notice and tap-target sized (44px floor per
-  // mobile HIG), capped so it never approaches the full region on a big screen.
-  function shrinkRegionForAffordance(region: TouchRegion): TouchRegion {
-    const minSide = Math.min(region.width, region.height);
-    const size = Math.max(44, Math.min(72, minSide * 0.42));
+  // Keep every marker inside its hit region, even in short landscape viewports.
+  function markerFor(region: TouchRegion, name: ControlName): TouchRegion {
     return {
-      x: region.x + region.width / 2 - size / 2,
-      y: region.y + region.height / 2 - size / 2,
-      width: size,
-      height: size,
+      x: region.x + region.width / 2 - padSize / 2,
+      y: Math.max(region.y, Math.min(padY[name] - padSize / 2, region.y + region.height - padSize)),
+      width: padSize,
+      height: padSize,
     };
   }
 
-  // Create visual indicators for touch controls: small centered affordance pads in
+  // Create visual indicators for touch controls: small affordance pads in
   // production, or the full-region rectangles when the debug flag is on (debug wins —
   // it exists precisely to see the real hit-areas).
   function createOrUpdateVisualControls() {
@@ -575,11 +642,12 @@ function setupTouchControls(signal?: AbortSignal) {
     const debug = touchState.showDebugTouchZones;
 
     // Helper to create a control element
-    const createControlElement = (region: TouchRegion, name: string) => {
-      const visualRegion = debug ? region : shrinkRegionForAffordance(region);
+    const createControlElement = (region: TouchRegion, name: ControlName) => {
+      const visualRegion = debug ? region : markerFor(region, name);
       const element = document.createElement('div');
       element.className = `touch-control touch-${name} ${debug ? 'touch-debug-zone' : 'touch-affordance'}`;
       element.style.position = 'fixed';
+      element.style.boxSizing = 'border-box';
       element.style.left = `${visualRegion.x}px`;
       element.style.top = `${visualRegion.y}px`;
       element.style.width = `${visualRegion.width}px`;
@@ -587,6 +655,7 @@ function setupTouchControls(signal?: AbortSignal) {
       element.style.backgroundColor = debug ? DEBUG_ZONE_IDLE_BG : AFFORDANCE_IDLE_BG;
       element.style.border = debug ? DEBUG_ZONE_BORDER : AFFORDANCE_BORDER;
       element.style.borderRadius = debug ? '8px' : '50%';
+      if (!debug) element.style.boxShadow = '0 2px 6px rgba(9, 27, 48, 0.24)';
       element.style.pointerEvents = 'none'; // Don't interfere with touch events
       element.style.zIndex = debug ? '100' : '90';
       element.setAttribute('aria-hidden', 'true'); // decorative; the regions are the real input
@@ -597,41 +666,28 @@ function setupTouchControls(signal?: AbortSignal) {
       label.style.top = '50%';
       label.style.left = '50%';
       label.style.transform = 'translate(-50%, -50%)';
-      label.style.color = debug ? 'white' : 'rgba(255, 255, 255, 0.75)';
-      label.style.fontSize = '24px';
-      label.style.textShadow = '1px 1px 2px rgba(0, 0, 0, 0.7)';
-      
-      switch(name) {
-        case 'left':
-          label.innerHTML = '←';
-          break;
-        case 'right':
-          label.innerHTML = '→';
-          break;
-        case 'up':
-          label.innerHTML = '↑';
-          break;
-        case 'down':
-          label.innerHTML = '↓';
-          break;
-        case 'jump':
-          label.innerHTML = '⬤'; // Jump button
-          break;
-      }
+      label.style.color = 'white';
+      const fontSize = name === 'left' || name === 'right' ? 28 : padSize < 52 ? 13 : 15;
+      label.style.font = `bold ${fontSize}px/1 Arial, sans-serif`;
+      label.style.textShadow = '0 1px 2px rgba(0, 0, 0, 0.4)';
+      label.textContent = { left: '←', right: '→', up: 'Tuck', down: 'Brake', jump: 'Jump' }[name];
       
       element.appendChild(label);
       return element;
     };
     
     // Create all control elements
-    Object.entries(touchState.controlRegions).forEach(([name, region]) => {
+    for (const name of CONTROL_NAMES) {
+      const region = touchState.controlRegions[name];
+      if (!region) continue;
       const element = createControlElement(region, name);
       // The jump indicator respects the per-tier availability seam: created either
       // way (so a later setJumpEnabled(true) can just un-hide it) but hidden while
       // the tier has no jump verb.
       if (name === 'jump' && !jumpEnabled) element.style.display = 'none';
       document.body.appendChild(element);
-    });
+    }
+    repaintVisualControls();
   }
 }
 
@@ -676,6 +732,7 @@ function resetControls(): ControlState {
   touchState.touchHeld = { left: false, right: false, up: false, down: false, jump: false };
   pressedKeys.clear();
   for (const name of CONTROL_NAMES) keyboardHeld[name] = false;
+  syncInputHistory();
   repaintVisualControls();
 
   return gameControls;
@@ -686,6 +743,8 @@ export const Controls = {
   setupControls,
   resetControls,
   getControls: () => gameControls,
+  sampleControls,
+  syncInputHistory,
   // Per-tier jump availability seam (workstream A): called at run start with the
   // tier's `ski.manualJump`. Gates the CENTER touch region out of hit-testing and
   // hides/shows the visual jump indicator; clears any latched jump state when
@@ -707,6 +766,7 @@ export const Controls = {
       for (const id in touchState.owners) {
         if (touchState.owners[id] === 'jump') touchState.owners[id] = null;
       }
+      syncInputHistory();
     }
     // Typed query rather than `instanceof HTMLElement`: the headless (jsdom) harness
     // only exposes window/document globals, and '.touch-jump' can only match the

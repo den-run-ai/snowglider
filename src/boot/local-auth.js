@@ -10,7 +10,7 @@
   const MIN_SCORE_TIME_BY_DIFFICULTY = { bunny: 15, blue: MIN_VALID_SCORE_TIME, black: 10, expert: 10 };
   // The classic fallback cannot import run-context.ts. Its tests save a genuine
   // live game stamp, so either constant drifting from that module fails the gate.
-  const PHYSICS_VERSION = 4;
+  const PHYSICS_VERSION = 5;
   const CANONICAL_WORLD_SEED = 0x5310_60D5;
   /** @typedef {ReturnType<typeof import('../run-context.js').getRunStamp>} RunStamp */
 

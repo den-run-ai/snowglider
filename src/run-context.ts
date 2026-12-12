@@ -59,8 +59,12 @@ export type CosmeticStreamName = 'snowParticles' | 'avalanchePowder' | 'cameraEf
  *
  *  v4: holding a straight tuck reduces drag as well as applying acceleration.
  *  No-input coasting is unchanged, but input-driven times are no longer
- *  comparable with v3. Keep historical personal bests and boards separate. */
-export const PHYSICS_VERSION = 4;
+ *  comparable with v3. Keep historical personal bests and boards separate.
+ *
+ *  v5: Expert kickers respond to crossing the lip and touch jumps use the
+ *  fixed-step input queue. A single version covers all tiers, daily links,
+ *  ghost metadata and both local and account records. */
+export const PHYSICS_VERSION = 5;
 
 /** Small, fast, well-distributed deterministic PRNG (same family the test
  *  fixtures use). Never global: each stream owns one instance. */

@@ -326,9 +326,9 @@ const EXPERT: DifficultyConfig = {
   // (halfWidth == channelHalfWidth). The u² ramp profile is steepest AT the lip
   // (~0.86 rise/run for 3 u over 7 u ≈ 40° lip pitch), which is what the
   // lip-consistent launch converts to air — a committed straight run launches a
-  // real arc; a cautious line can brake or skirt the taper. PROVISIONAL —
-  // validated by the follow-the-line winnability gate (a line rider goes off
-  // every kicker and must still finish and out-ski the slide).
+  // real arc; a cautious line can brake or skirt the taper. The lip crossing
+  // and landing checks live in tests/kicker-launch-tests.js, independently
+  // of the follow-the-line winnability gate.
   features: [
     { z: -70, length: 7, halfWidth: 7, height: 3.0 },
     { z: -110, length: 7, halfWidth: 7, height: 3.0 },

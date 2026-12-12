@@ -26,6 +26,8 @@ export interface SnowmanUserData {
   partBaseTransforms?: Record<string, BaseTransform>;
   shatterRoots?: THREE.Object3D[];
   flipPivot?: THREE.Object3D;
+  bodyPose?: THREE.Object3D;
+  skiFrame?: THREE.Object3D;
   technique?: SkiTechnique;
   targetRotationY?: number;
   currentRotX?: number;
@@ -35,6 +37,8 @@ export interface SnowmanUserData {
   plowCharge?: number;
   playerJump?: boolean;
   freestyleAir?: boolean;
+  /** Direction buttons held continuously since a passive takeoff, one bit each. */
+  heldAtTakeoff?: number;
   trickSpin?: number;
   trickFlip?: number;
   trickGrabTime?: number;
@@ -96,6 +100,8 @@ const fieldValidators = {
   shatterRoots: (value: unknown) => Array.isArray(value)
     && value.every((part: unknown) => part instanceof THREE.Object3D),
   flipPivot: (value: unknown) => value instanceof THREE.Object3D,
+  bodyPose: (value: unknown) => value instanceof THREE.Object3D,
+  skiFrame: (value: unknown) => value instanceof THREE.Object3D,
   technique: isTechnique,
   targetRotationY: isNumber,
   currentRotX: isNumber,
@@ -105,6 +111,7 @@ const fieldValidators = {
   plowCharge: isNumber,
   playerJump: (value: unknown) => typeof value === 'boolean',
   freestyleAir: (value: unknown) => typeof value === 'boolean',
+  heldAtTakeoff: (value: unknown) => isNumber(value) && Number.isInteger(value) && value >= 0 && value < 16,
   trickSpin: isNumber,
   trickFlip: isNumber,
   trickGrabTime: isNumber,

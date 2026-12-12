@@ -83,7 +83,7 @@ export interface RockPos {
 
 /** The camera-manager seam resetSnowman drives (satisfied by the Camera class). */
 export interface CameraManagerLike {
-  initialize(position: THREE.Vector3, rotation: THREE.Euler): void;
+  initialize(position: THREE.Vector3, rotation: THREE.Euler, velocity?: PlanarVelocity): void;
 }
 
 /** Game-over callback handed in by the orchestrator. */

@@ -1,11 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 import { gotoGame, mockFirebase, type GameWindow } from './helpers';
+import { canonicalLayouts, layoutFingerprint } from '../helpers/course-layout';
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
 type ReplayWindow = GameWindow & { simElapsed?: number };
 
-async function startPreparedRun(page: Page, label: string): Promise<void> {
+async function startPreparedRun(page: Page, tier: keyof typeof canonicalLayouts, label: string): Promise<void> {
   await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
   // Pause only after this document's scene/warmup is ready. Run real callbacks
   // on a controlled clock so software-rendering stalls cannot hide the ranked
@@ -18,6 +19,10 @@ async function startPreparedRun(page: Page, label: string): Promise<void> {
   expect(await page.evaluate(() => (window as ReplayWindow).simElapsed ?? 0)).toBeGreaterThan(0);
   await expect(page.locator('#startGameContainer')).toBeHidden();
   await expect(page.locator('#levelValue')).toContainText(label);
+  // A production optimizer once removed unused RNG draws, moving the ranked
+  // obstacles relative to source. Verify every collider in the actual bundle.
+  const { trees, rocks } = await page.evaluate(() => ({ trees: window.treePositions!, rocks: window.rockPositions! }));
+  expect(layoutFingerprint(trees, rocks), `${tier}: bundled collision field`).toEqual(canonicalLayouts[tier]);
 }
 
 // This runs against dist, including the real service worker and hashed chunks.
@@ -34,7 +39,7 @@ test('production touch replay changes all four levels through either result sele
   await gotoGame(page, '?intro=off');
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   expect(await page.locator('script[type="module"][src^="/assets/"]').count()).toBeGreaterThan(0);
-  await startPreparedRun(page, 'Blue');
+  await startPreparedRun(page, 'blue', 'Blue');
 
   for (const [tier, label, selector] of [
     ['bunny', 'Bunny', '#finishDifficultyPicker [data-difficulty="bunny"]'],
@@ -58,7 +63,7 @@ test('production touch replay changes all four levels through either result sele
     await expect(page.locator('#startGameContainer')).toBeVisible();
     await expect(page.locator(`#difficultyPicker [data-difficulty="${tier}"]`))
       .toHaveAttribute('aria-checked', 'true');
-    await startPreparedRun(page, label);
+    await startPreparedRun(page, tier, label);
     expect(navigations, 'changing level rebuilds exactly once without a manual reload')
       .toBe(previousNavigations + 1);
     expect(new URL(page.url()).searchParams.has('play')).toBe(false);

@@ -48,12 +48,18 @@ remaining **classic** (non-module) scripts. They branch on protocol:
   `ScoresModule`/`AuthModule` implementations (localStorage-only). The game
   modules themselves no longer load from `file://`, so this path now matters only
   as the auth/score fallback, not as a way to run the whole game offline.
-- **`http(s)://`** — `firebase-bootstrap.js` `loadAuthModules()` injects
-  `src/auth.js` as a `type="module"` script; auth imports and publishes the single
-  scoring instance it initializes. They are loaded *conditionally at runtime*
-  (the game runs without Firebase) rather than
-  from the `main.ts` bundle graph, and they fall back to the `local-auth.js`
-  stubs if they don't load in time.
+- **`http(s)://`** — `firebase-bootstrap.js` injects the auth module at runtime.
+  Auth imports and publishes one scoring instance. The game falls back to
+  `local-auth.js` if Firebase takes too long to load.
+
+The production v5 shell loads its boot scripts and their relative imports from
+`scores-v5/`. A returning player may still have the v4 HTML and game bundle
+while the browser fetches fresh scoring scripts. The unversioned
+`src/boot/local-auth.js` tag identifies that older shell. In this case only,
+the copied scoring graph uses v4 for validation, records and leaderboards.
+The standalone auth page and development server use the current version.
+Keep the previous URLs available across physics releases. Verify the transition
+with `node tests/run-node-suite.js cached-score-shell` after building.
 
 `firebase-bootstrap.js` also sets `window.FIREBASE_MANUAL_INIT = true` and
 intercepts the `/__/firebase/init.json` fetch to stop Firebase's auto-init 404s.
@@ -193,7 +199,7 @@ the camera sweeps over the mountain and settles into the gameplay chase pose, th
 `startGameplayLoop()` flips the run flags and starts the loop. The fly-over runs
 its own short animation loop and only renders the static scene — it never calls
 the physics kernel, so the run timer and the no-input invariant are untouched. It
-is skipped (reproducing the original Loading/Get-Ready timing exactly) for the
+is skipped (with loading messages cleared before skiing begins) for the
 `?test=` suites (`window.isTestMode`), automated runs (`navigator.webdriver`), and
 `prefers-reduced-motion`; `?intro=force` / `?intro=off` override that for QA.
 
@@ -456,7 +462,7 @@ On sign-in and reconnect, `auth.ts` restores validated account bests from the us
 document without overwriting device bests. Views refresh through
 `snowglider:account-bests-changed` while preserving the level being browsed.
 
-Active v4 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
+Active v5 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
 **10s**, with a **600s** maximum. These conservative plausibility bounds match
 client validation, local fallback, the analytics report and Firestore rules.
 `npm run test:floor` samples 60 seeds × three jump policies × four tiers;

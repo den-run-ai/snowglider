@@ -198,7 +198,7 @@ function mulberry32(seed) {
   });
 
   runTest('grounding adds zero global Math.random() draws inside createRock too', () => {
-    // The per-rock 448/340 budget is pinned absolutely by rock-material-tests; this
+    // The per-rock 444/336 budget is pinned absolutely by rock-material-tests; this
     // is the cheap local re-assertion that grounding did not touch createRock.
     function countDraws(opts) {
       let calls = 0;
@@ -207,7 +207,7 @@ function mulberry32(seed) {
       try { createRock(2, opts); } finally { Math.random = realRandom; }
       return calls;
     }
-    assert(countDraws({ seed: 5 }) === 448, `boulder draws ${countDraws({ seed: 5 })} (want 448)`);
+    assert(countDraws({ seed: 5 }) === 444, `boulder draws ${countDraws({ seed: 5 })} (want 444)`);
   });
 
   console.log(`\n==================================`);

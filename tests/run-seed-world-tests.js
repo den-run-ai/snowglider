@@ -122,6 +122,66 @@ async function main() {
   const build = () => quiet(() => createTerrain(new THREE.Scene()));
   const posKey = (arr) => JSON.stringify(arr.map(p => [p.x, p.y, p.z]));
 
+  // Pin the first build of every ranked tier against the actual production
+  // collision field. The PWA replay suite verifies the same data after bundling.
+  console.log('\n--- canonical layouts and full-course runs ---');
+  {
+    const { canonicalLayouts, layoutFingerprint } = await import('./helpers/course-layout.ts');
+    const { DIFFICULTIES } = await import('../src/difficulty.ts');
+    const { courseLineFor, setActiveCourseLine } = await import('../src/course-line.ts');
+    const { setTerrainCorridor, setTerrainKickers } = await import('../src/mountains/terrain.ts');
+    const { resetRockCaches } = await import('../src/mountains/rocks.ts');
+    const { HISTORICAL_SEEDS, runTierDescent } = await import('./helpers/tier-descent.mjs');
+    for (const config of DIFFICULTIES) {
+      // A tier switch reloads the page. Rebuild the one-time material pools
+      // too, so their UUID draws land at the same point in the hazards stream.
+      resetRockCaches();
+      Trees.resetTreePools();
+      RC.setWorldContext(RC.CANONICAL_WORLD_SEED, false);
+      const tier = config.id;
+      const line = config.line.curviness > 0 ? courseLineFor(config) : null;
+      setActiveCourseLine(line);
+      setTerrainCorridor(line && config.terrain ? { line, params: config.terrain } : null);
+      setTerrainKickers(config.features ?? null, line);
+      const { treePositions, rockPositions } = build();
+      const layout = layoutFingerprint(treePositions, rockPositions);
+      check(`${tier}: canonical tree and rock positions, sizes and tops match production`,
+        JSON.stringify(layout) === JSON.stringify(canonicalLayouts[tier]), JSON.stringify(layout));
+
+      // Predict the line 0.85 s downhill and steer using ordinary inputs.
+      // Ease off Up in the tighter Black turns and in the air on Expert.
+      const black = tier === 'black';
+      const steer = ({ pos, velocity, line, isInAir }) => {
+        const err = pos.x + (black ? 0.4 : 0.5) * velocity.x - line.laneX(pos.z + velocity.z * 0.85);
+        const margin = black ? 1 : 0.25;
+        return { left: err > margin, right: err < -margin, up: !isInAir && -velocity.z < (black ? 6 : 7.5),
+          down: false, jump: false };
+      };
+      const runs = HISTORICAL_SEEDS.map(nonce => {
+        RC.rewindRunStreams(nonce);
+        return runTierDescent(nonce, tier, { steer, treePositions, rockPositions });
+      });
+      const wins = runs.filter(r => r.finished && !r.buried);
+      check(`${tier}: ${wins.length}/${runs.length} full courses finished with real hazards and tier avalanche`,
+        wins.length >= runs.length * 0.8, runs.map(r => r.buried ? 'buried' : r.outcome).join(', '));
+      if (tier === 'expert') {
+        check('expert: a completed run includes a clean automatic launch and landing',
+          wins.some(r => !r.jumps && r.launches > 0 && r.cleanLandings > 0));
+      }
+
+      // Negative controls catch a rider silently dropping either collider array.
+      if (tier === 'bunny') {
+        const spawn = { x: 0, y: 0, z: -15 };
+        const treeHit = runTierDescent(1, tier, { treePositions: [spawn] });
+        const rockHit = runTierDescent(1, tier, { rockPositions: [{ ...spawn, size: 2 }] });
+        check('full-course rider detects a blocking tree', !treeHit.finished && treeHit.outcome?.includes('tree'));
+        check('full-course rider detects a blocking rock', !rockHit.finished && rockHit.outcome?.includes('rock'));
+      }
+    }
+    setActiveCourseLine(null);
+    RC.setRunSeed(null);
+  }
+
   // Warm-up build: the FIRST createTerrain of a process lazily constructs the
   // one-time material/texture/geometry pools, and those constructions consume
   // stream draws that later builds skip. In the live game there is exactly ONE

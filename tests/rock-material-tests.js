@@ -8,10 +8,9 @@
  * Pins:
  *   - Sharing: same-type rocks reuse one material instance; boulders and cliffs use two
  *     distinct materials (fails against the old per-rock `new` code).
- *   - RNG budget preserved: sharing removes the per-rock material UUID draw, so createRock
- *     burns it back — every rock still consumes the legacy per-rock global budget
- *     (448 boulder / 340 cliff, size-independent), keeping scenery placement byte-identical
- *     to main. Pinned absolutely AND by a downstream stream-position sentinel.
+ *   - RNG budget: pin the production sequence (444 boulder / 336 cliff,
+ *     size-independent) and the downstream stream position. Four unused calls
+ *     in the old source were omitted from the actual production bundle.
  *   - Teardown safety: resetRockCaches disposes the shared materials + normal texture and
  *     nulls the caches, so a rebuild creates FRESH materials rather than reusing freed
  *     handles (also fixes the previously un-reset rock-normal-texture leak).
@@ -34,9 +33,8 @@ function mulberry32(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-// The legacy per-rock global-draw budget (measured on main), hardcoded independently of
-// the module so this suite fails if real consumption ever drifts from main's.
-const LEGACY_DRAWS = { boulder: 448, cliff: 340 };
+// Per-rock stream budget of the original deployed bundle, independently pinned.
+const PRODUCTION_DRAWS = { boulder: 444, cliff: 336 };
 /** @param {import('three').Mesh} rock */
 const matOf = (rock) => /** @type {any} */ (rock.material);
 
@@ -74,20 +72,20 @@ const matOf = (rock) => /** @type {any} */ (rock.material);
     assert(b.roughness !== c.roughness, `boulder/cliff roughness identical (${b.roughness})`);
   });
 
-  runTest('RNG budget preserved absolutely: 448 (boulder) / 340 (cliff), size-independent', () => {
+  runTest('RNG budget preserved absolutely: 444 (boulder) / 336 (cliff), size-independent', () => {
     resetRockCaches();
     countDraws(2, { seed: 1 }); // warm the cached normal texture + build the shared materials
     for (const size of [0.5, 2, 5, 12]) {
       const n = countDraws(size, { seed: 9 });
-      assert(n === LEGACY_DRAWS.boulder, `boulder size ${size}: ${n} global draws (want ${LEGACY_DRAWS.boulder})`);
+      assert(n === PRODUCTION_DRAWS.boulder, `boulder size ${size}: ${n} global draws (want ${PRODUCTION_DRAWS.boulder})`);
     }
     for (const size of [2, 4, 8]) {
       const n = countDraws(size, { cliff: true, seed: 9 });
-      assert(n === LEGACY_DRAWS.cliff, `cliff size ${size}: ${n} global draws (want ${LEGACY_DRAWS.cliff})`);
+      assert(n === PRODUCTION_DRAWS.cliff, `cliff size ${size}: ${n} global draws (want ${PRODUCTION_DRAWS.cliff})`);
     }
   });
 
-  runTest('downstream stream-position sentinel: createRock leaves the stream where main did', () => {
+  runTest('downstream stream-position sentinel: createRock leaves the stream at the production offset', () => {
     resetRockCaches();
     countDraws(2, { seed: 1 }); // warm texture + materials (matches the reference below)
     Math.random = mulberry32(555);
@@ -96,7 +94,7 @@ const matOf = (rock) => /** @type {any} */ (rock.material);
     const next = Math.random();
     Math.random = realRandom;
     const ref = mulberry32(555);
-    for (let i = 0; i < LEGACY_DRAWS.boulder + LEGACY_DRAWS.cliff; i++) ref();
+    for (let i = 0; i < PRODUCTION_DRAWS.boulder + PRODUCTION_DRAWS.cliff; i++) ref();
     assert(next === ref(), 'global stream position drifted after createRock — downstream placement would shift');
   });
 

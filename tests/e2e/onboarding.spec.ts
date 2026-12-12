@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { gotoGame, type GameWindow } from './helpers';
+import { gotoGame, mockFirebase, type GameWindow } from './helpers';
 
 const difficulties = ['bunny', 'blue', 'black', 'expert'] as const;
 const disclosures = ['#startHelpDetails', '#offlinePlayDetails'] as const;
@@ -50,6 +50,24 @@ async function expectCoreMenu(page: Page): Promise<void> {
   await expectReachable(page, '#startSoundButton', true);
   for (const difficulty of difficulties) {
     await expectReachable(page, `#difficultyPicker [data-difficulty="${difficulty}"]`, true);
+  }
+  const { width, height } = page.viewportSize()!;
+  if (width <= 600 || height <= 500) {
+    const sizes = await page.evaluate(() => {
+      const fontSize = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+      return {
+        intro: fontSize(document.querySelector('#gameIntro')!),
+        start: fontSize(document.querySelector('#startGameButton')!),
+        note: fontSize(document.querySelector('.start-account-note')!),
+        descriptions: [...document.querySelectorAll('#difficultyPicker .difficulty-compact')]
+          .filter(el => el.getBoundingClientRect().height && el.textContent?.trim()).map(fontSize),
+      };
+    });
+    expect(sizes.intro).toBeGreaterThanOrEqual(15);
+    expect(sizes.start).toBeGreaterThanOrEqual(18);
+    expect(sizes.note).toBeGreaterThanOrEqual(14);
+    expect(sizes.descriptions).toHaveLength(4);
+    expect(Math.min(...sizes.descriptions)).toBeGreaterThanOrEqual(14);
   }
   for (const disclosure of disclosures) {
     await expectReachable(page, `${disclosure} > summary`, true);
@@ -138,7 +156,7 @@ async function expectWelcomeArt(page: Page): Promise<void> {
   // phone banner must not satisfy the character-presence regression.
   expect(character.height, 'snowman remains recognizable').toBeGreaterThanOrEqual(Math.min(120, art.height * 0.7));
   expect(character.width, 'skis and arms remain recognizable').toBeGreaterThanOrEqual(Math.min(96, Math.min(art.width, art.height) * 0.65));
-  await expect(page.locator('#gameIntro')).toHaveText('Shred mountains as a snowman on skis, dodging trees and rocks.');
+  await expect(page.locator('#gameIntro')).toHaveText('Dodge the trees. Beat your best time.');
   if (viewport.height > viewport.width || viewport.height > 500) {
     await expect(page.locator('#gameIntro'), 'the intro is visible outside compact landscape').toBeVisible();
   }
@@ -171,6 +189,8 @@ test.beforeEach(async ({ page, isMobile }) => {
     if (/\.(?:mp3|mp4)(?:$|[?#])/i.test(request.url())) requested.push(request.url());
   });
   if (!isMobile) await resizeAndSettle(page, { width: 1280, height: 720 });
+  // Keep the real sign-in markup and handlers without depending on the SDK CDN.
+  await mockFirebase(page);
   await gotoGame(page);
 });
 
@@ -233,6 +253,8 @@ test('first-load artwork and menu controls fit every viewport without overlappin
     const option = page.locator(`#difficultyPicker [data-difficulty="${difficulty}"]`);
     await activate(option, hasTouch);
     await expect(option).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('#trickControlRow')).toHaveJSProperty('hidden', difficulty !== 'expert');
+    await expect(page.locator('#touchJumpNote')).toHaveCSS('display', difficulty === 'bunny' ? 'none' : 'inline');
     await expect(page.locator('#difficultyPicker [aria-checked="true"]')).toHaveCount(1);
     await expectCoreMenu(page);
     expect(await page.evaluate(() => (window as GameWindow).gameActive)).not.toBe(true);
@@ -345,19 +367,18 @@ test('guest account controls remain reachable above the menu in both disclosure 
   // Use the production guest markup without signing into an external provider.
   // Provider behavior is covered separately; this pins the actual wrapped chip,
   // Logout, and optional upgrade buttons that consume the reserved account space.
-  // Game readiness no longer waits for auth. Buttons enable when handlers attach,
-  // before the initial auth callback finishes; wait for that callback's profile
-  // label too, or its signed-out update can overwrite this guest fixture.
   await expect(page.locator('#loginBtn')).toBeEnabled();
-  await expect(page.locator('#profileChip')).toHaveAttribute('aria-label', 'Signed-in account');
-  await page.evaluate(() => {
-    document.querySelector('#authContainer .local-mode-notice')?.remove();
-    const profile = document.getElementById('profileUI')!;
-    profile.style.display = 'flex';
-    profile.classList.add('guest');
-    document.getElementById('profileName')!.textContent = 'Guest';
-    document.getElementById('profileChip')!.removeAttribute('disabled');
+  await page.evaluate(async () => {
+    const path = '/tests/mocks/firebase.mjs';
+    const user = { uid: 'guest-onboarding', isAnonymous: true, displayName: null, email: null };
+    const fb = await import(/* @vite-ignore */ path) as {
+      setAuthCurrentUser(value: typeof user): void;
+      emitAuthState(value: typeof user): void;
+    };
+    fb.setAuthCurrentUser(user);
+    fb.emitAuthState(user);
   });
+  await expect(page.locator('#profileChip')).toHaveAttribute('aria-label', 'Sign-in options for Guest');
   for (const expanded of [false, true]) {
     await page.evaluate((expanded) => {
       document.getElementById('authUI')!.style.display = expanded ? 'flex' : 'none';

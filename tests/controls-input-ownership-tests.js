@@ -108,6 +108,43 @@ async function main() {
     allReleased();
     console.log('PASS: only a fresh touchstart acquires control; reset/cancel cannot revive stale touches');
 
+    const jump = (type) => touch(type, 56, window.innerWidth / 2);
+    const step = () => Controls.sampleControls(Infinity).jump;
+    Controls.resetControls();
+    jump('touchstart');
+    assert.equal(step(), true);
+    jump('touchend');
+    jump('touchstart');
+    assert.equal(step(), false, 'a quick release is sampled to arm an airborne grab');
+    assert.equal(step(), true, 'the second press grabs on the following step');
+    assert.equal(step(), true, 'holding a grab must not be reduced to a one-step pulse');
+    jump('touchend');
+    assert.equal(step(), false);
+    for (const cancel of [
+      () => jump('touchcancel'),
+      () => Controls.resetControls(),
+      () => window.dispatchEvent(new window.Event('blur')),
+      () => { Controls.setJumpEnabled(false); Controls.setJumpEnabled(true); },
+    ]) {
+      jump('touchstart');
+      cancel();
+      assert.equal(step(), false, 'no queued jumps can survive cancellation or reset');
+      jump('touchend');
+    }
+    key('keydown', ' ', 'Space');
+    key('keyup', ' ', 'Space');
+    assert.equal(step(), true, 'a brief Space tap survives a slow render frame too');
+    assert.equal(step(), false);
+    document.body.classList.add('intro-active');
+    const skip = new window.Event('pointerdown', { bubbles: true });
+    Object.defineProperty(skip, 'pointerType', { value: 'touch' });
+    document.dispatchEvent(skip);
+    document.body.classList.remove('intro-active');
+    jump('touchstart');
+    jump('touchend');
+    assert.equal(step(), false, 'a center tap used to skip the intro cannot jump');
+    console.log('PASS: jump buffering preserves grabs and clears on reset, cancel, blur and tier changes');
+
     const pad = /** @type {HTMLElement} */ (document.querySelector('.touch-right'));
     const idleColor = pad.style.backgroundColor;
     for (const loseFocus of [
