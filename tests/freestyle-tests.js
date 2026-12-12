@@ -260,13 +260,8 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed
   });
 
   runTest('Expert: a terrain kicker (auto-jump) IS a freestyle air phase — tricks accumulate + grade (#32 mobile)', () => {
-    // Launch via the terrain-lip auto-jump (NO jump input) with trick keys held. On the
-    // ◆◆ Expert freestyle tier a kicker is the main way you get big air — and on touch
-    // the only air a player actually reaches — so it now counts as a full freestyle jump:
-    // playerJump is stamped, spin/flip accumulate off Left/Right/Up/Down, and the landing
-    // is graded + settled exactly like a manual pop. (The previous gate — "tricks never
-    // accumulate in an auto-jump air phase" — was the pre-#32-mobile behaviour; the
-    // Blue/Black provenance invariant is now pinned by the separate test below.)
+    // A passive takeoff preserves the approach steering and brake. Releasing
+    // and pressing them again starts a deliberate airborne spin and flip.
     let s = 7 >>> 0;
     Math.random = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
     const snowman = fakeSnowman();
@@ -283,6 +278,10 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed
     };
     step(ctrl({ right: true, down: true })); // auto-jump fires; trick keys held (spin + flip)
     assert(st.isInAir, 'auto-jump must fire');
+    step(ctrl({ right: true, down: true }));
+    assert(snowman.userData.trickSpin === 0 && snowman.userData.trickFlip === 0,
+      'the approach steering and brake must not automatically start tricks');
+    step(NONE);
     // A kicker is freestyle air, but NOT a deliberate jump: playerJump stays false so the
     // avalanche-dodge / obstacle-clear policies (which read playerJump) never treat a
     // passive lip launch as a dodge-worthy leap (Codex review on #333).
@@ -467,6 +466,7 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed
 
   runTest('resetSnowman clears the trick slate', () => {
     const snowman = fakeSnowman();
+    snowman.userData.heldAtTakeoff = 5;
     snowman.userData.trickSpin = 270;
     snowman.userData.trickFlip = -100;
     snowman.userData.trickGrabTime = 0.4;
@@ -477,6 +477,7 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed
     const velocity = { x: 0, z: 0 };
     Snowman.resetSnowman(snowman, pos, velocity, getTerrainHeight, { initialize() {} });
     assert(snowman.userData.trickSpin === 0 && snowman.userData.trickFlip === 0
+      && snowman.userData.heldAtTakeoff === 0
       && snowman.userData.trickGrabTime === 0 && snowman.userData.trickGrabArmed === false
       && snowman.userData.trickGrabbing === false && snowman.userData.trickSpinApplied === 0,
     'reset must clear all trick state');

@@ -416,30 +416,29 @@ frame's burial overlap to `safe` / `buried` / `dodgedFirst` / `dodged`:
 
 ### 4.1 Freestyle tricks (#32 — Expert tier only)
 
-On the ◆◆ **Expert** tier (`ski.freestyleTricks` in `src/difficulty.ts` — the only
-tier that sets it), **every** jump's air phase accepts trick input — a deliberate
-manual pop *and* a sculpted terrain **kicker** (auto-jump). Kicker air is the main
-way you get big air on Expert, and on **touch** it is the *only* air a player reaches
-(a manual pop needs a steer-free tap in the CENTER region), so a kicker sets a
-`freestyleAir` flag — gated on `tuning.freestyleTricks`, so every other tier's kicker
-stays non-freestyle and byte-identical (#32 mobile fix). `freestyleAir` is a *superset*
-of `playerJump`: it opts the phase into trick input + a graded landing **without**
-marking it a deliberate jump, so a passive kicker never triggers the deliberate-jump-only
-**avalanche-dodge** or **obstacle-clear** rewards (those stay strictly on `playerJump` —
-a natural lip is not an avalanche-immunity farm). The tricks re-use the existing controls
-while airborne:
+On **Expert** (`ski.freestyleTricks`), manual jumps and terrain launches
+both set `freestyleAir`. That flag enables airborne tricks and a graded landing.
+Only a straight manual jump sets `playerJump`, which grants eligibility for
+avalanche dodges and obstacle-clear rewards. Hop turns set neither flag.
+
+**Held controls on a passive takeoff.** The kernel records the four direction
+buttons held when a ramp or natural terrain lip launches the skier. A continuous
+tuck or brake does not start a flip. Held steering keeps its lateral drift
+without adding spin. A new press in the air starts the corresponding trick,
+including a change of direction. Releasing a button re-arms only that button.
+Landing, resetting or jumping manually clears the held-button mask. A deliberate
+jump still accepts an immediate flip.
 
 ```
 // Double gate: tuning.freestyleTricks (Expert only) AND the freestyleAir flag —
 // set at a deliberate manual pop AND at an Expert kicker, so kicker air is a full
 // freestyle phase (manual pops and kickers both count). playerJump (dodge/clear) is
 // left FALSE on a kicker, so a passive lip launch is never dodge-worthy.
-// Pure userData accumulator writes — pos/velocity are NEVER touched here (the
-// existing ±5 m/s² airControl drift above is unchanged and still applies):
+// Apply only newly pressed or re-armed directions. Air steering runs independently.
 Left/Right : trickSpin ∓= 360 * delta      // SPIN_RATE_DEG (deg/s of yaw, right = +)
 Up/Down    : trickFlip ±= 300 * delta      // FLIP_RATE_DEG (+ = frontflip, − = backflip)
-Jump       : re-press → grab               // released after takeoff first (arms), then held:
-             trickGrabTime += delta        // the takeoff press itself can never grab
+Jump       : press in air → grab           // release a manual takeoff press first
+             trickGrabTime += delta
 
 // At touchdown, the landing branch settles the tricks (gradeFreestyleTrick):
 spinHalves = floor((|trickSpin| + 60) / 180)   // completed 180s within SPIN_LAND_TOL_DEG
@@ -564,8 +563,9 @@ lip at 7.51 m/s downhill and landed cleanly. The paced route crossed all three
 below 6.6 m/s downhill. A 7 m/s threshold lets players choose either line.
 `tests/kicker-launch-tests.js` checks a real approach, takeoff timing, side
 and cooldown exclusions, control precedence and 15 centered takeoffs and
-landings across the three ramps. The full-course winnability test separately
-checks that riders can out-ski the avalanche.
+landings across all three ramps. Holding Up throughout must give the same
+grade and air score as releasing it at takeoff. The full-course winnability
+test separately checks that riders can out-ski the avalanche.
 
 **Natural terrain launches.** The original one-tick drop trigger remains in
 place for unmarked terrain. Expert derives lift from these slope samples.

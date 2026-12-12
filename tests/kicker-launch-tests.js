@@ -46,10 +46,13 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
       for (const speed of [13, 15, 18, 20, 25]) {
         const label = `lip ${lip.z}, ${speed} m/s`;
         const { pos, velocity, data, step } = rider(x, lip.z + 1, speed);
+        const release = rider(x, lip.z + 1, speed);
         let tookOff = false, landed = false;
         for (let frame = 0; frame < 240; frame++) {
           const previousZ = pos.z;
-          const state = step(tookOff ? coast : tuck);
+          const state = step(tuck); // keep Up pressed through touchdown
+          const released = release.step(tookOff ? coast : tuck);
+          if (state.isInAir) assert.equal(data.trickFlip, 0, label);
           if (pos.z >= lip.z) assert.ok(!state.isInAir, `${label}: early pop`);
           if (previousZ >= lip.z && pos.z < lip.z) {
             assert.ok(!tookOff && state.isInAir, `${label}: must launch on crossing`);
@@ -69,7 +72,11 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
           if (state.justLanded) {
             assert.ok(tookOff && !state.isInAir, `${label}: missing air phase`);
             assert.ok(state.landingQuality && state.landingQuality !== 'wipeout', label);
+            assert.equal(state.landingQuality, released.landingQuality, label);
+            assert.equal(state.airScoreDelta, released.airScoreDelta, label);
+            assert.equal(state.trickName, null, 'held tuck grants no trick');
             assert.equal(data.freestyleAir, false);
+            assert.equal(data.heldAtTakeoff, 0);
             assert.ok(!step().isInAir, `${label}: re-launched on landing`);
             landed = true;
             break;
@@ -108,6 +115,9 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
     const manual = rider(x, z, 16);
     assert.ok(manual.step({ ...coast, jump: true }).isInAir);
     assert.equal(manual.data.playerJump, true, 'manual jump has priority');
+    const flip = rider(x, z, 16);
+    flip.step({ ...tuck, jump: true });
+    assert.ok(flip.data.trickFlip > 0, 'manual jump still accepts an immediate flip');
     const hop = rider(x, z, 16);
     assert.equal(hop.step({ ...coast, left: true, jump: true }).technique, 'hop');
     assert.equal(hop.data.freestyleAir, false);
@@ -115,6 +125,25 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
     grab.step();
     grab.step({ ...coast, jump: true });
     assert.ok(grab.data.trickGrabbing, 'first midair grab must work');
+
+    const turning = rider(x, z, 16);
+    const approach = { ...tuck, right: true };
+    assert.ok(turning.step(approach).isInAir);
+    const initialX = turning.velocity.x;
+    turning.step(approach);
+    assert.ok(turning.velocity.x > initialX, 'air steering remains active');
+    assert.equal(turning.data.trickSpin, 0);
+    assert.equal(turning.data.trickFlip, 0);
+    turning.step(tuck); // release steering only
+    turning.step(approach);
+    assert.ok(turning.data.trickSpin > 0, 'fresh steering starts a spin');
+    assert.equal(turning.data.trickFlip, 0, 'holding Up still cannot flip');
+    turning.step({ ...approach, down: true });
+    assert.ok(turning.data.trickFlip < 0, 'fresh opposite button starts a backflip');
+    turning.step();
+    turning.step(tuck);
+    turning.step(tuck);
+    assert.ok(turning.data.trickFlip > 0, 're-pressed tuck starts a frontflip');
 
     // Reach the first lip from spawn using only the public steering/tuck inputs.
     const run = rider(0, -15, 3);

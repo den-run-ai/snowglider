@@ -80,11 +80,21 @@ export const LIP_MAX = 16;          // m/s ceiling — no super-launches off cli
 export const KICKER_MIN_FORWARD = 7;
 export const KICKER_MIN_RISE = 0.8;
 
+// Latch each approach button independently. Changing direction can start
+// a trick immediately, even if the old button has yet to be released.
+const LEFT = 1, RIGHT = 2, UP = 4, DOWN = 8;
+
+function directionButtons(controls: SnowmanControls): number {
+  return (controls.left ? LEFT : 0) | (controls.right ? RIGHT : 0)
+    | (controls.up ? UP : 0) | (controls.down ? DOWN : 0);
+}
+
 /** Passive air supports Expert tricks, but never earns deliberate dodge/clear rewards. */
-function beginTerrainJump(ud: SnowmanUserData, freestyle: boolean): void {
+function beginTerrainJump(ud: SnowmanUserData, freestyle: boolean, controls: SnowmanControls): void {
   ud.playerJump = false;
   ud.freestyleAir = freestyle;
   if (freestyle) {
+    ud.heldAtTakeoff = directionButtons(controls);
     ud.trickSpin = 0;
     ud.trickFlip = 0;
     ud.trickGrabTime = 0;
@@ -227,6 +237,7 @@ export function resetSnowman(
     // rotation or an armed grab from the previous run. trickCameraYaw is the pose
     // layer's camera-heading correction for the spin (incl. its post-landing
     // ease-out), cleared with the rest so a fresh run's camera starts uncorrected.
+    userData.heldAtTakeoff = 0;
     userData.trickSpin = 0;
     userData.trickFlip = 0;
     userData.trickGrabTime = 0;
@@ -451,6 +462,7 @@ export function stepSnowmanPhysics(
       // Consume the trick state with the landing (mirrors the playerJump lifecycle):
       // the grounded / between-jumps state must never carry a stale rotation.
       if (ud) {
+        ud.heldAtTakeoff = 0;
         ud.trickSpin = 0;
         ud.trickFlip = 0;
         ud.trickGrabTime = 0;
@@ -524,7 +536,7 @@ export function stepSnowmanPhysics(
       verticalVelocity = 6 + (currentSpeed * 0.3);
     }
     isInAir = true;
-    beginTerrainJump(userData, tuning.freestyleTricks);
+    beginTerrainJump(userData, tuning.freestyleTricks, controls);
   }
 
   // Manual jump / hop turn with spacebar or touch (grounded, off cooldown).
@@ -581,6 +593,7 @@ export function stepSnowmanPhysics(
         // Freestyle (#32): a fresh trick slate for this air phase. The grab is DISARMED
         // until the (still held) Jump key is released mid-air, so the takeoff press can
         // never read as a grab. Input-gated (controls.jump), so coasting never runs this.
+        userData.heldAtTakeoff = 0;
         userData.trickSpin = 0;
         userData.trickFlip = 0;
         userData.trickGrabTime = 0;
@@ -645,9 +658,14 @@ export function stepSnowmanPhysics(
     // landing branch settles the consequences.
     if (tuning.freestyleTricks && userData && userData.freestyleAir) {
       const ud = userData;
-      const spinDir = (controls.right ? 1 : 0) - (controls.left ? 1 : 0); // + = clockwise from above
+      // Keep steering drift above, but don't turn a held tuck, brake or carve
+      // into a trick on a passive launch. A release clears only its own bit.
+      const held = directionButtons(controls);
+      ud.heldAtTakeoff = (ud.heldAtTakeoff ?? 0) & held;
+      const tricks = held & ~ud.heldAtTakeoff;
+      const spinDir = (tricks & RIGHT ? 1 : 0) - (tricks & LEFT ? 1 : 0); // + = clockwise from above
       if (spinDir !== 0) ud.trickSpin = (ud.trickSpin || 0) + spinDir * SPIN_RATE_DEG * delta;
-      const flipDir = (controls.up ? 1 : 0) - (controls.down ? 1 : 0);    // + = frontflip
+      const flipDir = (tricks & UP ? 1 : 0) - (tricks & DOWN ? 1 : 0); // + = frontflip
       if (flipDir !== 0) ud.trickFlip = (ud.trickFlip || 0) + flipDir * FLIP_RATE_DEG * delta;
       if (!controls.jump) {
         ud.trickGrabArmed = true; // takeoff press released — a new press now grabs
@@ -891,7 +909,7 @@ export function stepSnowmanPhysics(
     if (lip && lip.rise > KICKER_MIN_RISE) {
       isInAir = true;
       technique = 'air';
-      beginTerrainJump(userData, tuning.freestyleTricks);
+      beginTerrainJump(userData, tuning.freestyleTricks, controls);
       // The pre-lip fraction was grounded. Start on the rendered surface at the
       // crest and integrate gravity only over the remainder of this fixed step.
       airTime = Math.max(0, delta - (lip.z - pos.z) / velocity.z);

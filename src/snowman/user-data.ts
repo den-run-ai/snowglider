@@ -37,6 +37,8 @@ export interface SnowmanUserData {
   plowCharge?: number;
   playerJump?: boolean;
   freestyleAir?: boolean;
+  /** Direction buttons held continuously since a passive takeoff, one bit each. */
+  heldAtTakeoff?: number;
   trickSpin?: number;
   trickFlip?: number;
   trickGrabTime?: number;
@@ -109,6 +111,7 @@ const fieldValidators = {
   plowCharge: isNumber,
   playerJump: (value: unknown) => typeof value === 'boolean',
   freestyleAir: (value: unknown) => typeof value === 'boolean',
+  heldAtTakeoff: (value: unknown) => isNumber(value) && Number.isInteger(value) && value >= 0 && value < 16,
   trickSpin: isNumber,
   trickFlip: isNumber,
   trickGrabTime: isNumber,

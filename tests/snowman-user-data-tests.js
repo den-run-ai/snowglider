@@ -23,6 +23,7 @@ async function main() {
 
   for (const bad of [
     { plowCharge: '0.5' }, { currentRotX: NaN }, { trickSpin: Infinity },
+    { heldAtTakeoff: 16 }, { heldAtTakeoff: -1 }, { heldAtTakeoff: 0.5 },
     { playerJump: 'false' }, { technique: 'teleport' },
     { leftSki: { position: { x: 0 }, rotation: { y: 'zero', z: 0 } } },
     { clearedObstacles: { 'tree:1': 'yes' } }, { parts: { bottom: {} } },
