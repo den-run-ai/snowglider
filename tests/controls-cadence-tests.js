@@ -47,9 +47,13 @@ async function main() {
     }
   }
 
-  for (const hz of [10, 20, 30, 60, 120]) {
+  for (const hz of [10, 20, 30, 60, 90, 120, 144]) {
     const tap = [[5, 'start', 0.5], [45, 'end', 0.5]];
     assert.deepEqual(replay(hz, tap), [[1, true]], '40 ms tap reaches physics at ' + hz + ' Hz');
+    for (const [ms, tick] of [[50, 3], [100, 6], [100.001, 7]]) {
+      assert.deepEqual(replay(hz, [[ms, 'start', 0.5], [ms + 6, 'end', 0.5]]), [[tick, true]],
+        ms + ' ms press must land on tick ' + tick + ' at ' + hz + ' Hz');
+    }
     assert.deepEqual(replay(hz, [[54, 'start', 0.5], [60, 'end', 0.5]]), [[4, true]],
       'sub-tick tap cannot start a jump retroactively at ' + hz + ' Hz');
     assert.deepEqual(replay(hz, [[5, 'start', 0.15], [60, 'move', 0.5], [110, 'move', 0.85], [155, 'end', 0.85]]), [],
@@ -57,7 +61,7 @@ async function main() {
     assert.deepEqual(replay(hz, [[5, 'start', 0.15], [60, 'start', 0.5, 2], [75, 'end', 0.5, 2], [80, 'end', 0.15]]),
       [[4, false]], 'side + independent jump finger performs a hop at ' + hz + ' Hz');
   }
-  console.log('PASS: short jumps, steering swipes and two-finger hop turns at 10–120 Hz');
+  console.log('PASS: short jumps, exact tick boundaries, steering swipes and two-finger hop turns at 10–144 Hz');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

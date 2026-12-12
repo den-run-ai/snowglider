@@ -103,6 +103,9 @@ const CONTROL_NAMES: readonly ControlName[] = ['left', 'right', 'up', 'down', 'j
 // Keep transitions only (no repeated keydowns or touch moves within a pad).
 const pendingInputs: { time: number; state: ControlState }[] = [];
 let sampledControls = { ...gameControls };
+// Reconstructing the same 60 Hz boundary from different render intervals
+// can put a 50 ms tick a fraction below 50. Allow one nanosecond of roundoff.
+const TICK_EPSILON_MS = 1e-6;
 
 function syncInputHistory(): void {
   pendingInputs.length = 0;
@@ -122,7 +125,7 @@ function recordInput(event: Event): void {
 function sampleControls(stepEndMs: number): ControlState {
   // Preserve the mutable test seam and avoid allocations on idle frames.
   if (pendingInputs.length === 0) return gameControls;
-  while (pendingInputs.length && pendingInputs[0]!.time <= stepEndMs) {
+  while (pendingInputs.length && pendingInputs[0]!.time <= stepEndMs + TICK_EPSILON_MS) {
     const previous = sampledControls;
     sampledControls = pendingInputs.shift()!.state;
     // A sub-tick jump tap must occupy one step. Keep the steering state
