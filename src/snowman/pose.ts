@@ -1,5 +1,6 @@
 // Snowman visual pose updates: ski wedge, heading, terrain tilt, jump tilt, and turn lean.
 import * as THREE from 'three';
+import { crossedKickerLip } from '../mountains/terrain.js';
 import { getSnowmanUserData } from './user-data.js';
 
 import type { PlanarVelocity, PlayerPos, SkiTechnique, TerrainHeightFn } from './index.js';
@@ -33,15 +34,33 @@ function fitSkiFrame(frame: THREE.Object3D, pos: PlayerPos, yaw: number,
   const dx = cos * HALF_WIDTH, dz = -sin * HALF_WIDTH;
   const frontX = pos.x + FRONT * sin, frontZ = pos.z + FRONT * cos;
   const rearX = pos.x + REAR * sin, rearZ = pos.z + REAR * cos;
-  const fl = height(frontX - dx, frontZ - dz), fr = height(frontX + dx, frontZ + dz);
-  const rl = height(rearX - dx, rearZ - dz), rr = height(rearX + dx, rearZ + dz);
-  const forward = (fl + fr - rl - rr) / (2 * (FRONT - REAR));
-  const across = (fr + rr - fl - rl) / (4 * HALF_WIDTH);
+  // A shovel can overhang a kicker before the rider leaves it. The low
+  // landing side can't support the skis. Fit the last strip of ramp in the
+  // world's X/Z axes so even the downhill edge of a turned ski stays on
+  // the approach, then project that plane back into the rider's heading.
+  const lip = crossedKickerLip(pos.x, pos.z, pos.x, Math.min(frontZ, rearZ) - Math.abs(dz));
+  let forward: number, across: number, center: number;
+  if (lip) {
+    const left = pos.x - HALF_WIDTH, right = pos.x + HALF_WIDTH;
+    const back = pos.z - REAR;
+    const fl = height(left, lip.z), fr = height(right, lip.z);
+    const rl = height(left, back), rr = height(right, back);
+    const gx = (fr + rr - fl - rl) / (4 * HALF_WIDTH);
+    const gz = (rl + rr - fl - fr) / (2 * (back - lip.z));
+    forward = gx * sin + gz * cos;
+    across = gx * cos - gz * sin;
+    center = (rl + rr) / 2 + REAR * gz;
+  } else {
+    const fl = height(frontX - dx, frontZ - dz), fr = height(frontX + dx, frontZ + dz);
+    const rl = height(rearX - dx, rearZ - dz), rr = height(rearX + dx, rearZ + dz);
+    forward = (fl + fr - rl - rr) / (2 * (FRONT - REAR));
+    across = (fr + rr - fl - rl) / (4 * HALF_WIDTH);
+    center = (rl + rr) / 2 - REAR * forward;
+  }
   const pitch = Math.atan(-forward);
   frame.rotation.set(pitch, 0, Math.atan(across * Math.cos(pitch)));
   // Correct the visual height at the foot, including the old-position Y from
   // the fixed step. A bound keeps a sharp lip from pulling the rig off the rider.
-  const center = (rl + rr) / 2 - REAR * forward;
   // A local vertical gap measured along the normal maps to a larger vertical
   // gap on a slope by 1 / normal.y. Keep the bases in contact at steep angles.
   frame.position.y = -pivotY + THREE.MathUtils.clamp(center - pos.y, -0.5, 0.5)

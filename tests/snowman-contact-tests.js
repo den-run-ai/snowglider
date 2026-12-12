@@ -9,7 +9,9 @@ async function main() {
   const { createSnowman } = await import('../src/snowman/model.ts');
   const { applySnowmanPose } = await import('../src/snowman/pose.ts');
   const { Flex } = await import('../src/snowman-flex.ts');
-  const { getTerrainHeight, getTerrainGradient, getDownhillDirection } = await import('../src/mountains/terrain.ts');
+  const { getTerrainHeight, getTerrainGradient, getDownhillDirection, setTerrainCorridor, setTerrainKickers }
+    = await import('../src/mountains/terrain.ts');
+  const { courseLineFor } = await import('../src/course-line.ts');
   const { CANONICAL_WORLD_SEED, setRunSeed } = await import('../src/run-context.ts');
   const { getDifficultyConfig } = await import('../src/difficulty.ts');
   const g = /** @type {any} */ (globalThis);
@@ -88,6 +90,56 @@ async function main() {
   assert.ok(heads.get('tuck') > heads.get('glide') + 0.5 && heads.get('glide') > 0,
     'tuck moves the head further downhill than coasting');
 
+  // The shovels and then the bindings overhang each Expert crest before
+  // the root launches. Only the tails remain supported through the last step.
+  const expert = getDifficultyConfig('expert');
+  const line = courseLineFor(expert);
+  setTerrainCorridor({ line, params: expert.terrain });
+  setTerrainKickers(expert.features, line);
+  try {
+    assert.equal(expert.features.length, 3);
+    for (const lip of expert.features) {
+      reset();
+      const x = line.laneX(lip.z), z = lip.z + 1;
+      Object.assign(player.pos, { x, z, y: getTerrainHeight(x, z) });
+      player.lastTerrainHeight = player.pos.y;
+      player.velocity.z = -13;
+      const controls = { up: true, down: false, left: false, right: false, jump: false };
+      for (let tick = 0; tick < 10 && !player.isInAir; tick++) {
+        const result = Physics.stepPlayer(player, {
+          snowman, delta: dt, controls, getTerrainHeight, getTerrainGradient, getDownhillDirection,
+          gameActive: true, treePositions: [], rockPositions: [], tuning: expert.ski,
+          showGameOver: reason => assert.fail(reason)
+        });
+        Flex.update(snowman, dt, {
+          speed: result.currentSpeed, technique: result.technique, turnRate: player.velocity.x / result.currentSpeed,
+          isInAir: player.isInAir, justLanded: false, landingForce: 0
+        });
+        snowman.updateMatrixWorld(true);
+        const label = 'lip ' + lip.z + ' at ' + player.pos.z;
+        assert.ok(skiFrame.rotation.x < -0.25, label + ': point uphill through takeoff');
+        assert.equal(player.isInAir, player.pos.z < lip.z, label);
+        if (player.isInAir) break;
+        for (const ski of [parts.leftSkiTail, parts.rightSkiTail]) {
+          const attr = ski.geometry.getAttribute('position');
+          for (const station of [8, 19]) {
+            const edge = n => new THREE.Vector3().fromBufferAttribute(attr, 6 * station + n);
+            const base = edge(0).lerp(edge(5), 0.5).applyMatrix4(ski.matrixWorld);
+            const gap = base.y - getTerrainHeight(base.x, base.z);
+            if (station === 8) assert.ok(Math.abs(gap) < 0.12, label + ': tail gap ' + gap);
+            // The last ramp twists across the two skis. Allow a small
+            // mismatch and permit the binding to lift clear after the crest.
+            else assert.ok(gap > -0.18 && (base.z < lip.z || gap < 0.18), label + ': binding gap ' + gap);
+          }
+        }
+      }
+      assert.ok(player.isInAir && player.verticalVelocity > 0, 'missing launch at ' + lip.z);
+    }
+  } finally {
+    setTerrainKickers(null);
+    setTerrainCorridor(null);
+  }
+
   // Enter a full wedge directly from the narrowest stance on either edge.
   // The skis should open their stance as the tips converge, never cross.
   for (const side of [-1, 1]) {
@@ -110,16 +162,30 @@ async function main() {
   // Check a full turn on a tilted plane plus an intentionally lagging root Y.
   const slope = (x, z) => 0.4 * x + 0.6 * z;
   const pos = Object.freeze({ x: 0, y: 0.09, z: 0 });
-  for (let angle = 0; angle < 2 * Math.PI; angle += Math.PI / 8) {
-    snowman.rotation.y = angle;
-    const velocity = Object.freeze({ x: 12 * Math.sin(angle), z: 12 * Math.cos(angle) });
-    applySnowmanPose(snowman, {
-      pos, velocity, delta: dt, currentSpeed: 12, isInAir: false, verticalVelocity: 0,
-      technique: 'glide', steering: 0, getTerrainHeight: slope
+  function checkHeadings(sampleHeight) {
+    for (let angle = 0; angle < 2 * Math.PI; angle += Math.PI / 8) {
+      snowman.rotation.y = angle;
+      const velocity = Object.freeze({ x: 12 * Math.sin(angle), z: 12 * Math.cos(angle) });
+      applySnowmanPose(snowman, {
+        pos, velocity, delta: dt, currentSpeed: 12, isInAir: false, verticalVelocity: 0,
+        technique: 'glide', steering: 0, getTerrainHeight: sampleHeight
+      });
+      checkContact(slope, 0.06);
+      assert.ok(Math.abs(snowman.rotation.y - angle) < 1e-9, 'terrain pitch cannot steer the camera');
+      assert.deepEqual(snowman.position.toArray(), [0, 0.09, 0]);
+    }
+  }
+  checkHeadings(slope);
+  // At the exact lip a turn may put any corner over the drop. The skis
+  // should still follow the same supporting plane at every heading.
+  setTerrainKickers([{ ...expert.features[0], z: 0 }]);
+  try {
+    checkHeadings((x, z) => {
+      assert.ok(z >= 0, 'sampled past the lip at z=' + z);
+      return slope(x, z);
     });
-    checkContact(slope, 0.06);
-    assert.ok(Math.abs(snowman.rotation.y - angle) < 1e-9, 'terrain pitch cannot steer the camera');
-    assert.deepEqual(snowman.position.toArray(), [0, 0.09, 0]);
+  } finally {
+    setTerrainKickers(null);
   }
 
   // Release the surface while airborne, then reacquire it in one step even
@@ -137,7 +203,7 @@ async function main() {
   checkContact(slope, 0.06);
   reset();
   assert.deepEqual([bodyPose.matrix.toArray(), skiFrame.matrix.toArray()], initial);
-  console.log('Snowman contact, tuck, brake clearance, shadow flags, cross slopes, air and reset passed.');
+  console.log('Snowman contact, Expert crests, tuck, brake clearance, shadow flags, cross slopes, air and reset passed.');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
