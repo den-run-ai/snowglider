@@ -107,8 +107,9 @@ service cloud.firestore {
     }
 
     function validChangedUserFields() {
+      let changed = changedUserKeys();
       return validUserKeys(request.resource.data)
-        && changedUserKeys().hasOnly([
+        && changed.hasOnly([
           'displayName',
           'email',
           'photoURL',
@@ -131,18 +132,18 @@ service cloud.firestore {
           'bestTimeExpertV5',
           'updatedAt'
         ])
-        && (!changedUserKeys().hasAny(['displayName']) ||
+        && (!changed.hasAny(['displayName']) ||
           request.resource.data.displayName == null ||
           request.resource.data.displayName is string)
-        && (!changedUserKeys().hasAny(['email']) ||
+        && (!changed.hasAny(['email']) ||
           request.resource.data.email == null ||
           request.resource.data.email is string)
-        && (!changedUserKeys().hasAny(['photoURL']) ||
+        && (!changed.hasAny(['photoURL']) ||
           request.resource.data.photoURL == null ||
           request.resource.data.photoURL is string)
-        && (!changedUserKeys().hasAny(['lastLogin']) ||
+        && (!changed.hasAny(['lastLogin']) ||
           request.resource.data.lastLogin is timestamp)
-        && (!changedUserKeys().hasAny(['updatedAt']) ||
+        && (!changed.hasAny(['updatedAt']) ||
           request.resource.data.updatedAt is timestamp);
     }
 
@@ -151,8 +152,9 @@ service cloud.firestore {
     // Each clause's `||` short-circuits so a field's value is only read when it changed
     // (and is therefore present), matching the original safe-access pattern.
     function validBestTimeUpdate() {
+      let changed = changedUserKeys();
       return (
-        !changedUserKeys().hasAny(['bestTime'])
+        !changed.hasAny(['bestTime'])
         || (
           isValidScoreTime(request.resource.data.bestTime)
           && (!('bestTime' in resource.data) ||
@@ -160,7 +162,7 @@ service cloud.firestore {
             request.resource.data.bestTime <= resource.data.bestTime)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeBunny'])
+        !changed.hasAny(['bestTimeBunny'])
         || (
           isValidScoreTime(request.resource.data.bestTimeBunny)
           && (!('bestTimeBunny' in resource.data) ||
@@ -168,7 +170,7 @@ service cloud.firestore {
             request.resource.data.bestTimeBunny <= resource.data.bestTimeBunny)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeBlack'])
+        !changed.hasAny(['bestTimeBlack'])
         || (
           isValidScoreTime(request.resource.data.bestTimeBlack)
           && (!('bestTimeBlack' in resource.data) ||
@@ -176,7 +178,7 @@ service cloud.firestore {
             request.resource.data.bestTimeBlack <= resource.data.bestTimeBlack)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeExpert'])
+        !changed.hasAny(['bestTimeExpert'])
         || (
           isValidScoreTime(request.resource.data.bestTimeExpert)
           && (!('bestTimeExpert' in resource.data) ||
@@ -184,7 +186,7 @@ service cloud.firestore {
             request.resource.data.bestTimeExpert <= resource.data.bestTimeExpert)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeV3'])
+        !changed.hasAny(['bestTimeV3'])
         || (
           isValidScoreTime(request.resource.data.bestTimeV3)
           && (!('bestTimeV3' in resource.data) ||
@@ -192,7 +194,7 @@ service cloud.firestore {
             request.resource.data.bestTimeV3 <= resource.data.bestTimeV3)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeBunnyV3'])
+        !changed.hasAny(['bestTimeBunnyV3'])
         || (
           isValidScoreTime(request.resource.data.bestTimeBunnyV3)
           && (!('bestTimeBunnyV3' in resource.data) ||
@@ -200,7 +202,7 @@ service cloud.firestore {
             request.resource.data.bestTimeBunnyV3 <= resource.data.bestTimeBunnyV3)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeBlackV3'])
+        !changed.hasAny(['bestTimeBlackV3'])
         || (
           isValidScoreTime(request.resource.data.bestTimeBlackV3)
           && (!('bestTimeBlackV3' in resource.data) ||
@@ -208,7 +210,7 @@ service cloud.firestore {
             request.resource.data.bestTimeBlackV3 <= resource.data.bestTimeBlackV3)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeExpertV3'])
+        !changed.hasAny(['bestTimeExpertV3'])
         || (
           isValidScoreTime(request.resource.data.bestTimeExpertV3)
           && (!('bestTimeExpertV3' in resource.data) ||
@@ -216,7 +218,7 @@ service cloud.firestore {
             request.resource.data.bestTimeExpertV3 <= resource.data.bestTimeExpertV3)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeV4'])
+        !changed.hasAny(['bestTimeV4'])
         || (
           isValidScoreTimeV4(request.resource.data.bestTimeV4)
           && (!('bestTimeV4' in resource.data) ||
@@ -224,7 +226,7 @@ service cloud.firestore {
             request.resource.data.bestTimeV4 <= resource.data.bestTimeV4)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeBunnyV4'])
+        !changed.hasAny(['bestTimeBunnyV4'])
         || (
           isValidScoreTimeBunnyV4(request.resource.data.bestTimeBunnyV4)
           && (!('bestTimeBunnyV4' in resource.data) ||
@@ -232,7 +234,7 @@ service cloud.firestore {
             request.resource.data.bestTimeBunnyV4 <= resource.data.bestTimeBunnyV4)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeBlackV4'])
+        !changed.hasAny(['bestTimeBlackV4'])
         || (
           isValidScoreTimeBlackV4(request.resource.data.bestTimeBlackV4)
           && (!('bestTimeBlackV4' in resource.data) ||
@@ -240,7 +242,7 @@ service cloud.firestore {
             request.resource.data.bestTimeBlackV4 <= resource.data.bestTimeBlackV4)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeExpertV4'])
+        !changed.hasAny(['bestTimeExpertV4'])
         || (
           isValidScoreTimeExpertV4(request.resource.data.bestTimeExpertV4)
           && (!('bestTimeExpertV4' in resource.data) ||
@@ -248,7 +250,7 @@ service cloud.firestore {
             request.resource.data.bestTimeExpertV4 <= resource.data.bestTimeExpertV4)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeV5'])
+        !changed.hasAny(['bestTimeV5'])
         || (
           isValidScoreTimeV4(request.resource.data.bestTimeV5)
           && (!('bestTimeV5' in resource.data) ||
@@ -256,7 +258,7 @@ service cloud.firestore {
             request.resource.data.bestTimeV5 <= resource.data.bestTimeV5)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeBunnyV5'])
+        !changed.hasAny(['bestTimeBunnyV5'])
         || (
           isValidScoreTimeBunnyV4(request.resource.data.bestTimeBunnyV5)
           && (!('bestTimeBunnyV5' in resource.data) ||
@@ -264,7 +266,7 @@ service cloud.firestore {
             request.resource.data.bestTimeBunnyV5 <= resource.data.bestTimeBunnyV5)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeBlackV5'])
+        !changed.hasAny(['bestTimeBlackV5'])
         || (
           isValidScoreTimeBlackV4(request.resource.data.bestTimeBlackV5)
           && (!('bestTimeBlackV5' in resource.data) ||
@@ -272,7 +274,7 @@ service cloud.firestore {
             request.resource.data.bestTimeBlackV5 <= resource.data.bestTimeBlackV5)
         )
       ) && (
-        !changedUserKeys().hasAny(['bestTimeExpertV5'])
+        !changed.hasAny(['bestTimeExpertV5'])
         || (
           isValidScoreTimeExpertV4(request.resource.data.bestTimeExpertV5)
           && (!('bestTimeExpertV5' in resource.data) ||
