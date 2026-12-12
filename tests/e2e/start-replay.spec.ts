@@ -48,17 +48,8 @@ async function waitForRun(page: Page): Promise<void> {
   expect(new URL(page.url()).searchParams.has('play')).toBe(false);
 }
 
-async function startPreparedTier(page: Page, hasTouch: boolean, difficulty: string): Promise<void> {
-  const start = page.locator('#startGameButton');
-  await expect(page.locator('#startGameContainer')).toBeVisible();
+async function observeAudio(page: Page): Promise<void> {
   await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
-  await expect(start).toHaveText('Start run');
-  await expect(start).toBeEnabled();
-  await expect(page.locator(`#difficultyPicker [data-difficulty="${difficulty}"]`))
-    .toHaveAttribute('aria-checked', 'true');
-  expect(await page.evaluate(() => (window as GameWindow).gameActive),
-    "a rebuilt course cannot start silently without this document's Start gesture").toBe(false);
-  expect(new URL(page.url()).searchParams.has('play')).toBe(false);
   await page.evaluate(async () => {
     const audioPath = '/src/audio.ts';
     const sfxPath = '/src/sfx.ts';
@@ -83,9 +74,6 @@ async function startPreparedTier(page: Page, hasTouch: boolean, difficulty: stri
       unlock();
     };
   });
-  await activate(start, hasTouch);
-  await waitForRun(page);
-  await expectAudioGesture(page);
 }
 
 async function expectAudioGesture(page: Page): Promise<void> {
@@ -105,7 +93,7 @@ async function showResult(page: Page, difficulty: string): Promise<void> {
 }
 
 test.describe('start and replay audio gestures', () => {
-  test('tier changes prepare a matching scene and wait for Start while same-tier replay is immediate', async ({ page, hasTouch }) => {
+  test('one Start or Replay gesture builds the selected level and unlocks audio', async ({ page, hasTouch }) => {
     // Three real WebGL scenes and two replays can exceed the global 60s budget
     // on software-rendered mobile Chromium. Keep every live-play assertion.
     test.setTimeout(180_000);
@@ -115,31 +103,40 @@ test.describe('start and replay audio gestures', () => {
     page.on('domcontentloaded', () => { navigations++; });
     await collectRunEvents(page);
     await gotoGame(page, '?intro=off');
-    // No webdriver override: browser tests must exercise the player tier rebuild.
-    await activate(page.locator('#difficultyPicker [data-difficulty="bunny"]'), hasTouch);
+    await expect(page.locator('#difficultyPicker [data-difficulty="bunny"]')).toHaveAttribute('aria-checked', 'true');
+    await observeAudio(page);
+    await activate(page.locator('#difficultyPicker [data-difficulty="blue"]'), hasTouch);
     await activate(page.locator('#startGameButton'), hasTouch);
-    await startPreparedTier(page, hasTouch, 'bunny');
-    expect(navigations).toBe(2);
+    await waitForRun(page);
+    await expectAudioGesture(page);
+    await expect(page.locator('#levelValue')).toContainText('Blue');
+    expect(navigations).toBe(1);
     expect((await runEvents(page)).filter(e => e.name === 'game_start').map(e => e.params.run_attempt)).toEqual(['first']);
     expect((await runEvents(page)).some(e => e.name === 'game_reset')).toBe(false);
-    await showResult(page, 'bunny');
+    await showResult(page, 'blue');
 
     await activate(page.locator('#restartButton'), hasTouch);
     await waitForRun(page);
     await expect(page.locator('#gameOverOverlay')).toBeHidden();
-    expect(navigations, 'same-tier replay reuses the existing scene').toBe(2);
+    expect(navigations, 'same-tier replay reuses the existing scene').toBe(1);
     await expectAudioGesture(page);
     expect((await runEvents(page)).filter(e => e.name === 'game_start').map(e => e.params.run_attempt)).toEqual(['first', 'second']);
-    await showResult(page, 'bunny');
+    await showResult(page, 'blue');
 
     await activate(page.locator('#finishDifficultyPicker [data-difficulty="black"]'), hasTouch);
     await activate(page.locator('#restartButton'), hasTouch);
-    await startPreparedTier(page, hasTouch, 'black');
-    expect(navigations, 'one new scene rebuild for the next tier').toBe(3);
+    await waitForRun(page);
+    await expectAudioGesture(page);
+    await expect(page.locator('#levelValue')).toContainText('Black');
+    await expect(page.locator('#gameCanvas canvas')).toHaveCount(1);
+    await expect(page.locator('#gameOverOverlay')).toHaveCount(1);
+    await expect(page.locator('#leaderboard')).toHaveCount(1);
+    await expect(page.locator('#gameCanvas')).toBeFocused();
+    expect(navigations, 'new levels keep the original document').toBe(1);
     expect((await runEvents(page)).filter(e => e.name === 'game_start').map(e => e.params.run_attempt),
-      'tier navigation preserves the bounded tab-run count').toEqual(['later']);
+      'each scene starts exactly once').toEqual(['first', 'second', 'later']);
     // Read the actual terrain-line module: Black must have its winding scene,
-    // not just a new result label on the previous Bunny mountain.
+    // not just a new result label on the previous Blue mountain.
     expect(await page.evaluate(async () => {
       const modulePath = '/src/course-line.ts';
       const line = await import(modulePath) as typeof import('../../src/course-line.js');
@@ -159,7 +156,7 @@ test.describe('start and replay audio gestures', () => {
     // timing-integrity flag or changing the game's RAF/physics implementation.
     await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
     await mockFirebase(page, baseURL);
-    await gotoGame(page, '?intro=off');
+    await gotoGame(page, '?intro=off&play=blue');
     await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
     const now = await page.evaluate(() => Date.now());
     await page.clock.pauseAt(new Date(now + 1000));
@@ -203,11 +200,16 @@ test.describe('start and replay audio gestures', () => {
       Storage.prototype.setItem = () => { throw new DOMException('Storage blocked', 'SecurityError'); };
     });
     await gotoGame(page, '?intro=off&seed=123');
+    await observeAudio(page);
     await activate(page.locator('#difficultyPicker [data-difficulty="expert"]'), hasTouch);
     await activate(page.locator('#startGameButton'), hasTouch);
-    await startPreparedTier(page, hasTouch, 'expert');
+    await waitForRun(page);
+    await expectAudioGesture(page);
+    await expect(page.locator('#levelValue')).toContainText('Expert');
     expect(new URL(page.url()).searchParams.get('seed')).toBe('123');
     await showResult(page, 'expert');
+    await expect(page.locator('#runProgress')).toBeVisible();
+    await expect(page.locator('.daily-streak')).toContainText('unavailable');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => typeof window.initializeGameWithAudio === 'function');
     await expect(page.locator('#startGameContainer')).toBeVisible();

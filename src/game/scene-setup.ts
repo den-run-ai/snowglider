@@ -116,7 +116,7 @@ function resolveSnowDepthConfig(): { enabled: boolean; options: SnowDepthOptions
  *   created here (the restart button's hover handlers) to `disposeGame`'s teardown —
  *   aborting it removes them. Omitted by callers that never tear down (e.g. tests).
  */
-export function setupScene(signal?: AbortSignal) {
+export function setupScene(signal?: AbortSignal, builtDifficulty: Difficulty = initialRunDifficulty()) {
   // Publish the test-mode flag FIRST: subsystems built during scene construction
   // gate on it (the EZ evergreen forest keeps the stylized trees for the `?test=`
   // browser suites — issue #282 PR 3), so assigning it after tree creation (its
@@ -273,13 +273,8 @@ export function setupScene(signal?: AbortSignal) {
   // tiers (Bunny/Blue, curviness 0) resolve to `null` everywhere ⇒ gates at x=0, today's
   // obstacle placement, and today's exact terrain — the byte-identical guardrail.
   //
-  // setupScene is one-shot (terrain/gates/obstacles are built once, never rebuilt on
-  // restart — see game/teardown.ts), so all of this is fixed at scene build from
-  // `builtDifficulty`. If the player locks a DIFFERENT tier for the run (the start-screen
-  // picker, or the finish "Play again on" picker) it would not match; rather than rebuild
-  // in place (a large, leak-prone teardown) the coordinator reloads on that mismatch
-  // (maybeReloadForRunTier) so setupScene re-runs for the locked tier — see snowglider.ts.
-  const builtDifficulty = initialRunDifficulty();
+  // The coordinator passes a locked tier on a remount. A change of tier
+  // replaces the whole scene so the physics and collision field always agree.
   const runConfig = getDifficultyConfig(builtDifficulty);
   const courseLine = runConfig.line.curviness > 0 ? courseLineFor(runConfig) : null;
   setActiveCourseLine(courseLine);
@@ -330,7 +325,7 @@ export function setupScene(signal?: AbortSignal) {
   // (byte-identical), Black fires earlier/faster/heavier. The tier's `avalanche` block is the
   // single source; `enabled` gates the trigger in main-loop.ts. Built once from
   // `builtDifficulty` like the corridor above — if the run locks a different tier, the
-  // coordinator reloads (maybeReloadForRunTier) so this rebuilds for it, not stays stale.
+  // coordinator rebuilds the entire scene.
   if (typeof AvalancheSystem !== 'undefined') {
     const avc = runConfig.avalanche;
     const av = new AvalancheSystem(scene, avc.boulderCount, {
@@ -411,8 +406,7 @@ export function setupScene(signal?: AbortSignal) {
   // distant, non-interactive alpine world (ridges, valley, decorative belts, cliffs,
   // props, ambient life) and is render-only / collision-neutral / physics-neutral /
   // Math.random-stream-neutral / teardown-safe. Keyed off `builtDifficulty` like the
-  // rest of the one-shot scene build (a run locked on a different tier reloads via
-  // maybeReloadForRunTier). PR 1 wires the empty seam; later PRs push visual layers in.
+  // rest of the scene.
   state.scenery = createScenery(scene, {
     terrain,
     getTerrainHeight: Snow.getTerrainHeight,
@@ -426,7 +420,7 @@ export function setupScene(signal?: AbortSignal) {
 
   // Ski top sheets are themed per tier (cosmetic; the default keeps the shipped red).
   // Keyed off `builtDifficulty` like everything else setupScene builds — a run locked
-  // on a different tier reloads via maybeReloadForRunTier, so this never goes stale.
+  // on a different tier gets a fresh scene.
   const snowman = Snowman.createSnowman(scene, { skiTopSheet: SKI_TOP_SHEET[builtDifficulty] });
   Snow.createSnowflakes(scene);
 

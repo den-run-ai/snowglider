@@ -55,7 +55,7 @@ function makeDeps(/** @type {{ bestTime?: number, startTime?: number, simElapsed
     restartButton: document.getElementById('restartButton'),
     bestTimeDisplay: document.getElementById('bestTimeDisplay'),
     onCrash,
-    getDifficulty,
+    getDifficulty: getDifficulty ?? (() => /** @type {const} */ ('blue')),
   };
   startTelemetry(deps.state, getDifficulty ? getDifficulty() : 'blue');
   return deps;
@@ -185,7 +185,12 @@ async function main() {
     content.scrollTop = 400;
     show('You hit a tree!');
     check('new result resets previous scroll position', content.scrollTop === 0);
-    check('crash restores the game over heading', document.getElementById('gameOverMessage').textContent === 'GAME OVER');
+    check('crash restores the run recap heading', document.getElementById('gameOverMessage').textContent === 'RUN RECAP');
+    check('crash replaces the time panel with progress, a tip and one daily invitation',
+      document.querySelectorAll('#runProgress .run-progress-tip').length === 1
+      && document.querySelectorAll('#dailyReturn').length === 1);
+    check('the recap is accessible from the result dialog',
+      deps.gameOverOverlay.getAttribute('aria-describedby') === 'gameOverDetail runProgress');
     check('repeated result does not duplicate layout regions',
       document.querySelectorAll('#gameOverContent').length === 1 && document.querySelectorAll('#gameOverActions').length === 1);
   }

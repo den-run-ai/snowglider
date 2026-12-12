@@ -418,6 +418,88 @@ canvas { display: block; }
 #gameOverMessage { font-size: clamp(26px, 6vw, 36px); margin: 4px 0 8px; }
 #gameOverDetail { font-size: 16px; line-height: 1.4; margin: 0 0 10px; }
 #gameOverContent #bestTimeDisplay { margin: 8px 0 12px; }
+#runProgress {
+  padding: 12px 14px;
+  margin: 0 auto 10px;
+  text-align: left;
+  background: #182c40;
+  border: 1px solid #405a71;
+  border-radius: 12px;
+}
+.run-progress-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  color: #d8e8fa;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.run-progress-summary strong { font-size: 18px; color: #fff; }
+.run-progress-best { margin-left: auto; color: #91f1c5; font-weight: 700; }
+#runProgress progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 10px 0;
+  border: none;
+  border-radius: 4px;
+  overflow: hidden;
+  appearance: none;
+  background: #405a71;
+  accent-color: #79eac3;
+}
+#runProgress progress::-webkit-progress-bar { background: #405a71; }
+#runProgress progress::-webkit-progress-value { background: #79eac3; }
+#runProgress progress::-moz-progress-bar { background: #79eac3; }
+.run-progress-tip { font-size: 15px; line-height: 1.4; margin: 0; }
+#dailyReturn {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 3px 8px;
+  padding: 10px 14px;
+  margin: 8px auto 12px;
+  background: #102f35;
+  border: 1px solid #417a79;
+  border-radius: 12px;
+  color: #d7fff7;
+  font-size: 14px;
+  line-height: 1.35;
+  text-align: left;
+}
+#dailyReturn strong { font-size: 16px; }
+.daily-streak, .daily-countdown { grid-column: 1; }
+.daily-countdown { color: #b0d2d6; font-variant-numeric: tabular-nums; }
+#playDailyMountain:not([hidden]) {
+  grid-area: 1 / 2 / 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 10px;
+  background: #99f1d9;
+  color: #103533;
+  font-weight: 700;
+  border-radius: 8px;
+  text-decoration: none;
+  touch-action: manipulation;
+}
+#playDailyMountain:hover { background: #c0ffea; }
+#playDailyMountain:focus-visible { outline: 3px solid #ffd46c; outline-offset: 3px; }
+@media (max-width: 380px) {
+  #runProgress, #dailyReturn { padding-inline: 9px; }
+  .run-progress-summary { column-gap: 7px; font-size: 13px; }
+  .run-progress-summary strong { font-size: 16px; }
+}
+@media (max-height: 430px) and (min-width: 480px) {
+  #gameOverMessage { margin: 2px 0; font-size: 22px; }
+  #gameOverDetail { margin-bottom: 4px; }
+  #runProgress, #dailyReturn { padding-block: 6px; margin-block: 4px; }
+  #runProgress progress { margin-block: 6px; }
+}
+/* Scroll the whole recap once. A second 200px scroller cuts off board actions. */
+#gameOverContent #leaderboard { max-height: none; overflow: visible; padding-bottom: 10px; }
 #gameOverContent #courseResult { width: 100%; text-align: left; }
 #gameOverContent #authContainer { position: static; width: fit-content; margin: 12px auto; }
 #gameOverActions {

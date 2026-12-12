@@ -40,7 +40,9 @@ import { CourseModule } from './course.js';
 import { EffectsModule } from './effects.js';
 import { Sky } from './sky.js';
 import { Physics } from './player-state.js';
-import { resolveActiveDifficulty, storeDifficulty, runTierNeedsRebuild } from './difficulty.js';
+import { resolveActiveDifficulty, storeDifficulty, runTierNeedsRebuild, type Difficulty } from './difficulty.js';
+import { focusGameCanvas } from './ui/accessibility.js';
+import { getDailySelection } from './daily-session.js';
 import { isRunTransition, runLaunchUrl } from './game/run-transition.js';
 import { IntroModule, prefersReducedMotion, type IntroHandle } from './intro.js';
 import { initializeGameStats, initializeControlsToggle, updateTimerDisplay } from './ui/hud.js';
@@ -69,7 +71,9 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => window.disposeGame?.());
 }
 
-function mountGame(): void {
+/** A new level needs fresh geometry. Keep the document, audio and the user's
+ * original activation while replacing the entire disposable scene. */
+function mountGame(requestedTier?: Difficulty): void {
   // One AbortController owns every game-lifetime DOM listener — the keyboard/touch/resize
   // handlers in Controls, plus those wired below and inside scene-setup/lifecycle (the §4
   // listener-hygiene fix). Threading its `signal` into each addEventListener collapses the
@@ -89,7 +93,7 @@ function mountGame(): void {
   setStartupStatus('building');
   let sceneContext: ReturnType<typeof setupScene>;
   try {
-    sceneContext = setupScene(listenerAbort.signal);
+    sceneContext = setupScene(listenerAbort.signal, requestedTier);
   } catch (error) {
     // Renderer creation can fail before a scene exists to dispose. Do not leave
     // the controls of that failed module attached to the still-usable menu.
@@ -126,9 +130,9 @@ function mountGame(): void {
   const pos = player.pos;
   const velocity = player.velocity;
 
-  // Persisted best loaded once at module eval (may prune an invalid stored entry).
+  // Read the prepared tier's best, including on a remount.
   // Score-time validation + best-time persistence live in ui/result-overlay.ts.
-  state.bestTime = readStoredBestTime();
+  state.bestTime = readStoredBestTime(state.difficulty);
 
   // Initialize the stats display when DOM is loaded
   document.addEventListener('DOMContentLoaded', function() {
@@ -198,6 +202,8 @@ function mountGame(): void {
     onCrash: triggerCrashShatter,
     // Route the finish score/best-time/leaderboard to the run's tier.
     getDifficulty: () => state.difficulty,
+    getRunZ: () => pos.z,
+    onPlayDaily: (url, tier) => replaceScene(tier, url),
     // Keep the finish-screen tier picker directly above RESTART and reflecting the tier
     // just played, each time the overlay is shown.
     finishDifficultyPicker,
@@ -290,30 +296,35 @@ function mountGame(): void {
     }
   );
 
-  // --- Keep the built scene in step with the run's locked tier ---
-  // The corridor, course line, gate positions, obstacle field, and avalanche tuning are
-  // baked into the scene ONCE by setupScene() from state.builtDifficulty. The physics kernel
-  // re-reads state.difficulty live every frame, but that geometry does not — so when a run
-  // locks a DIFFERENT tier (the start-screen picker, or the finish "Play again on" picker),
-  // the shape of the mountain would not match the run (e.g. a ranked Blue run left on Black's
-  // winding corridor + obstacle field, or a Black run on the centered course).
-  //
-  // Terrain/obstacle placement is baked once, so rebuild through one navigation.
-  // Carry the already-requested run in a validated URL parameter: the new scene and
-  // menu read the same tier even if storage is blocked, then consume the intent and
-  // wait for a fresh Start gesture so browser audio activation is preserved. Only
-  // the legacy ?test= suites suppress navigation; ordinary browser automation must
-  // exercise the real player transition.
-  function maybeReloadForRunTier(): boolean {
-    if (!runTierNeedsRebuild(state.difficulty, state.builtDifficulty, Boolean(window.isTestMode))) return false;
-    storeDifficulty(state.difficulty);
-    const restart = document.getElementById('restartButton');
-    if (restart instanceof HTMLButtonElement) {
-      restart.disabled = true;
-      restart.textContent = 'Preparing run…';
-      restart.setAttribute('aria-busy', 'true');
+  function replaceScene(tier: Difficulty, href?: string): void {
+    if (disposed) return;
+    // The restart and daily buttons are real gestures too. Unlock before the
+    // potentially slow terrain build, never from the warmup promise.
+    if (!startInProgress) {
+      AudioModule.startAudio();
+      Sfx.unlock();
     }
-    location.replace(runLaunchUrl(location.href, state.difficulty));
+    try {
+      if (href) window.history.replaceState(window.history.state, '', href);
+      disposeSnowGlider(true);
+      AudioModule.showMessage('Preparing your run…', 6000);
+      mountGame(tier);
+    } catch (error) {
+      window.disposeGame?.();
+      AudioModule.clearMessages();
+      setStartupStatus('error', error);
+      showFatalErrorOverlay(error);
+    }
+  }
+
+  function maybeRebuildForRunTier(): boolean {
+    const tier = state.difficulty;
+    if (!runTierNeedsRebuild(tier, state.builtDifficulty, Boolean(window.isTestMode))) return false;
+    storeDifficulty(tier);
+    // Changing a daily level retains its date, never another level's target.
+    // Regular and seeded runs already have the correct URL.
+    const selection = getDailySelection();
+    replaceScene(tier, selection.kind === 'daily' ? runLaunchUrl(location.href, tier, selection) : undefined);
     return true;
   }
 
@@ -329,7 +340,7 @@ function mountGame(): void {
     player,
     startLoop,
     resetLoopState,
-    maybeReloadForRunTier,
+    maybeRebuildForRunTier,
     signal: listenerAbort.signal,
   });
   // Make reset/restart/toggle accessible globally for touch + keyboard handlers.
@@ -448,65 +459,15 @@ function mountGame(): void {
     startInProgress = true;
     console.log("Initializing game...");
 
-    // Howler-era compat stub: on the native HTML5 implementation there is no
-    // AudioContext to resume for the music, so this resolves immediately. Kept in the
-    // start button's user-gesture context because that's where a resume must live if
-    // an AudioContext ever returns (mobile autoplay policy). The SFX engine's real
-    // context unlock is Sfx.unlock() below.
-    AudioModule.resumeAudioContext().then(() => {
-      console.log("Audio context resume attempted");
-    }).catch(err => {
-      console.warn("Audio context resume attempt failed:", err);
-    });
-
-    // Legacy Howler-era status probe: on the native implementation getStatus() never
-    // populates bufferLoaded/contextReady/contextState (they read undefined) and
-    // showAudioRetryPrompt() is a no-op stub, so this check is inert — kept only so
-    // the old retry flow can be revived if a context-based backend ever returns.
-    const checkAudioStatus = () => {
-      if (disposed) return;
-      const status = AudioModule.getStatus();
-
-      // Skip check if audio is disabled
-      if (status.disabled) {
-        console.log('[AUDIO] Audio is disabled, skipping status check');
-        return;
-      }
-
-      // If audio buffer is loaded and context is ready, but not playing 2 seconds after game start
-      if (!status.playing && status.bufferLoaded && status.contextReady) {
-        console.warn('[AUDIO] Ready but not playing — showing retry UI');
-        AudioModule.showAudioRetryPrompt();
-      } else if (status.contextState === 'interrupted' || status.contextState === 'suspended') {
-        console.warn('[AUDIO] Context in unusual state:', status.contextState, '— showing retry UI');
-        AudioModule.showAudioRetryPrompt();
-      }
-    };
-
-    // Check audio status 2 seconds after game starts
-    setTimeout(checkAudioStatus, 2000);
-
-    // Start the background music (audio is enabled — this loads and plays the track
-    // on first call, inside the start button's user gesture as mobile requires).
-    AudioModule.startAudio();
-
-    // Unlock the procedural sound-effects engine (#158). This runs in the start
-    // button's user-gesture context, which is what mobile autoplay policy requires to
-    // create/resume the Web Audio context. No-op under automation / without Web Audio.
-    Sfx.unlock();
-
-    // Lock in the tier chosen on the start screen for this run. Prefer the live picker
-    // selection (so a pick still applies when localStorage writes are blocked), falling
-    // back to the persisted value. Cosmetic for now — it stamps the result screen —
-    // until later PRs wire per-tier tuning + leaderboards.
-    const startMenu = window.SnowGliderStartMenu as
-      { getSelectedDifficulty?: () => unknown } | undefined;
-    const pickedTier = startMenu?.getSelectedDifficulty?.();
-    state.difficulty = resolveActiveDifficulty(pickedTier);
-    // If the player picked a tier the scene wasn't built for, reload to reshape the terrain
-    // corridor/gates/obstacles/avalanche for it. The new page prepares that tier and
-    // waits for Start; do not run against the scene about to be torn down.
-    if (maybeReloadForRunTier()) return;
+    // A remount already unlocked both engines in the initiating gesture.
+    // The initial document also supports starting from the legacy test hook.
+    if (!requestedTier) {
+      AudioModule.startAudio();
+      Sfx.unlock();
+      const pickedTier = window.SnowGliderStartMenu?.getSelectedDifficulty?.();
+      state.difficulty = resolveActiveDifficulty(pickedTier);
+      if (maybeRebuildForRunTier()) return true;
+    }
     // Show the chosen tier's own best time (the HUD + result screen compare against this).
     state.bestTime = readStoredBestTime(state.difficulty);
 
@@ -558,7 +519,8 @@ function mountGame(): void {
     const forceIntro = search.includes('intro=force');
     const disableIntro = search.includes('intro=off');
     const automated = typeof navigator !== 'undefined' && navigator.webdriver === true;
-    const skipIntro = isRunTransition() || disableIntro || (!forceIntro && (!!window.isTestMode || automated || prefersReducedMotion()));
+    const skipIntro = isRunTransition() || disableIntro || (!forceIntro &&
+      (requestedTier !== undefined || !!window.isTestMode || automated || prefersReducedMotion()));
     const playIntro = !skipIntro && !state.gameInitialized;
 
     if (playIntro) {
@@ -710,9 +672,8 @@ function mountGame(): void {
   // One idempotent disposeGame() that stops the loop, frees every GPU resource the
   // one-shot setupScene() allocated (scene sweep + subsystem disposes + tree pools),
   // drops the renderer/WebGL context + canvas, and aborts the listener controller above.
-  // The run/restart flow is unchanged — this is a NEW path (unmount + dev-HMR), never
-  // on the reuse path. Published beside the other coordinator handles.
-  function disposeSnowGlider(): void {
+  // Same-tier retries reuse this instance. Level changes release it in full.
+  function disposeSnowGlider(keepAudio = false): void {
     if (disposed) return; // idempotent: a second unmount/HMR dispose is a no-op
     // Flip the guard so any deferred first-start callback that fires during/after teardown
     // (the intro's onComplete, the loading timer) short-circuits in
@@ -736,8 +697,10 @@ function mountGame(): void {
     // Stop the audio + SFX started in initializeGameWithAudio. They are module-level
     // resources (a looping <audio> + the Web Audio beds + the mute button) that
     // disposeGame's scene/renderer/listener teardown would otherwise leave running.
-    AudioModule.teardown();
-    Sfx.teardown();
+    if (!keepAudio) {
+      AudioModule.teardown();
+      Sfx.teardown();
+    }
     // Remove the subsystem HUD these modules append to document.body (#courseHud /
     // #courseFlash; the avalanche banner/meter/vignette) — they hold their own node +
     // state handles, so they self-clean here rather than via the scene/DOM sweep.
@@ -781,7 +744,7 @@ function mountGame(): void {
     // sceneContext/renderer/scene rooted, defeating the cleanup.
     window.disposeGame = noop;
   }
-  window.disposeGame = disposeSnowGlider;
+  window.disposeGame = () => disposeSnowGlider();
   prepareCurrentScene = prepareScene;
 
   // If this is a test environment, auto-start the game
@@ -826,4 +789,21 @@ function mountGame(): void {
       }
     },
   });
+
+  if (requestedTier && !disposed) {
+    const canvas = document.getElementById('gameCanvas')!;
+    canvas.style.display = 'block';
+    focusGameCanvas();
+    setStartupStatus('warming');
+    void prepareScene().then(() => {
+      if (disposed) return;
+      setStartupStatus('ready');
+      window.initializeGameWithAudio?.();
+    }).catch((error: unknown) => {
+      if (disposed) return;
+      disposeSnowGlider();
+      setStartupStatus('error', error);
+      showFatalErrorOverlay(error);
+    });
+  }
 }

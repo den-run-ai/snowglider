@@ -28,6 +28,8 @@ import { createResultSaveControls, type ResultSaveControls } from './result-save
 import type { ScoreSaveResult } from '../scores.js';
 import { getDailyChallenge } from '../daily-session.js';
 import { readDailyBest, recordDailyBest, type DailyBestResult } from '../daily-records.js';
+import { buildRunProgress } from './run-progress.js';
+import { createDailyReturn } from './daily-return.js';
 import { buildDailyResultSummary, regularMountainUrl } from './daily-mountain.js';
 
 export function isValidScoreTime(time: number): boolean {
@@ -124,6 +126,9 @@ export interface ResultOverlayDeps {
   // The run's difficulty tier, so the score/best-time/leaderboard go to that tier.
   // Omitted => falls back to the persisted pick (readStoredDifficulty).
   getDifficulty?: () => Difficulty;
+  /** A collision can fire before the next course/HUD update. */
+  getRunZ?: () => number;
+  onPlayDaily?: (url: string, tier: Difficulty) => void;
   // Optional finish-screen difficulty picker. The result screen owns its controls
   // so both level selectors choose the same next run before the terrain rebuild.
   finishDifficultyPicker?: HTMLElement;
@@ -159,6 +164,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
   const actions = replayActions;
   let saveControls: ResultSaveControls | null = null;
   let leaderboardPanel: LeaderboardPanel | null = null;
+  let dailyReturn: ReturnType<typeof createDailyReturn> | null = null;
   const finishPicker = finishDifficultyPicker ? buildDifficultyPicker(finishDifficultyPicker, {
     initial: getDifficulty ? getDifficulty() : readStoredDifficulty(),
     heading: 'Play again on',
@@ -171,6 +177,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
   function selectReplayDifficulty(tier: Difficulty): void {
     deps.onReplayDifficultyChange?.(tier);
     finishPicker?.setSelected(tier);
+    dailyReturn?.setTier(tier);
     setPickerTier?.(tier);
   }
 
@@ -260,7 +267,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     // Remove game-active class from body for styling
     document.body.classList.remove('game-active');
 
-    gameOverDetail.textContent = reason;
+    gameOverDetail.textContent = reason.replace(/^(?:BANG|WIPEOUT)!!! /, '');
     removeLoginPrompt();
 
     // Pause the background music on game over (audio is ENABLED — see audio.ts;
@@ -396,6 +403,17 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       bestTimeDisplay.style.color = 'white';
     }
 
+    const finished = reason === FINISH_REASON;
+    content.querySelector('#runProgress')?.remove();
+    const progress = buildRunProgress(tier, reason, finished,
+      state.timingCompromised === true || (finished && !hasValidFinishTime), deps.getRunZ?.());
+    if (progress) gameOverDetail.after(progress);
+    // On a first crash, let the distance and next move speak for themselves.
+    bestTimeDisplay.hidden = !finished && (daily ? previousDailyBest === null
+      : state.bestTime === Infinity || getRunStamp().practice);
+    dailyReturn = createDailyReturn(tier, dailyResult, deps.onPlayDaily);
+    (saveControls?.element ?? bestTimeDisplay).after(dailyReturn.element);
+
     document.getElementById('dailyRunResult')?.remove();
     document.getElementById('leaveDailyRun')?.remove();
     if (daily) {
@@ -417,6 +435,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     // Mount the same four-level board used on the start screen. Signed-out and
     // offline players see an explicit status without a denied Firestore request.
     const leaderboardElement = document.getElementById('leaderboard');
+    const boardParent = leaderboardElement?.parentNode;
+    const boardNext = leaderboardElement?.nextSibling;
     if (leaderboardElement) {
       if (tierRanked) {
         content.appendChild(leaderboardElement);
@@ -467,11 +487,12 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     content.scrollTop = 0;
     gameOverOverlay.scrollTop = 0;
     const heading = gameOverOverlay.querySelector('#gameOverMessage');
-    if (heading) heading.textContent = reason === FINISH_REASON ? 'RUN COMPLETE' : 'GAME OVER';
+    if (heading) heading.textContent = finished ? 'RUN COMPLETE' : 'RUN RECAP';
     gameOverOverlay.setAttribute('role', 'dialog');
     gameOverOverlay.setAttribute('aria-label', reason === FINISH_REASON ? 'Run complete' : 'Run ended');
-    if (gameOverDetail.id) gameOverOverlay.setAttribute('aria-describedby', gameOverDetail.id);
-    announceGameStatus(`${reason} ${bestTimeDisplay.textContent ?? ''}`);
+    if (gameOverDetail.id) gameOverOverlay.setAttribute('aria-describedby',
+      progress ? `${gameOverDetail.id} ${progress.id}` : gameOverDetail.id);
+    announceGameStatus(`${reason} ${progress?.querySelector('strong')?.textContent ?? bestTimeDisplay.textContent ?? ''}`);
     // Keep the advertised sign-in action inside the dialog's focus boundary.
     // Move the real controls, preserving native popup gestures and auth listeners;
     // restore their original placement on Restart, re-show, or game teardown.
@@ -491,6 +512,15 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       onClose: () => {
         saveControls?.dispose();
         leaderboardPanel?.dispose();
+        dailyReturn?.dispose();
+        dailyReturn = null;
+        // The board belongs to the page. A tier change removes this entire
+        // overlay, so put the shared node back before disposing the scene.
+        if (leaderboardElement && boardParent && leaderboardElement.parentNode === content) {
+          leaderboardElement.style.display = 'none';
+          leaderboardElement.replaceChildren();
+          boardParent.insertBefore(leaderboardElement, boardNext?.parentNode === boardParent ? boardNext : null);
+        }
         window.removeEventListener('snowglider:auth-changed', refreshResultBoard);
         window.removeEventListener('snowglider:account-bests-changed', refreshResultBoard);
         window.removeEventListener('online', refreshResultBoard);

@@ -4,20 +4,12 @@
 // subsystem InstancedMeshes, the pooled tree assets, the canvas DOM node, and the
 // game-lifetime DOM listeners — so the game can be unmounted cleanly.
 //
-// WHY THIS EXISTS (there is no production leak — see the plan §1)
-// --------------------------------------------------------------
-// The run/restart flow correctly REUSES the scene (lifecycle.ts resets state in
-// place and never rebuilds terrain/trees/snowman), so restarting leaks nothing and
-// this path is never on it. The teardown matters in three places the page-IS-the-game
-// model never exercised:
-//   1. Vite dev HMR — every hot edit re-evaluates the module graph; without a
-//      `import.meta.hot.dispose` hook the previous WebGL context, listeners, and GPU
-//      buffers are never released, stacking "too many active contexts" warnings and
-//      leaking memory across a dev session.
-//   2. Embedding / unmount — the moment SnowGlider lives in a route that can unmount
-//      (SPA, modal, portfolio site) navigation leaks the whole context + buffers.
-//   3. Forest rebuild groundwork — the instanced forest's per-forest instance buffers
-//      need disposal if the forest is ever rebuilt; this is the natural home for it.
+// Same-course retries reset in place. Changing difficulty or entering a daily
+// mountain replaces the scene in the same document. Both that path and a full
+// unmount (context loss, embed, dev HMR) must release the previous instance.
+//
+// The coordinator keeps the gesture-unlocked audio engines only for a swap.
+// All renderer resources and scene-lifetime listeners belong to this instance.
 //
 // DEDUP IS LOAD-BEARING. Geometries/materials/textures are SHARED singletons (the
 // tree pools, one avalanche InstancedMesh, etc.), so a naive per-mesh `traverse`
@@ -103,7 +95,7 @@ export function disposeSceneResources(scene: THREE.Scene): void {
  * game-lifetime DOM listeners (via the injected `teardownListeners`, which aborts the
  * coordinator's AbortController). A second call with the same `ctx` is a no-op.
  *
- * Does NOT touch the run/restart flow — that path deliberately reuses the scene.
+ * Only called when retiring an entire scene, never on a same-course restart.
  *
  * @param ctx               the handles returned by `setupScene()`
  * @param teardownListeners removes the game-lifetime listeners (AbortController.abort)

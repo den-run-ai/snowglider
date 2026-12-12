@@ -87,7 +87,18 @@ in document order before `DOMContentLoaded`):
   **do not mistake it for a test-only shim**: bypass or remove it outside `?test=`
   and the orchestrator never runs, so the game never starts.
 - `src/ui/start-menu.ts` — owns the start/about menu handlers and forwards game
-  start to `window.initializeGameWithAudio()`.
+  start to `window.initializeGameWithAudio()`. Fresh profiles start on Bunny.
+  Saved choices, previous Blue finishes and explicit launch links take precedence.
+  The simulation and legacy score APIs keep their Blue defaults.
+- `src/snowglider.ts` owns one mounted scene. A tier change or post-run daily
+  launch disposes it, retains the unlocked audio engines and prepares a new
+  scene in the same document. An unchanged course reuses its existing scene.
+  The explicit `?play=` URL still requires a gesture on arrival.
+- The result dialog reads the furthest downhill position, including collisions
+  that end the simulation before the next HUD update. Device progress is scoped
+  to the tier and physics version or to a daily challenge. It is independent of
+  competitive times, ghosts and leaderboards. See [Daily Mountain](DAILY_CHALLENGE.md)
+  for streak and rollover behavior.
 
 The old fixed chain (`mountains → trees → … → snowglider`) is **obsolete**:
 modules resolve each other through ES imports (e.g. `camera.ts` imports
