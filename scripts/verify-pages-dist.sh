@@ -48,6 +48,11 @@ require_file() {
     exit 1
   fi
 }
+require_file dist/manifest.webmanifest
+require_file dist/icons/icon.svg
+require_file dist/THIRD_PARTY_NOTICES.md
+
+# The complete Pages layout is a PR gate, including the import map target.
 for file in index.html auth.html CNAME LICENSE README.md node_modules/three/build/three.module.min.js; do
   require_file "dist/$file"
 done
@@ -58,9 +63,6 @@ if [ -d dist/tests/verification ]; then
   echo "::error::verification harnesses must not ship"
   exit 1
 fi
-require_file dist/manifest.webmanifest
-require_file dist/icons/icon.svg
-require_file dist/THIRD_PARTY_NOTICES.md
 
 # PWA service worker (issue #358, PR 3): the built worker must ship, and the raw TS
 # worker source must NOT (it is compiled standalone by vite-plugin-pwa to dist/sw.js).

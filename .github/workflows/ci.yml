@@ -80,7 +80,7 @@ jobs:
           NODE_SUITE_WORKERS: '4'
 
       - name: Setup Java for Firebase emulator
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -203,9 +203,12 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+      # After the Auto sweeps the next scene repeatedly timed out at startup
+      # (#486–490) and passed in a fresh browser on retry. Give it a fresh
+      # process up front. Complementary filters retain every budget test.
       - name: Run Chromium renderer budgets
         if: ${{ !cancelled() }}
-        run: npm run test:e2e -- perf-budget.spec.ts --project=chromium --workers=1
+        run: npm run test:e2e -- perf-budget.spec.ts --project=chromium --workers=1 --grep-invert 'player rendering phases'
         env:
           PLAYWRIGHT_HTML_OUTPUT_DIR: test-results/render-budget-report
 
@@ -215,6 +218,20 @@ jobs:
         with:
           name: playwright-report-render-budget
           path: test-results/render-budget-report/
+          retention-days: 7
+
+      - name: Measure player rendering phases in a fresh browser
+        if: ${{ !cancelled() }}
+        run: npm run test:e2e -- perf-budget.spec.ts --project=chromium --workers=1 --grep 'player rendering phases'
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: test-results/render-phases-report
+
+      - name: Upload player rendering report
+        uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-render-phases
+          path: test-results/render-phases-report/
           retention-days: 7
 
   capture:

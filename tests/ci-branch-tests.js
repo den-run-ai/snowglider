@@ -43,7 +43,8 @@ try {
   assert.deepEqual(selected.sort(), projects.map(p => p.name).sort(), 'each project must run exactly once');
   for (const [job, command, artifact] of [
     [capture, 'performance-capture.spec.ts --workers=1', 'playwright-report-performance-capture'],
-    [renderer, 'perf-budget.spec.ts --project=chromium --workers=1', 'playwright-report-render-budget'],
+    [renderer, "perf-budget.spec.ts --project=chromium --workers=1 --grep-invert 'player rendering phases'", 'playwright-report-render-budget'],
+    [renderer, "perf-budget.spec.ts --project=chromium --workers=1 --grep 'player rendering phases'", 'playwright-report-render-phases'],
   ]) {
     const probe = job.steps.find(step => step.run?.includes(command));
     assert.ok(probe, command);

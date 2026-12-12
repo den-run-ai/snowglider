@@ -450,8 +450,10 @@ CI divides the functional suite by measured running time. Desktop Chromium,
 Android Chrome (both orientations), and WebKit (desktop and both iPhone
 orientations) each get two workers on a separate runner. Each group keeps its
 own HTML report. The renderer budgets and six performance captures each have
-a dedicated runner with one worker and no V8 instrumentation. A failed group
-does not cancel the others. The `Playwright E2E (cross-browser)` check requires
+a dedicated runner with one worker and no V8 instrumentation. The player phase
+probes start a fresh browser after the Auto sweeps to avoid a recurring startup
+timeout. A failed group does not cancel the others. The
+`Playwright E2E (cross-browser)` check requires
 all groups to pass and both Chromium coverage reports to arrive.
 
 Reproduce a functional group by substituting the project flags from
@@ -459,7 +461,8 @@ Reproduce a functional group by substituting the project flags from
 
 ```bash
 E2E_COVERAGE=1 npm run test:e2e -- --workers=2 --project=chromium --grep-invert '(perf-budget|performance-capture)\.spec\.ts'
-npm run test:e2e -- perf-budget.spec.ts --project=chromium --workers=1
+npm run test:e2e -- perf-budget.spec.ts --project=chromium --workers=1 --grep-invert 'player rendering phases'
+npm run test:e2e -- perf-budget.spec.ts --project=chromium --workers=1 --grep 'player rendering phases'
 npm run test:e2e -- performance-capture.spec.ts --workers=1
 ```
 
