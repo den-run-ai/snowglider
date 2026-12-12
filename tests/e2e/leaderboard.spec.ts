@@ -58,7 +58,7 @@ test('all four leaderboard tabs preserve the next run and survive account/connec
     await panel.locator(`[data-leaderboard-tier="${tier}"]`).click();
     await expect(panel.locator('tbody')).toContainText(time);
     await expect(panel.locator('tbody')).toContainText(`${tier} leader`);
-    await expect(page.locator('#difficultyPicker [data-difficulty="blue"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('#difficultyPicker [data-difficulty="bunny"]')).toHaveAttribute('aria-checked', 'true');
   }
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('snowglider:account-bests-changed')));
   await expect(panel.locator('[data-leaderboard-tier="expert"]')).toHaveAttribute('aria-pressed', 'true');

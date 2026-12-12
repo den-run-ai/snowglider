@@ -6,14 +6,7 @@ test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
 type ReplayWindow = GameWindow & { simElapsed?: number };
 
-async function startPreparedRun(page: Page, tier: keyof typeof canonicalLayouts, label: string): Promise<void> {
-  await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
-  // Pause only after this document's scene/warmup is ready. Run real callbacks
-  // on a controlled clock so software-rendering stalls cannot hide the ranked
-  // result controls that this test needs to exercise.
-  const now = await page.evaluate(() => Date.now());
-  await page.clock.pauseAt(new Date(now + 1000));
-  await page.locator('#startGameButton').tap();
+async function verifyRun(page: Page, tier: keyof typeof canonicalLayouts, label: string): Promise<void> {
   await page.clock.runFor(50);
   expect(await page.evaluate(() => (window as ReplayWindow).gameActive)).toBe(true);
   expect(await page.evaluate(() => (window as ReplayWindow).simElapsed ?? 0)).toBeGreaterThan(0);
@@ -39,13 +32,19 @@ test('production touch replay changes all four levels through either result sele
   await gotoGame(page, '?intro=off');
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   expect(await page.locator('script[type="module"][src^="/assets/"]').count()).toBeGreaterThan(0);
-  await startPreparedRun(page, 'blue', 'Blue');
+  await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
+  // Real callbacks with a controlled clock prevent software-rendering stalls
+  // from hiding the ranked result controls required for the following swaps.
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(new Date(now + 1000));
+  await page.locator('#startGameButton').tap();
+  await verifyRun(page, 'bunny', 'Bunny');
 
   for (const [tier, label, selector] of [
-    ['bunny', 'Bunny', '#finishDifficultyPicker [data-difficulty="bunny"]'],
+    ['blue', 'Blue', '#finishDifficultyPicker [data-difficulty="blue"]'],
     ['black', 'Black', '#leaderboard [data-leaderboard-tier="black"]'],
     ['expert', 'Expert', '#finishDifficultyPicker [data-difficulty="expert"]'],
-    ['blue', 'Blue', '#leaderboard [data-leaderboard-tier="blue"]'],
+    ['bunny', 'Bunny', '#leaderboard [data-leaderboard-tier="bunny"]'],
   ] as const) {
     // End a real started run, without depending on random crash locations.
     await page.evaluate(() => window.showGameOver!('Tree Collision'));
@@ -56,16 +55,14 @@ test('production touch replay changes all four levels through either result sele
     await expect(page.locator(`#leaderboard [data-leaderboard-tier="${tier}"]`))
       .toHaveAttribute('aria-pressed', 'true');
     const previousNavigations = navigations;
-    // The old run is inactive. Let the new document boot and warm up normally;
-    // startPreparedRun pauses again before its first playable frame.
-    await page.clock.resume();
     await page.locator('#restartButton').tap();
-    await expect(page.locator('#startGameContainer')).toBeVisible();
-    await expect(page.locator(`#difficultyPicker [data-difficulty="${tier}"]`))
-      .toHaveAttribute('aria-checked', 'true');
-    await startPreparedRun(page, tier, label);
-    expect(navigations, 'changing level rebuilds exactly once without a manual reload')
-      .toBe(previousNavigations + 1);
+    await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
+    await verifyRun(page, tier, label);
+    await expect(page.locator('#gameCanvas canvas')).toHaveCount(1);
+    await expect(page.locator('#cameraControls')).toHaveCount(1);
+    await expect(page.locator('#gameOverOverlay')).toHaveCount(1);
+    expect(navigations, 'one tap changes the level without another Start or page load')
+      .toBe(previousNavigations);
     expect(new URL(page.url()).searchParams.has('play')).toBe(false);
   }
 
@@ -76,7 +73,35 @@ test('production touch replay changes all four levels through either result sele
   await expect(page.locator('#gameOverOverlay')).toBeHidden();
   expect(await page.evaluate(() => (window as ReplayWindow).gameActive)).toBe(true);
   expect(await page.evaluate(() => (window as ReplayWindow).simElapsed ?? 0)).toBeGreaterThan(0);
-  await expect(page.locator('#levelValue')).toContainText('Blue');
+  await expect(page.locator('#levelValue')).toContainText('Bunny');
   expect(navigations, 'same-level replay remains immediate').toBe(previousNavigations);
+  // Take the real post-crash shortcut to today's course. The device record
+  // requires a valid daily finish, never the preceding regular crash or retry.
+  await page.evaluate(() => {
+    (window as ReplayWindow).pos!.z = -123;
+    window.showGameOver!('BANG!!! You hit a tree!');
+  });
+  await expect(page.locator('#runProgress')).toContainText('60% down');
+  await expect(page.locator('#runProgress')).toContainText('2/3 checkpoints');
+  await expect(page.locator('.run-progress-tip')).toHaveCount(1);
+  await expect(page.locator('#playDailyMountain')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('.daily-streak')).toContainText('start a streak');
+  await page.locator('#playDailyMountain').tap();
+  await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
+  await page.clock.runFor(50);
+  expect(await page.evaluate(() => (window as ReplayWindow).gameActive)).toBe(true);
+  expect(new URL(page.url()).searchParams.get('daily')).toBe('2026-01-01');
+  expect(new URL(page.url()).searchParams.get('level')).toBe('bunny');
+  expect(await page.evaluate(() => window.__snowgliderGetRunStamp!())).toMatchObject({ practice: true, nonce: 0 });
+  await expect(page.locator('#dailyReturn')).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as ReplayWindow).simElapsed = 40;
+    window.showGameOver!('You reached the end of the slope!');
+  });
+  await expect(page.locator('.daily-streak')).toContainText('1-day streak');
+  await expect(page.locator('#playDailyMountain')).toBeHidden();
+  await expect(page.locator('#saveScoreButton')).toHaveCount(0);
+  await expect(page.locator('#restartButton')).toBeInViewport();
+  expect(navigations).toBe(1);
   expect(errors).toEqual([]);
 });

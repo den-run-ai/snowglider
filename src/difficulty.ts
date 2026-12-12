@@ -14,7 +14,7 @@
 //
 // This module is intentionally dependency-free (it only reads the score-limits
 // floor), so it can be imported by the physics kernel without pulling in THREE.
-import { MIN_SCORE_TIME_BY_DIFFICULTY } from './score-limits.js';
+import { MAX_VALID_SCORE_TIME, MIN_SCORE_TIME_BY_DIFFICULTY } from './score-limits.js';
 import { getRunStamp, PHYSICS_VERSION, CANONICAL_WORLD_SEED } from './run-context.js';
 // Type-only import: the lane shape lives next to the centerline primitive it feeds
 // (course-line.ts, also THREE-free), and `import type` erases at build time so this
@@ -340,8 +340,11 @@ const EXPERT: DifficultyConfig = {
 /** All tiers in display order (easy → hard). */
 export const DIFFICULTIES: readonly DifficultyConfig[] = [BUNNY, BLUE, BLACK, EXPERT];
 
-/** The default tier == the classic game. */
+/** Keep classic physics and legacy score APIs on Blue when no tier is supplied. */
 export const DEFAULT_DIFFICULTY: Difficulty = 'blue';
+
+/** The welcome screen and the scene it builds start new players on Bunny. */
+const FIRST_RUN_DIFFICULTY: Difficulty = 'bunny';
 
 /** localStorage key for the player's last-chosen tier. */
 export const DIFFICULTY_STORAGE_KEY = 'snowgliderDifficulty';
@@ -460,7 +463,11 @@ export function localBestProvenanceCompatible(tier: Difficulty = DEFAULT_DIFFICU
  *  current-ruleset PB, the leaderboard-eligible effectiveBestTime, and the
  *  sign-in backfill all read THIS key and start fresh on a bump. */
 export function localBestTimeKey(tier: Difficulty): string {
-  const base = `snowgliderBestTime_v${PHYSICS_VERSION}`;
+  return versionedBestTimeKey(tier, PHYSICS_VERSION);
+}
+
+function versionedBestTimeKey(tier: Difficulty, version: number): string {
+  const base = `snowgliderBestTime_v${version}`;
   return tier === 'blue' ? base : `${base}_${tier}`;
 }
 
@@ -547,20 +554,32 @@ function resolveStorage(storage?: Storage | null): Storage | null {
   return typeof localStorage !== 'undefined' ? localStorage : null;
 }
 
-/** Read the player's last-chosen tier from storage, validated. Falls back to the
- *  default tier on junk, an absent key, or unavailable storage — never throws. */
+// Before Bunny became the welcome tier, a player could finish on Blue without
+// touching the picker. Recognize those visits without migrating historic scores.
+function hasBlueFinish(storage: Storage): boolean {
+  for (let version = PHYSICS_VERSION; version >= 0; version--) {
+    const key = version ? versionedBestTimeKey('blue', version) : legacyBestTimeKey('blue');
+    const time = Number(storage.getItem(key));
+    if (time >= BLUE.minScoreTime && time <= MAX_VALID_SCORE_TIME) return true;
+  }
+  return false;
+}
+
+/** Keep a saved choice or the old Blue default for returning finishers. */
 export function readStoredDifficulty(storage?: Storage | null): Difficulty {
   try {
     const s = resolveStorage(storage);
-    const raw = s ? s.getItem(DIFFICULTY_STORAGE_KEY) : null;
-    return isDifficulty(raw) ? raw : DEFAULT_DIFFICULTY;
+    if (!s) return FIRST_RUN_DIFFICULTY;
+    const raw = s.getItem(DIFFICULTY_STORAGE_KEY);
+    if (isDifficulty(raw)) return raw;
+    return hasBlueFinish(s) ? 'blue' : FIRST_RUN_DIFFICULTY;
   } catch {
-    return DEFAULT_DIFFICULTY;
+    return FIRST_RUN_DIFFICULTY;
   }
 }
 
 /** Resolve the tier for a starting run: prefer a valid live picker choice (the
- *  current session's visible selection), else the persisted value, else default.
+ *  current session's visible selection), else the welcome tier from storage.
  *  This keeps the run honest when storage writes are blocked (private mode), where
  *  the picker highlight changes but `setItem` silently fails — the live pick wins. */
 export function resolveActiveDifficulty(livePick: unknown, storage?: Storage | null): Difficulty {
@@ -569,9 +588,9 @@ export function resolveActiveDifficulty(livePick: unknown, storage?: Storage | n
 
 /** Does a run on `runTier` need the scene rebuilt for it? The corridor/gates/obstacles/
  *  avalanche are baked once from `builtTier` (the tier setupScene ran on); they only match
- *  the run when the tiers agree. `legacyTestMode` suppresses navigation only for the in-page ?test= harness;
+ *  the run when the tiers agree. `legacyTestMode` suppresses rebuilds only for the in-page ?test= harness;
  *  browser E2E tests must follow the same tier transitions as players. Pure decision core of
- *  snowglider.ts `maybeReloadForRunTier`; the reload + persistence side effects stay there. */
+ *  snowglider.ts `maybeRebuildForRunTier`; the scene changes stay there. */
 export function runTierNeedsRebuild(runTier: Difficulty, builtTier: Difficulty, legacyTestMode: boolean): boolean {
   return !legacyTestMode && runTier !== builtTier;
 }

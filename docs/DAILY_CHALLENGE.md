@@ -148,9 +148,17 @@ URLs practice-only and preserve the existing canonical score guards.
 The welcome screen offers today's mountain for the selected level. A shared
 invitation opens the same date, level, seed and nonce, without sign-in. Starting
 still requires a gesture in the loaded page so browser audio activation works.
-Changing levels rebuilds the world and removes a target from the previous level;
-Replay keeps the original mountain even across UTC midnight. Returning to the
-menu refreshes today's invitation, while an active run's identity stays locked.
+One Start or Restart gesture unlocks audio and rebuilds a changed level in
+the same page. A different level drops the old target. Restart keeps the
+original mountain even across UTC midnight. The result card counts down to
+00:00 UTC and offers today's course on the selected level whenever Restart
+would take you to another mountain.
+
+A streak counts consecutive UTC days with an eligible finish on that day's
+mountain, once across all levels. Matching a time counts. Old invitations
+remain playable, but cannot fill missed days. The device stores only the
+last credited day and streak length under `snowgliderDailyStreak`. The result
+card works without storage and makes no streak claim when saving fails.
 
 `daily-session.ts` selects the world before scene construction. `daily-records.ts`
 stores only validated completed times under `snowgliderDailyBest_<challengeId>`.

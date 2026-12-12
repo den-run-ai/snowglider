@@ -98,6 +98,8 @@ const FOLLOW_EZ_BUDGET = { ...EZ_BUDGET, geometries: 320, programs: 47 };
  *  runs in the page realm before the bundle's first Math.random call. */
 async function seedDeterministicLayout(page: import('@playwright/test').Page): Promise<void> {
   await page.addInitScript(() => {
+    // Preserve the tier used to calibrate the rendering budgets.
+    localStorage.setItem('snowgliderDifficulty', 'blue');
     // mulberry32 — small, fast, well-distributed seeded PRNG.
     let s = 0x9e3779b9 >>> 0;
     Math.random = () => {

@@ -187,6 +187,7 @@ export const CourseModule = (function () {
 
   // Per-run state
   let nextIndex = 0;           // index into the combined checkpoint+finish list
+  let furthestZ = START_Z;
   let runSplits: number[] = [];          // split times recorded this run
   let recordSamples: GhostSample[] = []; // trajectory recorded this run
   let runActive = false;
@@ -599,6 +600,7 @@ export const CourseModule = (function () {
   // Called from resetSnowman(): start a fresh timed run.
   function reset() {
     nextIndex = 0;
+    furthestZ = START_Z;
     runSplits = [];
     recordSamples = [];
     runActive = true;
@@ -629,13 +631,29 @@ export const CourseModule = (function () {
     return `${sign}${Math.abs(d).toFixed(2)}s`;
   }
 
+  function distanceDown(z: number): number {
+    return Math.min(COURSE_LENGTH, Math.max(0, START_Z - z));
+  }
+
+  /** A collision can end the run inside the kernel, before update sees that
+   * step. Include its position without committing a split or a ghost sample. */
+  function getProgress(z = furthestZ) {
+    const reached = Number.isFinite(z) ? Math.min(z, furthestZ) : furthestZ;
+    return {
+      fraction: distanceDown(reached) / COURSE_LENGTH,
+      checkpoints: CHECKPOINT_Z.filter(gate => reached <= gate).length,
+      total: CHECKPOINT_Z.length,
+    };
+  }
+
   // Called every frame from the animation loop.
   // pos: snowman position, elapsed: seconds since run start, snowman: the player group.
   function update(pos: Vec3Like, elapsed: number, snowman?: THREE.Object3D) {
     if (!runActive) return;
 
     // --- Progress HUD ---
-    const progressed = Math.min(COURSE_LENGTH, Math.max(0, START_Z - pos.z));
+    if (Number.isFinite(pos.z)) furthestZ = Math.min(furthestZ, pos.z);
+    const progressed = distanceDown(pos.z);
     const frac = progressed / COURSE_LENGTH;
     if (hud.fill) hud.fill.style.width = `${(frac * 100).toFixed(1)}%`;
     if (hud.distance) {
@@ -825,7 +843,7 @@ export const CourseModule = (function () {
     panel.id = 'courseResult';
     Object.assign(panel.style, {
       background: 'rgba(20,24,38,0.78)', borderRadius: '14px', padding: '18px 22px',
-      margin: '6px 0 18px', color: '#fff', fontFamily: 'Arial, sans-serif',
+      margin: '6px auto 18px', color: '#fff', fontFamily: 'Arial, sans-serif',
       width: 'min(380px, 88vw)', boxShadow: '0 8px 30px rgba(0,0,0,0.45)',
       border: '1px solid rgba(255,255,255,0.12)'
     });
@@ -994,6 +1012,7 @@ export const CourseModule = (function () {
   // host page after disposeGame. The ghost snowman / sparkline GPU resources live in the
   // scene and are freed by disposeGame's scene sweep. Idempotent; init() rebuilds the HUD.
   function teardown() {
+    furthestZ = START_Z;
     if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }
     hud.root?.remove();
     hud.flash?.remove();
@@ -1022,6 +1041,7 @@ export const CourseModule = (function () {
     init,
     reset,
     update,
+    getProgress,
     flashAir,
     flashClear,
     flashDodge,

@@ -1,7 +1,7 @@
-// A tier change rebuilds the scene by navigating once. Carry the already-requested
-// tier in the URL so it survives blocked storage, then remove it before gameplay or
-// sharing. The enum is the only accepted input; no arbitrary state crosses a reload.
-import { isDifficulty, readStoredDifficulty, type Difficulty } from '../difficulty.js';
+// Explicit launch links preselect the level. They always wait for a real
+// gesture, while in-page level changes pass their tier directly to setupScene.
+import { isTestModeSearch } from '../test-mode.js';
+import { DEFAULT_DIFFICULTY, isDifficulty, readStoredDifficulty, type Difficulty } from '../difficulty.js';
 import { buildDailyChallengeUrl, createDailyChallenge, parseDailyChallenge } from '../daily-challenge.js';
 
 const LAUNCH_PARAM = 'play';
@@ -13,16 +13,17 @@ export function readRunLaunch(search: string): Difficulty | null {
   return isDifficulty(value) ? value : null;
 }
 
-export function runLaunchUrl(href: string, difficulty: Difficulty): string {
-  const url = new URL(href);
-  const daily = parseDailyChallenge(url.search);
+export function runLaunchUrl(
+  href: string, difficulty: Difficulty, daily = parseDailyChallenge(new URL(href).search),
+): string {
   if (daily.kind === 'daily') {
     // Changing level keeps the date, but drops a friend's time from another
-    // course. A reload rebuilds terrain and obstacles for the selected level.
+    // course. The new scene rebuilds terrain and obstacles for that level.
     const challenge = createDailyChallenge(daily.challenge.date, difficulty);
     return buildDailyChallengeUrl(challenge, href,
       difficulty === daily.challenge.difficulty ? daily.targetMs ?? undefined : undefined);
   }
+  const url = new URL(href);
   url.searchParams.set(LAUNCH_PARAM, difficulty);
   return url.href;
 }
@@ -34,7 +35,11 @@ const dailyLaunch = typeof window === 'undefined' ? { kind: 'none' as const } : 
 let launchConsumed = false;
 
 export function initialRunDifficulty(): Difficulty {
-  return dailyLaunch.kind === 'daily' ? dailyLaunch.challenge.difficulty : launchDifficulty ?? readStoredDifficulty();
+  if (dailyLaunch.kind === 'daily') return dailyLaunch.challenge.difficulty;
+  if (launchDifficulty) return launchDifficulty;
+  // The in-page regression harness exercises the original jump/avalanche model.
+  if (typeof window !== 'undefined' && isTestModeSearch(window.location.search)) return DEFAULT_DIFFICULTY;
+  return readStoredDifficulty();
 }
 
 export function isRunTransition(): boolean {

@@ -34,7 +34,7 @@ test('a guest can open the same daily mountain, compare, share and retry', async
   await expect(page).toHaveURL(/[?&]daily=\d{4}-\d{2}-\d{2}/);
   await expect(page.locator('#startGameButton')).toHaveText('Start daily run');
   const dailyEntry = new URL(page.url());
-  expect(dailyEntry.searchParams.get('level')).toBe('blue');
+  expect(dailyEntry.searchParams.get('level')).toBe('bunny');
   expect(dailyEntry.searchParams.get('cv')).toBe('1');
   expect(dailyEntry.searchParams.get('pv')).toBe(String(PHYSICS_VERSION));
   expect(dailyEntry.searchParams.has('beat')).toBe(false);
@@ -104,7 +104,9 @@ test('daily level changes rebuild the intended course and clear a different leve
   await page.locator('#startGameButton').click();
   await page.waitForURL(url => url.searchParams.get('level') === 'black');
   await expect(page.locator('#difficultyPicker [data-difficulty="black"]')).toHaveAttribute('aria-checked', 'true');
-  await expect(page.locator('#startGameButton')).toHaveText('Start daily run');
+  await page.waitForFunction(() => (window as DailyGame).gameActive);
+  await expect(page.locator('#startGameContainer')).toBeHidden();
+  await expect(page.locator('#levelValue')).toContainText('Black');
   await expect(page.locator('#leaderboardsDetails')).toBeHidden();
   await expect(page.locator('#startSignInHint')).toBeHidden();
   expect(new URL(page.url()).searchParams.has('beat')).toBe(false);

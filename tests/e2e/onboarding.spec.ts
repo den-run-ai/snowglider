@@ -231,6 +231,9 @@ test('welcome warms one game silently, remembers sound, and honors reduced motio
 });
 
 test('first-load artwork and menu controls fit every viewport without overlapping or scrolling', async ({ page, hasTouch }, testInfo) => {
+  await expect(page.locator('#difficultyPicker [data-difficulty="bunny"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#dailyMountainLink')).toHaveAttribute('href', /[?&]level=bunny(&|$)/);
+  await expect(page.locator('#touchJumpNote')).toHaveCSS('display', 'none');
   // Localhost deliberately disables Firestore. Exercise the production signed-out
   // hint through the same read-only auth seam and event used by the real module.
   await expect(page.locator('#loginBtn')).toBeEnabled();
@@ -285,6 +288,8 @@ test('first-load artwork and menu controls fit every viewport without overlappin
 });
 
 test('help and offline disclosures work by touch and keyboard and return to a reachable menu', async ({ page, hasTouch }) => {
+  // Exercise the longer help panel, including hop instructions absent on Bunny.
+  await activate(page.locator('#difficultyPicker [data-difficulty="blue"]'), hasTouch);
   for (const selector of disclosures) {
     const details = page.locator(selector);
     const summary = details.locator(':scope > summary');

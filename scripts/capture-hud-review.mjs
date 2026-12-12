@@ -2,7 +2,7 @@
 // Review evidence, not pixel baselines: show the actual EZ forest behind the HUD.
 // Uses the installed Playwright Chromium; never downloads a browser or git ref.
 // HUD_BASE_REF=<local commit SHA> adds before images from a temporary worktree.
-// Each version captures three start screens and four in-game HUD states; the
+// Each version captures welcome, four in-game HUD states and crash recaps. The
 // current version also captures About at each viewport through the player path.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -187,6 +187,18 @@ async function captureVersion(label, directory, port, commit) {
           await writeFile(join(output, 'evidence.json'), JSON.stringify(evidence, null, 2));
           console.log(`HUD review: ${filename}`);
         }
+        // The same scripted collision on each revision shows the actual result
+        // UI with the player forest, independent of how early a tester crashes.
+        await page.evaluate(() => {
+          window.resetSnowman();
+          window.pos.z = -123;
+          window.showGameOver('BANG!!! You hit a tree!');
+        });
+        await page.locator('#gameOverOverlay').waitFor({ state: 'visible' });
+        const recap = `${label}-${viewport.name}-crash.png`;
+        await page.screenshot({ path: join(output, recap), animations: 'disabled' });
+        evidence.push({ filename: recap, commit, viewport, screen: 'crash', playerPath: true });
+        await writeFile(join(output, 'evidence.json'), JSON.stringify(evidence, null, 2));
       } finally {
         await context.close();
       }

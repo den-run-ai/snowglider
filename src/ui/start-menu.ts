@@ -23,8 +23,7 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
 
 (function () {
   let startGamePending = false;
-  // A navigation cannot carry the Restart button's user activation. Prepare the
-  // selected course, then wait for Start in this document before audio/gameplay.
+  // An external launch URL preselects the tier but cannot authorize audio.
   const preparingNewTier = isRunTransition();
   const dailyInvitation = parseDailyChallenge(window.location.search);
   const invalidInvitation = dailyInvitation.kind === 'invalid' || dailyInvitation.kind === 'unsupported';
