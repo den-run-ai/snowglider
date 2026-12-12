@@ -1,6 +1,6 @@
 // @ts-check
 // Drive the SHIPPED createMainLoop accumulator, replacing only its DOM/renderer
-// dependencies. The stepPlayer wrapper supplies simulated held controls and observes
+// dependencies. The stepPlayer wrapper optionally supplies simulated controls and observes
 // each real collision-time step; it does not replace physics or accumulator math.
 import { setupDom } from '../mocks/dom.mjs';
 import { createMainLoop, FIXED_DT, MAX_SUBSTEPS } from '../../src/game/main-loop.ts';
@@ -32,7 +32,7 @@ export function livePhysicsLoop({ snowman, pos, velocity, treePositions, rockPos
   let simulationTime = 0;
   Physics.stepPlayer = (p, deps) => {
     const prev = { x: pos.x, y: pos.y, z: pos.z };
-    const result = savedStep(p, { ...deps, controls: controlsAt(simulationTime) });
+    const result = savedStep(p, controlsAt ? { ...deps, controls: controlsAt(simulationTime) } : deps);
     simulationTime += deps.delta;
     onStep({ prev, result, time: simulationTime, delta: deps.delta });
     return result;

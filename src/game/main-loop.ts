@@ -204,7 +204,7 @@ export function createMainLoop(deps: MainLoopDeps) {
   // fixed substep and the legacy `updateSnowman(delta)` test seam. Diagnostics are NOT
   // recorded here — they are recorded once per RENDER frame (see recordDiag) so the FPS /
   // clamped-frame signal reflects the real device frame time, not the fixed 1/60 substep.
-  function stepPhysics(dt: number): UpdateResult {
+  function stepPhysics(dt: number, stepEndMs = Infinity): UpdateResult {
     const activeShowGameOver = typeof window.showGameOver === 'function'
       ? window.showGameOver
       : showGameOver;
@@ -216,7 +216,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     const result = Physics.stepPlayer(player, {
       snowman,
       delta: dt,
-      controls: Controls.getControls(),
+      controls: Controls.sampleControls(stepEndMs),
       getTerrainHeight: Snow.getTerrainHeight,
       getTerrainGradient: Snow.getTerrainGradient,
       getDownhillDirection: Snow.getDownhillDirection,
@@ -249,7 +249,7 @@ export function createMainLoop(deps: MainLoopDeps) {
   // The live loop's fixed-grid step. Wraps stepPhysics with the two run-outcome checks
   // that live in the loop (not the kernel) and so must also run on the fixed grid, so a
   // fast render frame can't carry the player past them between samples. Runs at FIXED_DT.
-  function stepFixed(dt: number): UpdateResult {
+  function stepFixed(dt: number, stepEndMs: number): UpdateResult {
     // --- Avalanche trigger + boulder physics: ON THE FIXED GRID (#402) ---------
     // Boulders advance in the same 1/60 substeps as the player (boulders first,
     // then the player — the same within-frame order the old per-render-frame
@@ -279,7 +279,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     simTime += dt;
     state.simElapsed = simTime;
 
-    const result = stepPhysics(dt);
+    const result = stepPhysics(dt, stepEndMs);
 
     // --- Course progress: split timing, progress HUD, ghost racing ---
     // On the fixed grid so a fast render frame can't carry the player past a split
@@ -713,7 +713,9 @@ export function createMainLoop(deps: MainLoopDeps) {
       while (accumulator >= FIXED_DT && substeps < MAX_SUBSTEPS && state.gameActive) {
         // Shift the window: the prior step's end (interpCur) becomes this step's start.
         interpPrev.x = interpCur.x; interpPrev.y = interpCur.y; interpPrev.z = interpCur.z;
-        result = stepFixed(FIXED_DT);
+        // Map this tick back to the rAF clock used by input events. On a
+        // hitch this gives each catch-up step its own historical input.
+        result = stepFixed(FIXED_DT, time - (accumulator - FIXED_DT) * 1000);
         interpCur.x = pos.x; interpCur.y = pos.y; interpCur.z = pos.z; // this step's end
         const substepStep = Math.hypot(interpCur.x - interpPrev.x, interpCur.z - interpPrev.z);
         if (substepStep > maxSubstepStep) maxSubstepStep = substepStep;
@@ -900,6 +902,7 @@ export function createMainLoop(deps: MainLoopDeps) {
   // would leak into the render lerp (a visible camera/snowman jump) and into the first
   // diagnostics step (a huge maxSubstepStep false tunnel-risk sample). Idempotent.
   function resetLoopState() {
+    Controls.syncInputHistory();
     renderQuality?.resetTiming();
     accumulator = 0;
     simTime = 0; // a new run starts its simulation clock (#402) from zero

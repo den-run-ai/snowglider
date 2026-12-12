@@ -74,7 +74,7 @@ test.describe('mobile touch', () => {
 
     await dispatchTouch(page, 'touchstart', width * 0.15, height * 0.5);
     expect((await getControls(page))?.left).toBe(true);
-    await expect(page.locator('.touch-left')).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.3)');
+    await expect(page.locator('.touch-left')).toHaveCSS('background-color', 'rgba(0, 100, 99, 0.95)');
 
     await page.evaluate(() => {
       window.dispatchEvent(new Event('blur'));
@@ -84,7 +84,7 @@ test.describe('mobile touch', () => {
     await dispatchTouch(page, 'touchmove', width * 0.85, height * 0.5);
     expect(await getControls(page)).toEqual(neutral);
     for (const name of ['left', 'right']) {
-      await expect(page.locator(`.touch-${name}`)).toHaveCSS('background-color', 'rgba(255, 255, 255, 0.07)');
+      await expect(page.locator(`.touch-${name}`)).toHaveCSS('background-color', 'rgba(16, 38, 57, 0.66)');
     }
 
     await dispatchTouch(page, 'touchend', width * 0.85, height * 0.5);
@@ -97,7 +97,7 @@ test.describe('mobile touch', () => {
     expect(await getControls(page)).toEqual(neutral);
   });
 
-  test('mobile renders the canvas and subtle touch affordances by default (regression)', async ({ page }) => {
+  test('mobile renders the canvas and labeled touch affordances by default (regression)', async ({ page }) => {
     await gotoGame(page);
     await startGame(page);
 
@@ -114,12 +114,12 @@ test.describe('mobile touch', () => {
       await expect(page.locator(`.touch-${name}`)).toBeVisible();
     }
 
-    // ...and they must be the small faint pads, NOT the full-region debug rectangles —
+    // ...and they must be the small labeled pads, NOT the full-region debug rectangles —
     // reusing those as production UI would reintroduce the "floating white plates".
     await expect(page.locator('.touch-control.touch-debug-zone')).toHaveCount(0);
     const idleFill = await affordances.first()
       .evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(idleFill).toBe('rgba(255, 255, 255, 0.07)');
+    expect(idleFill).toBe('rgba(16, 38, 57, 0.66)');
   });
 
   test('touch affordances can be opted out with ?hideTouchControls', async ({ page }) => {
