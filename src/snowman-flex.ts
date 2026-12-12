@@ -88,7 +88,7 @@ const WIND_SMOOTH = 4;          // per-s lerp easing the (already gust-smooth) w
 // for the +z tip a NEGATIVE angle lifts it, for the -z tail a POSITIVE angle lifts it,
 // so a positive "camber" lifts BOTH ends into an arch. Landing pushes camber negative
 // (reverse-camber compression); a carve adds tip-pressure (the shovel digs down).
-const SKI_CAMBER_GLIDE = 0.06;   // gentle unweighted arch while gliding
+const SKI_CAMBER_GLIDE = 0.03;   // loaded arch leaves the running surface near the fitted plane
 const SKI_CAMBER_PLOW = 0.025;   // snowplow sits flatter / planted
 const SKI_CAMBER_AIR = 0.0;      // airborne ski de-cambers (relaxes flat)
 const SKI_TIP_GAIN = 1.0;        // tip-arm angle per unit camber
