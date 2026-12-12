@@ -278,9 +278,9 @@ export class Camera {
   orbitPitch: number;      // vertical orbit offset (radians); 0 = default framing, + = more overhead
   zoom: number;            // MANUAL follow-distance multiplier (>1 pulls back, <1 moves in). Persisted.
   autoZoom: number;        // TRANSIENT situational multiplier Auto eases; never persisted into `zoom`
-  autoHeading: number | null; // eased BEHIND-travel heading, independent of model pose/tricks
+  chaseHeading: number | null; // behind travel in Auto/Follow, retained at near-stops
   autoYaw: number;           // transient clear-shoulder offset, never a manual preference
-  autoEntryDistance: number; // initialize/first update share the same live-speed seat
+  entryDistance: number; // initialize/first update share the same live-speed seat
   autoPitch: number;       // TRANSIENT situational overhead pitch (radians) Auto eases; additive on orbitPitch
   lastTravelHeading: number | null; // previous frame's travel heading, for the Auto turn-rate signal
   manualHoldFrames: number;// frames left before auto/follow centering resumes after a manual nudge
@@ -341,9 +341,9 @@ export class Camera {
     this.zoom = 1;
     this.autoZoom = 1;
     this.autoPitch = 0;
-    this.autoHeading = null;
+    this.chaseHeading = null;
     this.autoYaw = 0;
-    this.autoEntryDistance = this.minDistance;
+    this.entryDistance = this.minDistance;
     this.lastTravelHeading = null;
     this.manualHoldFrames = 0;
     this.minZoom = 0.5;
@@ -360,10 +360,8 @@ export class Camera {
     this.cameramanPitch = null;
   }
 
-  // Compute the third-person camera offset from the player for a given base follow
-  // `distance` and player-heading `yaw`, applying the current orbit (yaw + pitch) and
-  // zoom. At the defaults (orbitYaw 0, orbitPitch 0, zoom 1) this reduces exactly to
-  // the classic offset (sin·d, 8, cos·d), so re-init and the follow snap are unchanged.
+  // The offset angle points FROM skier TO camera. The model faces its local +Z,
+  // so a neutral orbit faces downhill when its base angle is model yaw minus π.
   followOffset(distance: number, yaw: number): THREE.Vector3 {
     const d = distance * this.zoom * this.autoZoom;
     const angle = yaw + this.orbitYaw;
@@ -412,15 +410,11 @@ export class Camera {
 
   /** Jump straight to a mode (used by the on-screen camera tray). Returns it. */
   setMode(mode: CameraMode): CameraMode {
-    const enteringAuto = mode === 'auto' && this.mode !== 'auto';
+    if (this.mode !== mode) { this.chaseHeading = null; this.autoYaw = 0; }
     this.mode = mode;
-    if (enteringAuto || mode !== 'auto') { this.autoHeading = null; this.autoYaw = 0; }
-    // Auto re-frames from the live state, so just release any manual hold. Follow is
-    // the classic behind-the-player chase, so entering it recenters the orbit (keeping
-    // the player's manual zoom) rather than holding the previous side/front angle for
-    // the manual-hold window before easing back (codex review, PR #306).
-    if (mode === 'auto') this.manualHoldFrames = 0;
-    else if (mode === 'follow') this.recenter();
+    // Neither chase view should inherit a side/front manual orbit from another
+    // mode. The player's preferred zoom remains in effect.
+    if (mode === 'auto' || mode === 'follow') this.recenter();
     // Only Auto applies the situational zoom/pitch; drop both transients when leaving Auto
     // so Follow/Orbit/FP don't inherit a transient reframe as if it were manual.
     if (mode !== 'auto') { this.autoZoom = 1; this.autoPitch = 0; }
@@ -453,7 +447,7 @@ export class Camera {
     this.zoom = 1;
     this.autoZoom = 1;
     this.autoPitch = 0;
-    this.autoHeading = null;
+    this.chaseHeading = null;
     this.autoYaw = 0;
     this.lastTravelHeading = null;
     this.manualHoldFrames = 0;
@@ -702,12 +696,9 @@ export class Camera {
    * the cinematic modes this seats the camera DIRECTLY at the cinematic pose on entry, so
    * switching to Cam/Drone (via `V` or a tray chip) frames the advertised low-side / aerial
    * view immediately instead of rendering one frame at the classic Follow pose and then easing
-   * from it — which read as a visible snap/lag (codex review, PR #319). Non-cinematic modes
-   * keep the exact `followOffset()` behaviour. `velocity`/`context` are optional: the lifecycle
-   * mode-switch passes the live velocity through `initialize()` (a restart passes the freshly
-   * zeroed one), while `context` still arrives only via `update()`'s first-frame snap. Without
-   * them speed is 0, so the motion-gated slope/air terms fall to their base pose, which is the
-   * right neutral framing for a from-rest entry.
+   * from it — which read as a visible snap/lag (codex review, PR #319). Auto and
+   * Follow use the live velocity from reset or mode entry. The model yaw faces
+   * FORWARD, so use its opposite when there is no reliable motion signal.
    *
    * For CAMERAMAN the entry offset is built with the SAME decomposition the steady-state
    * path-follow uses on its first frame — side + up, with NO trailing-behind term — instead of
@@ -719,14 +710,14 @@ export class Camera {
    * velocity when moving (yaw-flip immune) and falls back to the model yaw when stopped.
    */
   entryOffset(distance: number, yaw: number, playerPosition: THREE.Vector3, velocity?: PlanarVelocity, context: AutoFrameContext = {}): THREE.Vector3 {
-    if (this.mode === 'auto') {
-      const speed = velocity ? Math.hypot(velocity.x, velocity.z) : 0;
-      if (this.autoHeading === null) {
-        this.autoHeading = velocity && speed > 1 ? Math.atan2(-velocity.x, -velocity.z) : yaw;
-      }
-      return this.followOffset(distance, this.autoHeading + this.autoYaw);
+    if (this.mode === 'auto' || this.mode === 'follow') {
+      // Reuse this heading on the first render so it matches the intro handoff.
+      this.chaseHeading ??= velocity && Math.hypot(velocity.x, velocity.z) > 1
+        ? Math.atan2(-velocity.x, -velocity.z)
+        : yaw - Math.PI;
+      return this.followOffset(distance, this.chaseHeading + this.autoYaw);
     }
-    if (!isCinematic(this.mode)) return this.followOffset(distance, yaw);
+    if (this.mode === 'orbit') return this.followOffset(distance, yaw - Math.PI);
     const speed = velocity ? Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z) : 0;
     const grad = getTerrainGradientUncached(playerPosition.x, playerPosition.z);
     const slope = Math.sqrt(grad.x * grad.x + grad.z * grad.z);
@@ -746,25 +737,22 @@ export class Camera {
     return this.cinematicOffset(this.mode, distance, yaw, this.frameCount, slope, speed, context.isInAir === true);
   }
 
-  // Position camera initially behind the player. `velocity` is optional (a restart calls
-  // this with the player freshly zeroed, where omitting it is equivalent); the lifecycle
-  // mode-switch path passes the live velocity so a cameraman entry MID-RUN frames from the
-  // real travel direction even if the model yaw is momentarily flipped — without it the
-  // entry pose is yaw-derived until update()'s first-frame snap replaces it.
+  // Reset, intro handoff and mode changes pass the actual velocity, including
+  // the initial downhill push. Before a run the model may still be stationary.
   initialize(playerPosition: THREE.Vector3, playerRotation: THREE.Euler, velocity?: PlanarVelocity) {
     // Spawn framing is driven by the persisted manual `zoom` only; clear the transient
     // situational autoZoom/autoPitch (and the turn-rate memory) so a restart after a
     // steep/fast/airborne Auto run re-seats at the neutral view.
     this.autoZoom = 1;
     this.autoPitch = 0;
-    this.autoHeading = null;
+    this.chaseHeading = null;
     this.autoYaw = 0;
     this.lastTravelHeading = null;
-    // A moving Auto entry starts at its live-speed follow distance. Keeping the
+    // A moving Auto/Follow entry starts at its live-speed follow distance. Keeping the
     // same value for the first update avoids a 15 -> 25 unit correction through
     // the fast entry ease on the next frame. With no velocity, spawn stays neutral.
     const entrySpeed = velocity ? Math.hypot(velocity.x, velocity.z) : 0;
-    this.autoEntryDistance = this.mode === 'auto' && Number.isFinite(entrySpeed)
+    this.entryDistance = (this.mode === 'auto' || this.mode === 'follow') && Number.isFinite(entrySpeed)
       ? this.minDistance + Math.min(1, entrySpeed / this.speedThreshold) * (this.maxDistance - this.minDistance)
       : this.minDistance;
     // Clear the cameraman path so a restart never trails a stale point from the prior run.
@@ -802,12 +790,11 @@ export class Camera {
       this.smoothingVectors.lookAtPosition.copy(lookTarget);
     } else {
       // Original third-person camera initialization
-      // Auto starts at its live-speed distance; other modes keep their original
+      // Auto/Follow start at the live-speed distance; other modes keep their original
       // minDistance entry. entryOffset() folds in the current orbit/zoom (neutral by default) for
       // auto/follow/orbit, and the cinematic pose directly for cameraman/drone so a mode
       // switch seats at the advertised framing rather than the Follow pose (codex, PR #319).
-      const entryDistance = this.mode === 'auto' ? this.autoEntryDistance : this.minDistance;
-      const camOffset = this.entryOffset(entryDistance, playerRotation.y, playerPosition, velocity);
+      const camOffset = this.entryOffset(this.entryDistance, playerRotation.y, playerPosition, velocity);
 
       // Place camera exactly where it should be in its final position
       const initialPos = new THREE.Vector3(playerPosition.x, playerPosition.y, playerPosition.z).add(camOffset);
@@ -857,8 +844,7 @@ export class Camera {
       // offset) for auto/follow/orbit, or the cinematic pose directly for cameraman/drone so
       // the first rendered frame is already the advertised view, not the Follow pose then an
       // ease from it (codex review, PR #319).
-      const entryDistance = this.mode === 'auto' ? this.autoEntryDistance : this.minDistance;
-      const camOffset = this.entryOffset(entryDistance, playerRotation.y, playerPosition, velocity, context);
+      const camOffset = this.entryOffset(this.entryDistance, playerRotation.y, playerPosition, velocity, context);
 
       // Set camera directly to its final position
       const camPos = new THREE.Vector3().copy(playerPosition).add(camOffset);
@@ -894,20 +880,26 @@ export class Camera {
       this.lastTravelHeading = null;
     }
 
-    // Auto follows actual travel, not ski pose yaw (which can flip on a lip or
-    // during a turn). Preserve the last heading at a near-stop and take the short
-    // angular path so crossing +/-PI never causes a full camera revolution.
+    // Both chase modes stay behind travel through tricks and hold their heading
+    // near a stop. Follow steers its target immediately (the camera position
+    // itself is smoothed below). Auto additionally eases the angle and can choose
+    // a clear shoulder view. Orbit remains attached to the rider's facing.
+    const behindPose = playerRotation.y - Math.PI;
+    if (this.mode === 'auto' || this.mode === 'follow') {
+      const behind = currentSpeed > 1 ? Math.atan2(-velocity.x, -velocity.z) : (this.chaseHeading ?? behindPose);
+      this.chaseHeading = this.mode === 'auto' && this.chaseHeading !== null
+        ? this.chaseHeading + wrapAngle(behind - this.chaseHeading) * easeFor(0.07, dtFrames)
+        : behind;
+    }
+    const chaseYaw = this.chaseHeading ?? behindPose;
     let terrainPreview: ReturnType<typeof previewAutoTerrain> | null = null;
     let viewChoice = { yaw: 0, pressure: 0 };
     if (this.mode === 'auto') {
-      const behind = currentSpeed > 1 ? Math.atan2(-velocity.x, -velocity.z) : (this.autoHeading ?? playerRotation.y);
-      this.autoHeading = this.autoHeading === null ? behind
-        : this.autoHeading + wrapAngle(behind - this.autoHeading) * easeFor(0.07, dtFrames);
       terrainPreview = previewAutoTerrain(playerPosition, velocity);
       const d = (this.minDistance + Math.min(1, currentSpeed / this.speedThreshold) * (this.maxDistance - this.minDistance)) * this.zoom * this.autoZoom;
       const pitch = clampNum(this.orbitPitch + this.autoPitch, this.minPitch, this.maxPitch);
       if (currentSpeed > 1 || context.isInAir) {
-        viewChoice = chooseAutoView(playerPosition, this.autoHeading,
+        viewChoice = chooseAutoView(playerPosition, chaseYaw,
           d * Math.cos(pitch), 8 + d * Math.sin(pitch), this.autoYaw,
           context.treePositions, context.rockPositions);
       }
@@ -1023,7 +1015,7 @@ export class Camera {
         this.smoothingVectors.targetPosition.copy(playerPosition).add(camOffset);
       }
     } else {
-      const yaw = this.mode === 'auto' ? (this.autoHeading ?? playerRotation.y) + this.autoYaw : playerRotation.y;
+      const yaw = this.mode === 'orbit' ? behindPose : chaseYaw + this.autoYaw;
       const camOffset = this.followOffset(dynamicDistance, yaw);
       this.smoothingVectors.targetPosition.copy(playerPosition).add(camOffset);
     }

@@ -37,12 +37,54 @@ async function main() {
   const opposite = new THREE.Euler(0, Math.PI, 0);
   waiting.initialize(player, opposite); // velocity is not known at spawn yet
   const initialSeat = waiting.camera.position.clone();
+  assert(initialSeat.z > player.z, 'the downhill spawn must start behind the skier even before velocity arrives');
   waiting.update(player, opposite, velocity, () => 0);
   assert(waiting.camera.position.distanceTo(initialSeat) < 1e-8,
     'first velocity observation must not reverse the entry seat in one frame');
   waiting.update(player, opposite, velocity, () => 0);
   assert(waiting.camera.position.distanceTo(initialSeat) < 8, 'heading correction must ease into actual travel');
   console.log('PASS: Auto entry and tracking follow real travel despite a 180-degree pose yaw flip');
+
+  // Exercise actual reset and mode selection with a prior manual front orbit.
+  // Compare the rendered camera and its look direction to the independent
+  // velocity vector, not to a copy of the camera's own trigonometry.
+  const { Physics } = await import('../src/player-state.ts');
+  const { getTerrainHeightUncached: terrain } = await import('../src/mountains/terrain.ts');
+  const skier = new THREE.Group();
+  const run = Physics.createPlayerState(terrain);
+  for (const mode of /** @type {const} */ (['auto', 'follow'])) {
+    const chase = new Camera(new THREE.Scene());
+    chase.setMode('orbit');
+    chase.orbit(Math.PI, 0.1);
+    chase.adjustZoom(1.2);
+    chase.setMode(mode);
+    assert.equal(chase.zoom, 1.2);
+    function checkBehind(direction, phase) {
+      const offset = chase.camera.position.clone().sub(skier.position);
+      const gaze = chase.camera.getWorldDirection(new THREE.Vector3());
+      assert(offset.x * direction.x + offset.z * direction.z < 0, mode + ' in front at ' + phase);
+      assert(gaze.x * direction.x + gaze.z * direction.z > 0, mode + ' looking uphill at ' + phase);
+    }
+    Physics.resetPlayer(run, skier, terrain, chase);
+    checkBehind(run.velocity, 'reset');
+    assert(Math.abs(chase.camera.position.z - skier.position.z - 1.2 * 16.5) < 1e-8,
+      mode + ' reset ignores initial velocity or manual zoom');
+    const line = { x: 8, z: -6 };
+    skier.rotation.y = 0;
+    chase.initialize(skier.position, skier.rotation, line);
+    checkBehind(line, 'mode switch');
+    for (let frame = 0; frame < 60; frame++) {
+      skier.rotation.y += Math.PI / 4;
+      chase.update(skier.position, skier.rotation, line, terrain);
+      checkBehind(line, 'spin ' + frame);
+    }
+    const retained = chase.chaseHeading;
+    chase.update(skier.position, skier.rotation, { x: 0, z: 0 }, terrain);
+    assert.equal(chase.chaseHeading, retained, mode + ' turns toward a stopped pose');
+    Physics.resetPlayer(run, skier, terrain, chase);
+    checkBehind(run.velocity, 'restart');
+  }
+  console.log('PASS: both chase modes face downhill from reset, during spins and on restart');
 
   // Same local ground, different upcoming grade: discover the dip/kicker before
   // reaching it, instead of reacting only to the slope beneath the skis.
@@ -101,10 +143,10 @@ async function main() {
   assert.deepEqual({ yaw: cam.autoYaw, zoom: cam.autoZoom, pitch: cam.autoPitch }, held);
   assert(cam.orbitYaw === 0.5);
   cam.setMode('orbit');
-  assert(cam.autoYaw === 0 && cam.autoHeading === null && cam.autoZoom === 1 && cam.autoPitch === 0);
+  assert(cam.autoYaw === 0 && cam.chaseHeading === null && cam.autoZoom === 1 && cam.autoPitch === 0);
   cam.setMode('auto');
   tick(cam, 60, obstacleContext);
-  cam.initialize(player, rot);
+  cam.initialize(player, opposite);
   assert(cam.autoYaw === 0 && cam.autoZoom === 1 && cam.autoPitch === 0);
   assert(Math.abs(cam.camera.position.z - player.z - 15 * Math.cos(cam.orbitYaw) * Math.cos(cam.orbitPitch)) < 1e-8);
   console.log('PASS: Auto reframing agrees at 30/60/144 Hz, honors manual hold, and resets across modes/runs');

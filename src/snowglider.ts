@@ -182,9 +182,6 @@ const showGameOver = createShowGameOver({
   restartButton,
   bestTimeDisplay,
   onCrash: triggerCrashShatter,
-  onEndRun: () => {
-    if (getReadyTimer !== null) { clearTimeout(getReadyTimer); getReadyTimer = null; }
-  },
   // Route the finish score/best-time/leaderboard to the run's tier.
   getDifficulty: () => state.difficulty,
   // Keep the finish-screen tier picker directly above RESTART and reflecting the tier
@@ -353,7 +350,6 @@ document.addEventListener('DOMContentLoaded', function() {
 let disposed = false;
 let startInProgress = false;
 let pendingStartTimer: ReturnType<typeof setTimeout> | null = null;
-let getReadyTimer: ReturnType<typeof setTimeout> | null = null;
 let testAutoStartTimer: ReturnType<typeof setTimeout> | null = null;
 let activeIntro: IntroHandle | null = null;
 let startupPreparation: Promise<void> | null = null;
@@ -383,7 +379,7 @@ let installedWindowKeys: string[] = [];
 // Activate the live run: flip the run-loop flags and kick off the animation loop.
 // Factored out so the start button, the cinematic intro's completion, and the
 // reduced-motion/automation fallback all hand off to the game loop identically.
-function startGameplayLoop(showGetReady: boolean, waitedForForest = false) {
+function startGameplayLoop(waitedForForest = false) {
   // After teardown, every deferred path (the intro's onComplete, the loading setTimeout)
   // that lands here must be inert — the renderer/canvas are gone. This is the single
   // choke point all loop-start paths funnel through, so one guard covers them all.
@@ -409,10 +405,13 @@ function startGameplayLoop(showGetReady: boolean, waitedForForest = false) {
       if (disposed) return;
       if (!Trees.treeCollidersReady()) Trees.abandonPendingEzBuild();
       state.startTime = performance.now();
-      startGameplayLoop(showGetReady, true);
+      startGameplayLoop(true);
     });
     return;
   }
+  // Remove the loading notices as soon as skiing begins. No delayed startup
+  // message should cover the rider or suggest the clock has yet to start.
+  AudioModule.clearMessages();
   startInProgress = false;
   state.gameActive = true;
   state.animationRunning = true;
@@ -422,16 +421,6 @@ function startGameplayLoop(showGetReady: boolean, waitedForForest = false) {
 
   // Start animation loop (the loop owns `lastTime`; startLoop seeds it — main-loop.ts)
   startLoop();
-
-  // Show a "Get Ready" message a beat after the run begins (first start only). Tracked +
-  // disposed-guarded so an unmount in the 1.5s window can't toast over the host page.
-  if (showGetReady) {
-    getReadyTimer = setTimeout(() => {
-      getReadyTimer = null;
-      if (disposed || !state.gameActive) return;
-      AudioModule.showMessage("Get Ready!", 1000);
-    }, 1500);
-  }
 }
 
 // Function to initialize the game with audio - called from the start button.
@@ -544,7 +533,7 @@ window.initializeGameWithAudio = function() {
   // Hand off to the game loop. New for issue #51: on the first real start the
   // camera flies over the mountain first (IntroModule), turning the old blank
   // "Loading…" pause into a cinematic establishing shot. The fly-over is skipped —
-  // and the original Loading/Get-Ready timing preserved byte-for-byte — for the
+  // with a direct handoff once loading completes — for the
   // ?test= browser suites (window.isTestMode), automated runs (navigator.webdriver,
   // e.g. Playwright/Puppeteer), and prefers-reduced-motion, so no existing test is
   // perturbed and motion-sensitive players opt out. `?intro=force` plays it even
@@ -561,7 +550,7 @@ window.initializeGameWithAudio = function() {
     // fly-over settles into the live chase pose, so capture it from the camera
     // manager (resetSnowman already seated the snowman at the start gate above).
     state.gameInitialized = true;
-    cameraManager.initialize(snowman.position, snowman.rotation);
+    cameraManager.initialize(snowman.position, snowman.rotation, velocity);
     const endPosition = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
     const endTarget = { x: snowman.position.x, y: snowman.position.y, z: snowman.position.z };
     // Hide the in-game HUD/buttons so the establishing shot reads cleanly (CSS
@@ -580,7 +569,7 @@ window.initializeGameWithAudio = function() {
         document.body.classList.remove('intro-active');
         if (disposed) return;
         // Re-seat the camera manager's smoothing at the settled pose, then run.
-        cameraManager.initialize(snowman.position, snowman.rotation);
+        cameraManager.initialize(snowman.position, snowman.rotation, velocity);
         // Start the run timer at the hand-off, not before the fly-over. resetSnowman()
         // (above) set state.startTime ~4 s ago; without this the cinematic's duration
         // would be added to the first run's time, splits, and any best-time/leaderboard
@@ -588,7 +577,7 @@ window.initializeGameWithAudio = function() {
         // it the instant gameplay actually begins. (The skip path keeps the original
         // timing — it activates synchronously after resetSnowman.)
         state.startTime = performance.now();
-        startGameplayLoop(true);
+        startGameplayLoop();
       },
     });
   } else if (!state.gameInitialized) {
@@ -598,10 +587,10 @@ window.initializeGameWithAudio = function() {
     state.gameInitialized = true;
     // Track the timer so disposeGame can cancel it; startGameplayLoop is also
     // `disposed`-guarded, so this is belt-and-suspenders against a mid-delay teardown.
-    pendingStartTimer = setTimeout(() => { pendingStartTimer = null; startGameplayLoop(!isRunTransition()); }, 0);
+    pendingStartTimer = setTimeout(() => { pendingStartTimer = null; startGameplayLoop(); }, 0);
   } else {
     // Already initialized once: restart immediately.
-    startGameplayLoop(false);
+    startGameplayLoop();
   }
   
   console.log("Game started successfully!");
@@ -707,16 +696,13 @@ window.initializeGameWithAudio = function() {
 function disposeSnowGlider(): void {
   if (disposed) return; // idempotent: a second unmount/HMR dispose is a no-op
   // Flip the guard so any deferred first-start callback that fires during/after teardown
-  // (the intro's onComplete, the loading/Get-Ready timers) short-circuits in
+  // (the intro's onComplete, the loading timer) short-circuits in
   // startGameplayLoop instead of starting a loop against a disposed renderer.
   disposed = true;
   // Abort before renderer teardown deliberately loses its context. This also
   // makes retained lifecycle callbacks inert before any subsystem cleanup runs.
   listenerAbort.abort();
   if (pendingStartTimer !== null) { clearTimeout(pendingStartTimer); pendingStartTimer = null; }
-  // Cancel the deferred "Get Ready!" toast so it can't appear over the host page after a
-  // mid-startup unmount (the callback is also disposed-guarded).
-  if (getReadyTimer !== null) { clearTimeout(getReadyTimer); getReadyTimer = null; }
   // The ?test= auto-start timer (below) dereferences #gameCanvas and calls
   // initializeGameWithAudio; cancel it so a dispose in its 100ms window can't run against
   // the torn-down page (the callback is also disposed-guarded).
