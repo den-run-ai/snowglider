@@ -899,6 +899,61 @@ function getEzLeafTints(): THREE.Color[] {
   return ezLeafTints;
 }
 
+/** Each group of four needle vertices is a square in the tree's rest pose.
+ * Give its upper edge more snow. Nearly horizontal sprays catch snow across
+ * their width instead. Baking this once keeps frost attached as needles sway. */
+function addNeedleExposure(geometry: THREE.BufferGeometry): void {
+  const p = geometry.getAttribute('position');
+  const exposure = new Float32Array(p.count);
+  for (let i = 0; i + 3 < p.count; i += 4) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const side = Math.hypot(p.getX(i + 1) - x, p.getY(i + 1) - y, p.getZ(i + 1) - z);
+    if (side < 1e-6) continue;
+    const low = Math.min(y, p.getY(i + 1), p.getY(i + 2), p.getY(i + 3));
+    const high = Math.max(y, p.getY(i + 1), p.getY(i + 2), p.getY(i + 3));
+    const rise = high - low;
+    // Stable variation between adjacent sprays without consuming placement RNG.
+    const seed = Math.sin(x * 37 + y * 4.9 + z * 17.5) * 273.019;
+    const bias = 0.31 * (seed - Math.floor(seed) - 0.5) + 0.13 * (1 - rise / side);
+    const gradient = 0.8 / Math.max(rise, side * 0.57);
+    for (let j = i; j < i + 4; j++) {
+      exposure[j] = bias + gradient * (p.getY(j) - (high + low) / 2);
+    }
+  }
+  geometry.setAttribute('aFrostExposure', new THREE.BufferAttribute(exposure, 1));
+}
+
+/** Layer frost onto the visible needle material after its wind hook. Keep
+ * the cutout and shadow pass unchanged. Distance fades the white highlights
+ * to preserve dark obstacle silhouettes in the downhill view. */
+function applyNeedleFrost(material: THREE.MeshStandardMaterial): void {
+  const sway = material.onBeforeCompile.bind(material);
+  const swayKey = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => `${swayKey}-needle-frost-v1`;
+  material.onBeforeCompile = (shader, renderer) => {
+    sway(shader, renderer);
+    // USE_MAP is defined in both stages. Three defines USE_INSTANCING only
+    // in the vertex shader. The cutout texture supplies the UVs for the mask.
+    const link = '#ifdef USE_MAP\nvarying vec2 vNeedleFrost;\n#endif\n';
+    shader.vertexShader = link + 'attribute float aFrostExposure;\n' + shader.vertexShader.replace(
+      '#include <project_vertex>', `
+      #ifdef USE_MAP
+        float rangeToTree = distance( cameraPosition, instanceMatrix[3].xyz );
+        float strength = mix( 0.93, 0.28, smoothstep( 12.0, 44.0, rangeToTree ) );
+        vNeedleFrost = vec2( aFrostExposure + 0.32 * aSnowLoad, strength * smoothstep( 0.0, 0.38, aSnowLoad ) );
+      #endif
+      #include <project_vertex>`);
+    shader.fragmentShader = link + shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      #ifdef USE_MAP
+        float edge = dot( abs( 2.0 * vMapUv - 1.0 ), vec2( 0.07, 0.055 ) );
+        float frost = smoothstep( 0.135, 0.39, vNeedleFrost.x - edge ) * vNeedleFrost.y;
+        vec3 needles = diffuseColor.rgb * vec3( 0.69, 0.95, 1.32 ) + vec3( 0.004, 0.012, 0.024 );
+        diffuseColor.rgb = mix( needles, vec3( 0.82, 0.916, 0.97 ), frost );
+      #endif`);
+  };
+}
+
 /** Per-archetype visible materials (bark tube + needle cards), memoized. */
 interface EzMaterialSet { bark: THREE.MeshStandardMaterial; leaves: THREE.MeshStandardMaterial; }
 let ezMaterialSets: EzMaterialSet[] | null = null;
@@ -923,6 +978,7 @@ function getEzMaterialSets(archetypes: EzArchetype[]): EzMaterialSet[] {
       const leaves = new THREE.MeshStandardMaterial(leavesParams);
       // 'flex' + height rooting: laden EZ crowns bow proportionally to needle height.
       applyTreeSway(leaves, 'flutter', a.height, 'flex');
+      applyNeedleFrost(leaves);
       return { bark, leaves };
     });
   }
@@ -1206,6 +1262,7 @@ function buildEzForest(scene: THREE.Scene, placements: EzPlacement[], archetypes
       branchLoadAttr.setUsage(THREE.DynamicDrawUsage);
       branchesGeometry.setAttribute('aSnowLoad', branchLoadAttr);
       leavesGeometry = a.leaves.clone();
+      addNeedleExposure(leavesGeometry);
       leafLoadAttr = new THREE.InstancedBufferAttribute(new Float32Array(list.length), 1);
       leafLoadAttr.setUsage(THREE.DynamicDrawUsage);
       leavesGeometry.setAttribute('aSnowLoad', leafLoadAttr);
