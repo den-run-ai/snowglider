@@ -121,7 +121,13 @@ test.describe('gameplay flow', () => {
     await expect(page.locator('#gameOverOverlay')).toBeHidden();
   });
 
-  test('reset returns the snowman to the start', async ({ page }) => {
+  test('reset returns the snowman to the start', async ({ page, browserName }) => {
+    // On software-rendered Chromium with V8 coverage, startup plus the live
+    // 10-unit descent can consume the full 60s before the first click (#507).
+    // Give that run more time, keeping the button and position checks bounded.
+    if (browserName === 'chromium' && process.env.E2E_COVERAGE === '1') {
+      test.setTimeout(120_000);
+    }
     await gotoGame(page);
     await startGame(page);
 
@@ -147,7 +153,9 @@ test.describe('gameplay flow', () => {
 
     // Ski some distance downhill, then hit the on-screen Reset button.
     await waitForDownhillTravel(page, start!.z, 10);
-    await page.click('#resetBtn');
+    const reset = page.locator('#resetBtn');
+    await expect(reset).toBeVisible();
+    await reset.click({ timeout: 30_000 });
 
     // Reset republishes the start position; poll for it instead of a fixed wait so
     // the test doesn't race the reset handler / next frame under variable CI load.
