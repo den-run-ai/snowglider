@@ -178,26 +178,33 @@ box centred on the world origin. The snowman spawns at `z = -15` — already out
 that box — and skis far downhill, so it cast **no** contact shadow for essentially
 the whole run while the 2048² shadow map was spent on a patch nobody skis through.
 
-`src/game/sun-shadow.ts` fixes this in two pure pieces:
+`src/game/sun-shadow.ts` configures a ±60 orthographic box with PCF filtering.
+Each frame, `aimSunLight` centers the light target on the interpolated player.
+`Sky.getSunDirection()` and `Sky.getSunDistance()` supply the light offset.
 
-- **`configureSunShadow(light, renderer)`** (called once in `scene-setup.ts`) widens
-  the frustum to `±SHADOW_HALF_EXTENT` (60) around the player, sets near/far to
-  bracket the sun distance, raises the map to 2048², enables `PCFSoftShadowMap`, and
-  applies `bias`/`normalBias` to kill acne and peter-panning on the low-relief snow.
-- **`aimSunLight(light, sunDir, distance, x, y, z)`** (called each frame in
-  `main-loop.ts`, on the **interpolated render position**, before `renderer.render`)
-  moves the light *and* its target so the frustum tracks the snowman:
-  `position = player + sunDir·distance`, `target = player`. The light→target vector
-  stays exactly `sunDir·distance`, so the shadow **direction** is unchanged — only the
-  frustum slides over to the player.
+To keep the shadow edges from crawling across stationary snow, each main loop
+tracks the fraction of a shadow pixel traveled since the last whole pixel.
+It projects player movement onto the average of the previous and current
+light axes. This keeps the correction local as the sun turns. The camera's
+view offset cancels that fraction, up to half a pixel on each axis. The sun,
+its target and the shadow map dimensions stay unchanged.
 
-The sun **direction** still comes from the sun cycle. Because the follow offsets the
-light's world position every frame, the cycle's direction is read via
-`Sky.getSunDirection()` / `Sky.getSunDistance()` (from the live Preetham `sunPosition`
-uniform + the captured midday distance), **not** from the light's position. This is a
-pure rendering change: it never touches `pos`/`velocity` or the physics height field,
-so the no-input invariant is unaffected, and it adds no new per-frame shadow cost (the
-sun cycle already re-rendered the shadow map every frame).
+The tracker runs after adaptive quality selection so each frame uses the
+current 2048, 1024 or 512 map size. Retry, teleport and resolution changes
+discard the old offset. Moving branches and changing sun angles still move
+their shadows. Run `npm run test:sun-shadow` to check actual shadow coordinates
+at multiple resolutions and frame rates.
+
+## Frost on fir needles
+
+The player forest uses the four rest vertices of each needle card to calculate
+where snow settles. Each species and detail level shares these weights across
+its instanced tree batches. The visible material combines them with the existing
+tree snow load, so gusts shed frost along with the snow caps. The mask stays
+attached during wind deformation. Highlights fade between 12 and 44 world units
+from the camera to preserve distant obstacle contrast. The cutout alpha and
+shadow material remain unchanged. Run `npm run test:ez-forest` to check both
+detail levels, sharing and material behavior.
 
 ## Cavity / ambient-occlusion shading (#17)
 

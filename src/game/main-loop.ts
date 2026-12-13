@@ -23,7 +23,7 @@ import { Controls } from '../controls.js';
 import { Snow, landingSpray } from '../snow.js';
 import { Trees } from '../trees.js';
 import { Sky } from '../sky.js';
-import { aimSunLight, compensateShadowBiasForElevation } from './sun-shadow.js';
+import { aimSunLight, compensateShadowBiasForElevation, createShadowTracker } from './sun-shadow.js';
 import { Wind } from '../wind.js';
 import { TreeShed, forestProximityAt } from '../tree-shed.js';
 import { Snowman, type UpdateResult, type LandingQuality } from '../snowman.js';
@@ -129,6 +129,7 @@ export function createMainLoop(deps: MainLoopDeps) {
   // Scratch reused each frame by the player-following sun shadow (#18), so re-aiming the
   // light allocates nothing per frame.
   const sunDirScratch = new THREE.Vector3();
+  const shadowTracker = createShadowTracker(directionalLight);
 
   // Previous-substep air state, so we can fire a takeoff whoosh on the ground->air
   // transition (the kernel's UpdateResult exposes justLanded but no justJumped).
@@ -870,6 +871,8 @@ export function createMainLoop(deps: MainLoopDeps) {
       // resource changes before drawing: setPixelRatio resizes and clears the canvas.
       // Sampling here never changes simulation time or the completed physics outcome.
       renderQuality?.sample(rawDelta, state.gameActive && Trees.treeCollidersReady());
+      // A quality change can resize the shadow map on this very frame.
+      shadowTracker.update(sunDirScratch);
       renderer.render(scene, camera);
       if (_shake) {
         camera.position.x -= _shake.x;
@@ -901,6 +904,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     lastTime = frameOrigin;
     Controls.syncInputHistory();
     renderQuality?.resetTiming();
+    shadowTracker.reset();
     accumulator = 0;
     simTime = 0; // a new run starts its simulation clock (#402) from zero
     state.simElapsed = 0;

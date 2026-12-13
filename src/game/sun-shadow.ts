@@ -11,13 +11,14 @@
 // all-white slope a grounding shadow is the single strongest "this object is on the
 // snow" cue, so its absence read as the snowman floating.
 //
-// THE FIX, in two pure pieces (no scene-graph ownership here — the caller wires them):
+// The scene and loop own the light and its tracking history:
 //  - configureSunShadow(): widen the frustum to cover the slope around the player, set
 //    soft shadows + depth bias once at setup.
 //  - aimSunLight(): each render frame, move the light AND its target so the frustum
 //    follows the player while the sun *direction* (and thus the shadow direction) is
 //    preserved. The sun-cycle (sky.ts) keeps driving the direction; this only offsets
 //    the whole light→target pair to sit over the player.
+//  - createShadowTracker(): stabilize sampling as that pair moves down the slope.
 //
 // Pure-rendering change: it never touches pos/velocity or the physics height field, so
 // the no-input physics invariant is unaffected. The shadow map already re-rendered every
@@ -64,7 +65,7 @@ export function configureSunShadow(
   cam.bottom = -SHADOW_HALF_EXTENT;
   cam.near = SHADOW_NEAR;
   cam.far = SHADOW_FAR;
-  cam.updateProjectionMatrix();
+  cam.clearViewOffset(); // Also rebuilds the projection on first setup or reconfiguration.
   light.shadow.bias = SHADOW_BIAS;
   light.shadow.normalBias = SHADOW_NORMAL_BIAS;
 }
@@ -94,6 +95,56 @@ export function aimSunLight(
   light.position.set(x + sunDir.x * distance, y + sunDir.y * distance, z + sunDir.z * distance);
   light.target.position.set(x, y, z);
   light.target.updateMatrixWorld();
+}
+
+/** Cancel sub-texel translation in the shadow projection only. A fixed world
+ * origin would make a turning sun sweep the grid across distant parts of the
+ * course. Instead, integrate motion in the light plane around the skier.
+ * Keep the fractional remainder in the orthographic camera's view offset. */
+export function createShadowTracker(light: THREE.DirectionalLight) {
+  const { camera, mapSize } = light.shadow;
+  const previous = new THREE.Vector3();
+  const delta = new THREE.Vector3();
+  const right = new THREE.Vector3(), up = new THREE.Vector3();
+  const lastRight = new THREE.Vector3(), lastUp = new THREE.Vector3();
+  let pitchX = 0, pitchY = 0;
+
+  function reset(): void {
+    pitchX = pitchY = 0;
+    if (camera?.view?.enabled) camera.clearViewOffset();
+  }
+
+  function update(sunDir: THREE.Vector3): void {
+    if (!camera?.isOrthographicCamera) return;
+    right.crossVectors(camera.up, sunDir);
+    if (right.lengthSq() < 1e-10) { reset(); return; }
+    right.normalize();
+    up.crossVectors(sunDir, right);
+    const width = (camera.right - camera.left) / camera.zoom;
+    const height = (camera.top - camera.bottom) / camera.zoom;
+    const xStep = width / mapSize.x, yStep = height / mapSize.y;
+    const target = light.target.position;
+    delta.subVectors(target, previous);
+
+    // Re-anchor on first frame, a new resolution or a jump outside the box.
+    if (pitchX !== xStep || pitchY !== yStep || delta.lengthSq() > (Math.min(width, height) / 2) ** 2) {
+      reset();
+      pitchX = xStep;
+      pitchY = yStep;
+    } else if (delta.lengthSq() > 0) {
+      // Average both frames' axes so the phase stays consistent across frame
+      // rates during the sun cycle. View pixels count downwards along Y.
+      const view = camera.view?.enabled ? camera.view : null;
+      const x = (view?.offsetX ?? 0) - (delta.dot(right) + delta.dot(lastRight)) / (2 * xStep);
+      const y = (view?.offsetY ?? 0) + (delta.dot(up) + delta.dot(lastUp)) / (2 * yStep);
+      camera.setViewOffset(mapSize.x, mapSize.y, x - Math.round(x), y - Math.round(y), mapSize.x, mapSize.y);
+    }
+    previous.copy(target);
+    lastRight.copy(right);
+    lastUp.copy(up);
+  }
+
+  return { update, reset };
 }
 
 /**

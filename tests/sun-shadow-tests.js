@@ -21,6 +21,7 @@ async function main() {
   const THREE = await import('three');
   const {
     configureSunShadow,
+    createShadowTracker,
     aimSunLight,
     SHADOW_HALF_EXTENT,
     SHADOW_NEAR,
@@ -88,6 +89,70 @@ async function main() {
     aimSunLight(light, sunDir, distance, -7, 2, -150);
     check('re-aim follows to the new player position without drift',
       light.target.position.z === -150 && approx(light.position.z, -150 + sunDir.z * distance, 1e-4));
+  }
+
+  console.log('\n--- sun-shadow: projection stability ---');
+  {
+    const light = new THREE.DirectionalLight();
+    configureSunShadow(light, /** @type {any} */ ({ shadowMap: {} }));
+    const { camera, mapSize } = light.shadow;
+    const tracker = createShadowTracker(light);
+    const point = new THREE.Vector3(2.4, 1.2, -30);
+    const dir = new THREE.Vector3(1, 2, 1).normalize();
+    // Exercise the real Three shadow matrix, including the sign of the Y offset.
+    function track(x, y, z) {
+      aimSunLight(light, dir, 120, x, y, z);
+      tracker.update(dir);
+      light.updateMatrixWorld();
+      light.shadow.updateMatrices(light);
+      const q = point.clone().applyMatrix4(light.shadow.matrix);
+      return new THREE.Vector2(q.x * mapSize.x, q.y * mapSize.y);
+    }
+    for (const [w, h] of [[2048, 2048], [1024, 1024], [512, 512], [1024, 512]]) {
+      mapSize.set(w, h);
+      const start = track(0, 0, -15);
+      check('first frame after map resize is centered', !camera.view?.enabled);
+      let stable = true;
+      for (let n = 1; n <= 120; n++) {
+        const x = Math.sin(n * 0.12) * 4;
+        const phase = track(x, -n * 0.04, -15 - n * 0.17).sub(start);
+        const view = camera.view;
+        stable &&= !!view?.enabled && Math.max(Math.abs(view.offsetX), Math.abs(view.offsetY)) <= 0.5
+          && approx(phase.x, Math.round(phase.x)) && approx(phase.y, Math.round(phase.y))
+          && light.target.position.x === x && light.target.position.z === -15 - n * 0.17;
+      }
+      check(`world point moves by whole texels and target stays exact on ${w}×${h}`, stable);
+    }
+    tracker.reset();
+    check('retry drops the old projection immediately', !camera.view?.enabled);
+    track(1, 0, -15);
+    track(1.01, 0, -15);
+    check('a sub-texel step is compensated', Math.abs(camera.view?.offsetX ?? 0) > 0);
+    track(0, 0, -145);
+    check('teleport re-anchors at the new position', !camera.view?.enabled);
+    dir.set(0, 1, 0);
+    track(0, 0, -146);
+    check('overhead fallback leaves a finite projection', !camera.view?.enabled &&
+      camera.projectionMatrix.elements.every(Number.isFinite));
+
+    // A turning sun should pivot around the skier irrespective of world origin
+    // and render rate. Integrate a smooth 20-second descent at three rates.
+    mapSize.set(2048, 2048);
+    function sweep(hz, origin) {
+      tracker.reset();
+      for (let i = 0; i <= 20 * hz; i++) {
+        const t = i / hz;
+        const elevation = 0.55 + 0.41 * Math.cos((t + 8) * Math.PI / 45);
+        dir.set(Math.SQRT1_2 * Math.cos(elevation), Math.sin(elevation), Math.SQRT1_2 * Math.cos(elevation));
+        aimSunLight(light, dir, 120, 0, -4 * t, origin - 8 * t);
+        tracker.update(dir);
+      }
+      return new THREE.Vector2(camera.view.offsetX, camera.view.offsetY);
+    }
+    const reference = sweep(60, -15);
+    check('moving-sun phase remains local and stable from 30 to 144 Hz',
+      reference.length() > 0.01 && reference.distanceTo(sweep(30, -15)) < 0.001 &&
+      reference.distanceTo(sweep(144, -15)) < 0.001 && reference.distanceTo(sweep(60, 935)) < 1e-8);
   }
 
   console.log('\n--- sun-shadow: elevation-aware normal-bias compensation (NS2) ---');

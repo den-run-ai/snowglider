@@ -287,6 +287,26 @@ async function main() {
     }), 'every snow shelf preserves its host tree root through spatial chunking');
     assert(ezBranchMeshes.every(m => m.geometry.getAttribute('aSnowLoad')?.count === m.count),
       'EZ branches carry the same snow load response as their attached needles');
+    const exposures = new Map();
+    assert(ezLeafMeshes.every(mesh => {
+      const exposure = mesh.geometry.getAttribute('aFrostExposure');
+      const p = mesh.geometry.getAttribute('position');
+      if (!exposure || exposure.isInstancedBufferAttribute || exposure.count !== p.count || p.count % 4) return false;
+      const species = mesh.userData.ezArchetype;
+      if (exposures.has(species)) return exposure === exposures.get(species);
+      exposures.set(species, exposure);
+      // A card's upper vertices should collect more frost than its underside.
+      for (let i = 0; i < p.count; i += 4) {
+        let low = i, high = i;
+        for (let j = i; j < i + 4; j++) {
+          if (!Number.isFinite(exposure.getX(j))) return false;
+          if (p.getY(j) < p.getY(low)) low = j;
+          if (p.getY(j) > p.getY(high)) high = j;
+        }
+        if (p.getY(high) - p.getY(low) > 1e-4 && exposure.getX(high) <= exposure.getX(low)) return false;
+      }
+      return true;
+    }), 'near and far needle cards share finite, top-weighted frost exposure across chunks');
     Trees.setTreeLoad(0, 0);
     // Compare parts by their shared root after the per-tree load write. Chunk
     // order need not match between families.
@@ -329,7 +349,8 @@ async function main() {
     const branchMat = ezBranchMeshes[0].material;
     const leafMat = ezLeafMeshes[0].material;
     const branchShader = { uniforms: {}, vertexShader: stubVS };
-    const leafShader = { uniforms: {}, vertexShader: stubVS };
+    const leafShader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader,
+      fragmentShader: THREE.ShaderLib.standard.fragmentShader };
     branchMat.onBeforeCompile(branchShader);
     leafMat.onBeforeCompile(leafShader);
     assert(/TREE_SWAY_ROOT_HEIGHT/.test(branchShader.vertexShader),
@@ -337,6 +358,13 @@ async function main() {
     assert(/TREE_SWAY_ROOT_HEIGHT/.test(leafShader.vertexShader) &&
       /TREE_SWAY_FLUTTER/.test(leafShader.vertexShader),
       'EZ needles add flutter on top of the height-rooted sway');
+    assert(leafMat.customProgramCacheKey().includes('needle-frost') &&
+      leafShader.vertexShader.includes('aFrostExposure +') &&
+      /smoothstep\( 0\.0, [\d.]+, aSnowLoad \)/.test(leafShader.vertexShader) &&
+      leafShader.vertexShader.includes('distance( cameraPosition, instanceMatrix') &&
+      leafShader.fragmentShader.includes('diffuseColor.rgb = mix( needles') &&
+      !leafShader.fragmentShader.includes('USE_INSTANCING'),
+      'visible needles use distance-faded frost that vanishes at zero load');
     assert(/^tree-wind-sway-rooted-h/.test(branchMat.customProgramCacheKey()),
       'per-archetype root height is part of the program cache key',
       branchMat.customProgramCacheKey());
@@ -344,8 +372,11 @@ async function main() {
     const leafDepth = ezLeafMeshes[0].customDepthMaterial;
     assert(depth instanceof THREE.MeshDepthMaterial && leafDepth instanceof THREE.MeshDepthMaterial,
       'EZ meshes carry sway depth materials (shadows lean with the trees)');
-    assert(leafDepth.alphaTest > 0,
-      'the needle depth material is alpha-tested (card silhouettes in the shadow map)');
+    const leafShadow = { uniforms: {}, vertexShader: stubVS };
+    leafDepth.onBeforeCompile(leafShadow);
+    assert(leafDepth.alphaTest > 0 && leafDepth.alphaTest === leafMat.alphaTest && leafDepth.map === leafMat.map &&
+      !leafShadow.vertexShader.includes('aFrostExposure') && leafShader.fragmentShader.includes('#include <alphatest_fragment>'),
+      'frost leaves needle cutouts and matching depth silhouettes unchanged');
     const depthShader = { uniforms: {}, vertexShader: stubVS };
     depth.onBeforeCompile(depthShader);
     assert(/TREE_SWAY_ROOT_HEIGHT/.test(depthShader.vertexShader),
