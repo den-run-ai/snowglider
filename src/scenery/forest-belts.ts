@@ -77,11 +77,17 @@ function foliageGeometry(): THREE.BufferGeometry {
     { r: 0.98, h: 1.9, y: TRUNK_H + 3.35 },
     { r: 0.6, h: 1.7, y: TRUNK_H + 4.45 },
   ];
-  const geo = mergeIndexed(tiers.map((t) => {
+  const canopy = mergeIndexed(tiers.map((t) => {
     const c = new THREE.ConeGeometry(t.r, t.h, 8);
     c.translate(0, t.y, 0);
     return c;
   }));
+
+  // Retain the original faceted fir normals in the vertex buffer. This
+  // tiny shared canopy can then reuse the cliff shader without FLAT_SHADED.
+  const geo = canopy.toNonIndexed();
+  canopy.dispose();
+  geo.computeVertexNormals();
 
   // Colour by normalized height: deep green base → lit green crown, with a snow dusting frosting
   // the upper tiers (blended, not pure white, so it reads as snow-laden rather than a snowman).
@@ -145,7 +151,7 @@ export function buildForestBelts(rng: () => number, budget: SceneryBudget, ctx: 
     const foliage = new THREE.InstancedMesh(
       foliageGeometry(),
       // Vertex colors carry the green-to-snow gradient.
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true, fog: true }),
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, fog: true }),
       count,
     );
     foliage.name = 'forest-belt-foliage';
@@ -166,7 +172,7 @@ export function buildForestBelts(rng: () => number, budget: SceneryBudget, ctx: 
     }
     // Both meshes have their base at local y=0 and identical upright transforms.
     // Share one buffer. Shearing just its Y column bends both parts together,
-    // retaining the two existing flat-shaded programs shared with cliffs/props.
+    // retaining the two programs shared with cliffs and props.
     trunks.instanceMatrix = foliage.instanceMatrix;
     const matrices = foliage.instanceMatrix;
     matrices.setUsage(THREE.DynamicDrawUsage);

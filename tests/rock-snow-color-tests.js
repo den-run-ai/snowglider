@@ -59,7 +59,10 @@ function faces(rock) {
     const len = Math.hypot(nx, ny, nz);
     if (!(len > 0)) continue;
     const cy = (pos[i + 1] + pos[i + 4] + pos[i + 7]) / 3;
-    const r = col[i], g = col[i + 1], b = col[i + 2]; // flat-shaded: all 3 verts equal
+    // The interpolated colour at the centroid uses all three corners.
+    const r = (col[i] + col[i + 3] + col[i + 6]) / 3;
+    const g = (col[i + 1] + col[i + 4] + col[i + 7]) / 3;
+    const b = (col[i + 2] + col[i + 5] + col[i + 8]) / 3;
     out.push({
       ny: ny / len,
       hy: (cy - minY) / (maxY - minY || 1),

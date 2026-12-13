@@ -50,6 +50,12 @@ export interface SnowmanUserData {
   trickSpinApplied?: number;
   trickSpinRate?: number;
   spinLean?: number;
+  /** Visuals only. Keep one ski on top through reversals and combined tricks. */
+  airLead?: number;
+  airTrickStart?: number;
+  airGrabProgress?: number;
+  airGrab?: number;
+  airTuck?: number;
   clearsThisAir?: number;
   clearedObstacles?: Record<string, boolean>;
 }
@@ -125,6 +131,11 @@ const fieldValidators = {
   trickSpinApplied: isNumber,
   trickSpinRate: isNumber,
   spinLean: isNumber,
+  airLead: isNumber,
+  airTrickStart: isNumber,
+  airGrabProgress: isNumber,
+  airGrab: isNumber,
+  airTuck: isNumber,
   clearsThisAir: isNumber,
   clearedObstacles: (value: unknown) => isRecord(value)
     && Object.values(value).every(seen => typeof seen === 'boolean')

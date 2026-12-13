@@ -470,7 +470,12 @@ uniform sampler2D uSnowDepthTex;`;
   const fragmentRoughness = `#include <roughnessmap_fragment>
   roughnessFactor = mix(roughnessFactor, ${PACKED_ROUGHNESS}, snowPacked);`;
 
-  material.onBeforeCompile = (shader) => {
+  // A winding course may already have a bank-rock surface pass. Compose
+  // both edits and cache keys instead of dropping rock on snow-depth runs.
+  const surface = material.onBeforeCompile?.bind(material);
+  const surfaceKey = Object.hasOwn(material, 'customProgramCacheKey') ? material.customProgramCacheKey() : '';
+  material.onBeforeCompile = (shader, renderer) => {
+    surface?.(shader, renderer);
     shader.uniforms.uSnowDepthTex = { value: field.texture };
     shader.uniforms.uSnowFieldMin = { value: new THREE.Vector2(field.minX, field.minZ) };
     shader.uniforms.uSnowFieldSize = { value: new THREE.Vector2(field.sizeX, field.sizeZ) };
@@ -484,5 +489,5 @@ uniform sampler2D uSnowDepthTex;`;
   };
   // onBeforeCompile edits are not part of three's default program cache key; a stable key
   // keeps the modulated terrain program distinct from any unmodulated MeshStandardMaterial.
-  material.customProgramCacheKey = () => 'terrain-snow-depth-v1';
+  material.customProgramCacheKey = () => surfaceKey ? surfaceKey + ':terrain-snow-depth-v1' : 'terrain-snow-depth-v1';
 }

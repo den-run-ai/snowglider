@@ -74,6 +74,8 @@ interface ExprState {
   armAsym: number;    // carve counterbalance (inside fwd / outside back), eased [-1..1]
   armFlight: number;
   plantSide: number; leftTap: number; rightTap: number;
+  // Per-rider scratch for a grab. Ordinary skiing never needs these transforms.
+  grip?: THREE.Vector3; branch?: THREE.Vector3; reach?: THREE.Quaternion;
   hatTilt: number;    // hat lean into the turn + tuck push-down,  eased [-1..1]
   // Event reactions (issue #364 PR 4): short-lived timers (seconds remaining) + a hat
   // bounce spring kicked on landing. All zero at rest.
@@ -414,6 +416,9 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   es.armSpread = finite(es.armSpread); es.armBack = finite(es.armBack);
   es.armAsym = finite(es.armAsym); es.hatTilt = finite(es.hatTilt);
 
+  const grab = air && typeof ud.airGrab === 'number' ? clamp(finite(ud.airGrab), 0, 1) : 0;
+  const tuck = air && typeof ud.airTuck === 'number' ? clamp(finite(ud.airTuck), 0, 1) : 0;
+  const spin = typeof ud.spinLean === 'number' ? finite(ud.spinLean) : 0;
   es.armFlight += ((air ? 1 : 0) - es.armFlight) * k;
   // A tap starts once on entry to a loaded edge. Use separate clocks so a
   // quick reversal lets the old pole finish its swing without snapping back.
@@ -429,8 +434,12 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   const trail = es.armFlight * 0.55 + es.armBack;
   const left = poleTap(es.leftTap) * (1 - es.armFlight);
   const right = poleTap(es.rightTap) * (1 - es.armFlight);
-  writeArm(parts.leftArmGroup, base.leftArmGroup, parts.leftForearm, es, 1, left);
-  writeArm(parts.rightArmGroup, base.rightArmGroup, parts.rightForearm, es, -1, right);
+  writeArm(parts.leftArmGroup, base.leftArmGroup, parts.leftForearm, es, 1, left, tuck, spin);
+  writeArm(parts.rightArmGroup, base.rightArmGroup, parts.rightForearm, es, -1, right, tuck, spin);
+  if (grab > 0 && (ud.airLead === 1 || ud.airLead === -1)) {
+    reachForTail(parts, es, ud.airLead, grab);
+  }
+  // Fit the shafts last, after the grab has moved the grips.
   posePoles(parts, frame, left, right, trail);
   writeHat(parts.hatBase, base.hatBase, es);
   writeHat(parts.hatTop, base.hatTop, es,
@@ -483,8 +492,12 @@ function poleTap(time: number): number {
  * the inside arm forward. Forearms turn in mirrored shoulder space, opening
  * in flight and folding close in a tuck. A short wrist dip marks pole contact. */
 function writeArm(p: THREE.Object3D | undefined, b: BaseTransform | undefined,
-  forearm: THREE.Object3D | undefined, es: ExprState, side: number, plant: number): void {
+  forearm: THREE.Object3D | undefined, es: ExprState, side: number, plant: number,
+  fold: number, spin: number): void {
   if (!p || !b) return;
+  // Release the previous grab before solving this frame.
+  p.position.set(b.position.x, b.position.y, b.position.z);
+  p.scale.set(b.scale.x, b.scale.y, b.scale.z);
   const tuck = es.armBack / ARM_TUCK_BACK;
   const lift = 0.59 * es.armSpread - 0.33 * Math.abs(es.armAsym) + 0.22 * es.armFlight;
   p.rotation.set(
@@ -497,6 +510,55 @@ function writeArm(p: THREE.Object3D | undefined, b: BaseTransform | undefined,
     0.44 * es.armSpread + 0.22 * side * es.armAsym + 1.34 * tuck,
     0
   );
+  // Draw the elbows in as the skis cross. Dip the leading hand and
+  // counterbalance with the other, then open again before contact.
+  if (fold > 0 && forearm) {
+    p.rotation.x += (-0.29 + side * spin - p.rotation.x) * fold;
+    p.rotation.y += (1.14 * side + 0.32 * spin - p.rotation.y) * fold;
+    p.rotation.z += (-0.12 * side - p.rotation.z) * fold;
+    forearm.rotation.x *= 1 - fold;
+    forearm.rotation.y += (1.02 - forearm.rotation.y) * fold;
+  }
+}
+
+/** Aim the actual mitten at the raised tail in the flexed torso's space.
+ * The left arm (+X) is on the same side as the ski named right. */
+function reachForTail(parts: Record<string, THREE.Object3D>, es: ExprState, side: number, grab: number): void {
+  const arm = side > 0 ? parts.leftArmGroup : parts.rightArmGroup;
+  const freeArm = side > 0 ? parts.rightArmGroup : parts.leftArmGroup;
+  const tail = side > 0 ? parts.rightSkiTail : parts.leftSkiTail;
+  const hand = side > 0 ? parts.leftMitten : parts.rightMitten;
+  const elbow = hand?.parent;
+  if (!arm?.parent || !hand || !elbow || !tail) return;
+  const grip = es.grip ??= arm.position.clone();
+  const branch = es.branch ??= arm.position.clone();
+  const reach = es.reach ??= arm.quaternion.clone();
+
+  // Place the centre above the top sheet so the wool meets the steel edge.
+  grip.set(-side * 0.17, 0.34, -2.36);
+  arm.parent.worldToLocal(tail.localToWorld(grip));
+  // Extend the forearm and measure the two segments as one reach vector,
+  // including the reflected shoulder. Keep the elbow bent slightly outward.
+  elbow.rotation.x += (-0.91 - elbow.rotation.x) * grab;
+  elbow.rotation.y += (1.86 - elbow.rotation.y) * grab;
+  branch.copy(hand.position).applyQuaternion(elbow.quaternion).add(elbow.position).multiply(arm.scale);
+  const length = branch.length();
+
+  // Roll the shoulder back and down on the middle ball as the hand closes.
+  arm.position.z -= 0.47 * grab;
+  grip.sub(arm.position);
+  const drop = Math.sqrt(Math.max(0, length * length - grip.x ** 2 - grip.z ** 2));
+  const shift = clamp(grip.y + drop, -0.96, 0) * grab;
+  arm.position.y += shift;
+  grip.y -= shift;
+  arm.scale.multiplyScalar(1 + grab * clamp(grip.length() / length - 1, -0.1, 0.16));
+  branch.normalize().applyQuaternion(arm.quaternion);
+  reach.setFromUnitVectors(branch, grip.normalize()).multiply(arm.quaternion);
+  arm.quaternion.slerp(reach, grab);
+  if (freeArm) {
+    freeArm.rotation.x += 0.52 * grab;
+    freeArm.rotation.z -= side * 0.42 * grab;
+  }
 }
 
 /** Pivot the crown around the brim. Rotating both pieces about their own

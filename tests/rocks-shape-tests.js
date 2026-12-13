@@ -73,6 +73,72 @@ function mulberry32(seed) {
     assert(differs, 'seed 42 and 43 built identical rocks');
   });
 
+  runTest('gallery surfaces are closed and have stable texture coordinates', () => {
+    // Casting a shadow can hide a split in the mesh. Require an exact,
+    // oppositely-wound neighbour across every edge, including UV seams.
+    for (const sample of ROCK_GALLERY_SAMPLES) {
+      const rock = buildPinned(sample.size, {
+        seed: sample.seed, cliff: sample.kind !== 'boulder', maxHorizontalReach: sample.maxHorizontalReach,
+      });
+      const { position: p, uv, normal } = rock.geometry.attributes;
+      const key = i => [p.getX(i), p.getY(i), p.getZ(i)].join(',');
+      const edges = new Set();
+      assert(p.count / 3 <= 216, sample.id + ': triangle budget');
+      assert(uv.count === p.count && normal.count === p.count, sample.id + ': mismatched attributes');
+      for (let i = 0; i < p.count; i += 3) {
+        const du = uv.getX(i + 1) - uv.getX(i), dv = uv.getY(i + 1) - uv.getY(i);
+        const eu = uv.getX(i + 2) - uv.getX(i), ev = uv.getY(i + 2) - uv.getY(i);
+        assert(Math.abs(du * ev - eu * dv) > 1e-10, sample.id + ': collapsed texture projection');
+        for (let j = 0; j < 3; j++) {
+          const a = key(i + j), b = key(i + (j + 1) % 3);
+          assert(!edges.has(a + '/' + b), sample.id + ': duplicate oriented edge');
+          edges.add(a + '/' + b);
+        }
+      }
+      for (const edge of edges) {
+        const [a, b] = edge.split('/');
+        assert(edges.has(b + '/' + a), sample.id + ': open seam at ' + edge);
+      }
+      rock.geometry.dispose();
+    }
+  });
+
+  runTest('shared edges blend both lighting and stone colour on gently tilted faces', () => {
+    for (const sample of ROCK_GALLERY_SAMPLES) {
+      const rock = buildPinned(sample.size, {
+        seed: sample.seed, cliff: sample.kind !== 'boulder', maxHorizontalReach: sample.maxHorizontalReach,
+      });
+      const material = /** @type {import('three').MeshStandardMaterial} */ (rock.material);
+      assert(!material.flatShading, sample.id + ': material ignores vertex normals');
+      const { position: p, normal, color } = rock.geometry.attributes;
+      const raw = rock.geometry.clone();
+      raw.computeVertexNormals();
+      const face = raw.attributes.normal;
+      const key = i => [p.getX(i), p.getY(i), p.getZ(i)].join(',');
+      const gap = (attr, i, j) => Math.hypot(attr.getX(i) - attr.getX(j),
+        attr.getY(i) - attr.getY(j), attr.getZ(i) - attr.getZ(j));
+      const edges = new Map();
+      let before = 0, after = 0, tint = 0, samples = 0;
+      for (let i = 0; i < p.count; i++) {
+        const next = i % 3 === 2 ? i - 2 : i + 1;
+        const a = key(i), b = key(next);
+        const other = edges.get(b + '/' + a);
+        edges.set(a + '/' + b, [i, next]);
+        if (!other || p.getY(i) + p.getY(next) < 0) continue;
+        const delta = gap(face, i, other[0]);
+        if (delta > 0.6) continue; // exclude broken ledges over 35 degrees
+        before += delta;
+        after += 0.5 * (gap(normal, i, other[1]) + gap(normal, next, other[0]));
+        tint += 0.5 * (gap(color, i, other[1]) + gap(color, next, other[0]));
+        samples++;
+      }
+      assert(samples > 10 && after < before * 0.35, sample.id + ': faceted lighting');
+      assert(tint / samples < 0.04, sample.id + ': abrupt colour change');
+      raw.dispose();
+      rock.geometry.dispose();
+    }
+  });
+
   runTest('the scrape pass changes the shape vs scrape: false', () => {
     const a = positionsOf(buildPinned(2, { seed: 42 }));
     const b = positionsOf(buildPinned(2, { seed: 42, scrape: false }));
