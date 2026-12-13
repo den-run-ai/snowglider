@@ -261,10 +261,12 @@ export function setupScene(signal?: AbortSignal, builtDifficulty: Difficulty = i
   // current position/colour/intensity (set just above) are captured as the static
   // midday endpoint, then the cycle drives it (so the visible sun and cast shadows
   // track together) and the sky/fog; it is advanced by `Sky.update(delta)` in the
-  // main loop and freezes at the captured midday under prefers-reduced-motion. The
+  // main loop and freezes at the starting sky under prefers-reduced-motion. The
   // HemisphereLight/AmbientLight are intentionally not handed to the cycle — it must
   // not touch the snow's cool-shadow fill. (Sky.applyGradientSky is a fallback.)
-  Sky.applyAtmosphericSky(scene, directionalLight);
+  Sky.applyAtmosphericSky(scene, directionalLight, {
+    holdAurora: new URLSearchParams(window.location.search).get('sky') === 'aurora',
+  });
 
   // --- Difficulty line + corridor ("the line is the difficulty") ---
   // Build the run's centerline ONCE and share that single instance: register it as the

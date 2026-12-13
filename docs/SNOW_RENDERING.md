@@ -330,19 +330,29 @@ regressions from creeping back when one piece is retuned:
 | Persistent snow-depth field (`mountains/snow-depth.ts`, #246) | the `[0..1]` per-cell snow-depth grid + its compaction/refill math (later: a DataTexture the terrain material samples for packed-vs-powder albedo/roughness) | pos/velocity, `heightMap`, terrain vertices, friction, grip, scoring — **visual memory only, zero physics meaning** |
 | Sun cycle (`src/sky.ts`, #163) | directional sun position/color/intensity, Preetham `sunPosition`/`exposure`, bounded fog/background tint | snow albedo, vertex tint, smoothed normals, terrain, **hemisphere fill** |
 
-## The sun cycle is an atmospheric layer, not a readability fix
+## Sun cycle and evening aurora
 
-When the #163 sunrise ↔ midday cycle lands, it animates **on top of** this settled
-static look. It captures the merged static lighting as its midday snapshot and lerps
-toward warmer, dimmer golden-hour values and back — it does **not** rebalance snow
-readability. Specifically the cycle must:
+The 90-second cycle starts at midday. Northern lights fade in around 27 seconds
+of active play, peak near 45 seconds and fade out by 63 seconds. The sky clock
+continues across same-level retries. The `?sky=aurora` option holds the sun at
+its low point while the curtains drift. Reduced motion freezes the starting sky.
 
-- preserve the warm-sun / cool-shadow relationship described above;
-- leave the `HemisphereLight` (the cool-shadow source) completely untouched;
-- keep `AmbientLight` static — never animate it toward the old `0.5 * Math.PI`
-  whiteout value;
-- reproduce the captured static snapshot **exactly** at midday and when frozen
-  (reduced-motion / disabled).
+The existing sky dome blends in a star field and two curtains above the horizon
+(`src/sky-aurora.ts`). The effect uses world direction, so it stays in place as
+the camera turns. At the horizon the blend is zero to preserve the fog match.
+Daytime clouds fade out. On gentle runs Auto eases up by at most 9° to show
+the skyline. It returns toward normal framing on steep drops, during jumps,
+near an avalanche or when the player adjusts the camera. On touch screens the
+camera limits this extra tilt to keep the skier above the Jump or Brake pad.
+Other camera modes keep their framing. The sun stays at or above 8° to preserve
+shadow quality and snow contrast.
+
+The cycle keeps these lighting guarantees.
+
+- Warm sunlight and cool shadows stay distinct.
+- The `HemisphereLight` and `AmbientLight` stay fixed.
+- Midday reproduces the original static lighting exactly. Disabling the cycle
+  always restores midday, including when the URL requests an aurora.
 
 See the `#163 implementation contract` in issue #188 for the full set of invariants
 and the `test:sky` coverage that enforces them.

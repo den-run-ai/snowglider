@@ -60,6 +60,8 @@ function test(name, fn) {
     return {
       sunPos: u.sunPosition.value.clone(),
       exposure: u.exposure.value,
+      aurora: u.aurora.value,
+      auroraTime: u.auroraTime.value,
       dirPos: directional.position.clone(),
       dirIntensity: directional.intensity,
       dirColor: directional.color.getHex(),
@@ -71,6 +73,8 @@ function test(name, fn) {
   function assertStateEqual(a, b, msg) {
     assert.ok(a.sunPos.distanceTo(b.sunPos) < 1e-12, `${msg}: sunPosition`);
     assert.strictEqual(a.exposure, b.exposure, `${msg}: exposure`);
+    assert.strictEqual(a.aurora, b.aurora, `${msg}: aurora`);
+    assert.strictEqual(a.auroraTime, b.auroraTime, `${msg}: aurora time`);
     assert.ok(a.dirPos.distanceTo(b.dirPos) < 1e-12, `${msg}: dir position`);
     assert.strictEqual(a.dirIntensity, b.dirIntensity, `${msg}: dir intensity`);
     assert.strictEqual(a.dirColor, b.dirColor, `${msg}: dir colour`);
@@ -115,6 +119,50 @@ function test(name, fn) {
     const frozen = liveState(scene, directional);
     for (let i = 0; i < 200; i++) Sky.update(0.5);
     assertStateEqual(liveState(scene, directional), frozen, 'disabled');
+  });
+
+  // -------------------------------------------------------------------------
+  test('aurora fades in and out and keeps drifting through the twilight turnaround', () => {
+    const { scene, directional } = makeScene();
+    Sky.applyAtmosphericSky(scene, directional);
+    const read = () => liveState(scene, directional);
+    const noon = read();
+    assert.strictEqual(noon.aurora, 0);
+    Sky.update(24);
+    assert.strictEqual(Sky.getAuroraStrength(), 0);
+    Sky.update(9);
+    const early = read();
+    assert.ok(early.aurora > 0 && early.aurora < 1);
+    Sky.update(12);
+    const peak = read();
+    assert.strictEqual(peak.aurora, 1);
+    Sky.update(12);
+    const late = read();
+    assert.ok(Math.abs(early.aurora - late.aurora) < 1e-12);
+    assert.ok(early.auroraTime < peak.auroraTime && peak.auroraTime < late.auroraTime);
+    Sky.update(33);
+    assertStateEqual(read(), noon, 'sun and aurora reset together');
+    for (let i = 0; i < 90; i++) Sky.update(0.5);
+    assertStateEqual(read(), peak, 'same twilight under smaller time steps');
+    Sky.teardown();
+    assert.strictEqual(Sky.getAuroraStrength(), 0, 'no evening tint leaks into another scene');
+  });
+
+  test('explicit aurora holds evening lighting, with motion only when allowed', () => {
+    for (const reducedMotion of [false, true]) {
+      const { scene, directional } = makeScene();
+      Sky.applyAtmosphericSky(scene, directional, { holdAurora: true, reducedMotion });
+      const first = liveState(scene, directional);
+      assert.strictEqual(first.aurora, 1);
+      Sky.update(60);
+      const later = liveState(scene, directional);
+      if (reducedMotion) {
+        assertStateEqual(later, first, 'still evening');
+      } else {
+        assert.ok(later.auroraTime > first.auroraTime);
+        assertStateEqual(later, { ...first, auroraTime: later.auroraTime }, 'only the curtains move');
+      }
+    }
   });
 
   // -------------------------------------------------------------------------

@@ -90,6 +90,7 @@ const AUTO_AIR_PITCH = 0.35;      // lift overhead in the air to keep the landin
 // Normalization references — the signal value treated as "fully engaged" (factor 1):
 const AUTO_SLOPE_REF = 0.8;       // terrain gradient (rise/run ≈ tan θ) counted as fully expert
 const AUTO_TURN_REF = 0.06;       // per-frame travel-heading change (rad) counted as a hard carve
+const AUTO_SKY_TILT = THREE.MathUtils.degToRad(9);
 const AUTO_DANGER_REF = 60;       // distance (world units) to the nearest avalanche boulder = max danger
 // Slope framing is gated on ACTUAL downhill motion: the spawn/parked spot sits on a steep
 // gradient (~0.7), so an ungated slope term would pull back + lift the camera before the
@@ -221,6 +222,10 @@ interface PlanarVelocity {
  * situational inputs (slope, turn rate, screen aspect) the camera derives itself.
  */
 export interface AutoFrameContext {
+  /** Evening blend, 0..1. Only Auto makes extra room above the ridge. */
+  auroraStrength?: number;
+  /** Fraction down the screen where the Jump or Brake pad starts, if shown. */
+  lowerPadTop?: number | undefined;
   /** True while the player is airborne (a jump): pull back + lift so the landing stays framed. */
   isInAir?: boolean;
   /** World-unit distance to the nearest active avalanche boulder; Infinity/omitted = safe. */
@@ -281,6 +286,8 @@ export class Camera {
   chaseHeading: number | null; // behind travel in Auto/Follow, retained at near-stops
   autoYaw: number;           // transient clear-shoulder offset, never a manual preference
   entryDistance: number; // initialize/first update share the same live-speed seat
+  private skyTilt: number;     // Auto only, eased toward level for landings and hazards
+  private readonly cameraSpaceFeet = new THREE.Vector3();
   autoPitch: number;       // TRANSIENT situational overhead pitch (radians) Auto eases; additive on orbitPitch
   lastTravelHeading: number | null; // previous frame's travel heading, for the Auto turn-rate signal
   manualHoldFrames: number;// frames left before auto/follow centering resumes after a manual nudge
@@ -341,6 +348,7 @@ export class Camera {
     this.zoom = 1;
     this.autoZoom = 1;
     this.autoPitch = 0;
+    this.skyTilt = 0;
     this.chaseHeading = null;
     this.autoYaw = 0;
     this.entryDistance = this.minDistance;
@@ -417,7 +425,7 @@ export class Camera {
     if (mode === 'auto' || mode === 'follow') this.recenter();
     // Only Auto applies the situational zoom/pitch; drop both transients when leaving Auto
     // so Follow/Orbit/FP don't inherit a transient reframe as if it were manual.
-    if (mode !== 'auto') { this.autoZoom = 1; this.autoPitch = 0; }
+    if (mode !== 'auto') { this.autoZoom = 1; this.autoPitch = 0; this.skyTilt = 0; }
     // Entering cameraman fresh: clear any stale path from a previous stint so the trail is
     // rebuilt from the current position rather than sampling a far-away, out-of-date point.
     if (mode === 'cameraman') this.resetCameramanPath();
@@ -447,6 +455,7 @@ export class Camera {
     this.zoom = 1;
     this.autoZoom = 1;
     this.autoPitch = 0;
+    this.skyTilt = 0;
     this.chaseHeading = null;
     this.autoYaw = 0;
     this.lastTravelHeading = null;
@@ -745,6 +754,7 @@ export class Camera {
     // steep/fast/airborne Auto run re-seats at the neutral view.
     this.autoZoom = 1;
     this.autoPitch = 0;
+    this.skyTilt = 0;
     this.chaseHeading = null;
     this.autoYaw = 0;
     this.lastTravelHeading = null;
@@ -1048,6 +1058,35 @@ export class Camera {
       });
     }
     this.camera.lookAt(this.smoothingVectors.lookAtPosition);
+    // Give the skyline room on gentle runs. Yield to the overhead framing
+    // for a steep drop, a landing, a nearby slide or a manual camera nudge.
+    // Check the final sightline too, since terrain clearance can lift the seat.
+    if (this.mode === 'auto' && context.auroraStrength) {
+      const look = this.smoothingVectors.lookAtPosition;
+      const seat = this.camera.position;
+      const down = (seat.y - look.y) / Math.max(1, seat.distanceTo(look));
+      const steep = Math.max(
+        THREE.MathUtils.smoothstep(this.autoPitch, 0.18, AUTO_SLOPE_PITCH),
+        THREE.MathUtils.smoothstep(down, 0.53, 0.64), // roughly 32° to 40° down
+      );
+      const focus = context.isInAir || (context.avalancheDistance ?? Infinity) < AUTO_DANGER_REF || heldFrames > 0;
+      let limit = AUTO_SKY_TILT;
+      if (context.lowerPadTop !== undefined) {
+        // A local X rotation adds exactly this angle to the rider's vertical
+        // angle in camera space. Leave 2% of the frame above Jump or Brake.
+        this.camera.updateMatrixWorld();
+        const feet = this.cameraSpaceFeet.copy(playerPosition).applyMatrix4(this.camera.matrixWorldInverse);
+        const padAngle = Math.atan((2 * (context.lowerPadTop - 0.02) - 1) / this.camera.projectionMatrix.elements[5]);
+        limit = clampNum(padAngle - Math.atan2(-feet.y, -feet.z), 0, AUTO_SKY_TILT);
+      }
+      const target = focus ? 0 : limit * context.auroraStrength * (1 - steep);
+      this.skyTilt += (target - this.skyTilt) * easeFor(target < this.skyTilt ? 0.10 : 0.07, dtFrames);
+      // Honour a new pad position immediately when a phone rotates or resizes.
+      this.skyTilt = Math.min(this.skyTilt, limit);
+      this.camera.rotateX(this.skyTilt);
+    } else {
+      this.skyTilt = 0;
+    }
     
     // Save current position for next frame
     this.smoothingVectors.lastPosition.copy(this.camera.position);

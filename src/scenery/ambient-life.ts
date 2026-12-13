@@ -19,6 +19,7 @@
 // so the layer adds a fixed, tiny geometry count. Teardown falls out of the scenery group sweep.
 
 import * as THREE from 'three';
+import { Sky } from '../sky.js';
 import { DEFAULT_WIND_CONFIG, WIND_REFERENCE_SPEED } from '../wind.js';
 import { withPrivateThreeRandom } from './scenery-rng.js';
 import type { SceneryBudget } from './scenery-budget.js';
@@ -189,6 +190,11 @@ export function buildAmbientLife(
       cloudCount,
     );
     clouds.name = 'ambient-clouds';
+    // Unlit daytime clouds would otherwise stay bright white across the lights.
+    const dayOpacity = clouds.material.opacity;
+    clouds.onBeforeRender = () => {
+      clouds.material.opacity = dayOpacity * (1 - Sky.getAuroraStrength());
+    };
 
     const birds = new THREE.InstancedMesh(
       birdGeometry(),

@@ -189,6 +189,10 @@ function applyTouchOwnership(): void {
 // single source of truth, and a held Space on a no-jump tier is provably ≡ no-input
 // (invariant harness), so no keyboard suppression is needed here.
 let jumpEnabled = true;
+// Fraction of the play surface above each lower centre marker. Updated at
+// layout time so the camera can respect it without a per-frame DOM read.
+let jumpTop = 1;
+let brakeTop = 1;
 
 // Setup controls (keyboard + touch).
 //
@@ -628,6 +632,8 @@ function updateTouchRegions(): void {
     // Helper to create a control element
     const createControlElement = (region: TouchRegion, name: ControlName) => {
       const visualRegion = debug ? region : markerFor(region, name);
+      if (name === 'jump') jumpTop = visualRegion.y / height;
+      if (name === 'down') brakeTop = visualRegion.y / height;
       const element = document.createElement('div');
       element.className = `touch-control touch-${name} ${debug ? 'touch-debug-zone' : 'touch-affordance'}`;
       element.style.position = 'fixed';
@@ -762,6 +768,8 @@ export const Controls = {
     }
   },
   isTouchDevice: () => isTouchCapableDevice(),
+  lowerPadTop: () => touchState.showVisualControls && !touchState.showDebugTouchZones
+    ? (jumpEnabled ? jumpTop : brakeTop) : undefined,
   // Toggle visibility of touch controls
   toggleTouchControls: (show?: boolean) => {
     if (typeof show === 'boolean') {

@@ -66,6 +66,95 @@ async function main() {
       !usesOrbitControls('firstPerson') && !usesOrbitControls('cameraman') && !usesOrbitControls('drone'));
   }
 
+  console.log('\n--- twilight framing ---');
+  {
+    const day = newCamera(), dusk = newCamera();
+    const player = new THREE.Vector3(0, 50, -55);
+    const velocity = { x: 0, z: -6 };
+    for (const mode of CAMERA_MODES) {
+      for (const rig of [day, dusk]) {
+        rig.setMode(mode);
+        rig.initialize(player, downhill, velocity);
+      }
+      for (let i = 0; i < 80; i++) {
+        day.update(player, downhill, velocity, Mountains.getTerrainHeight);
+        dusk.update(player, downhill, velocity, Mountains.getTerrainHeight, { auroraStrength: 1 });
+        if (i === 0) check(mode + ' starts without a snap', dusk.camera.quaternion.angleTo(day.camera.quaternion) < 1e-6);
+      }
+      const tilt = day.camera.quaternion.angleTo(dusk.camera.quaternion);
+      check(mode + ' keeps the terrain-safe seat', day.camera.position.equals(dusk.camera.position));
+      check(mode + ' evening tilt stays bounded', approx(tilt, mode === 'auto' ? Math.PI / 20 : 0));
+      day.update(player, downhill, velocity, Mountains.getTerrainHeight);
+      dusk.update(player, downhill, velocity, Mountains.getTerrainHeight, { auroraStrength: 0 });
+      check(mode + ' returns to daylight without residual tilt', dusk.camera.quaternion.angleTo(day.camera.quaternion) < 1e-6);
+    }
+  }
+
+  // A level change can bring Jump back above Brake. A rotation can move it
+  // higher still. Check the next rendered frame, without waiting for an ease.
+  for (const aspect of [0.46, 2.16]) {
+    const rig = newCamera();
+    const player = new THREE.Vector3(0, Mountains.getTerrainHeight(0, -120), -120);
+    const velocity = { x: 0, z: -6 };
+    rig.camera.aspect = aspect;
+    rig.camera.updateProjectionMatrix();
+    rig.initialize(player, downhill, velocity);
+    const frame = (lowerPadTop, auroraStrength = 1) => {
+      rig.update(player, downhill, velocity, Mountains.getTerrainHeight, { auroraStrength, lowerPadTop });
+      rig.camera.updateMatrixWorld();
+      return (1 - player.clone().project(rig.camera).y) / 2;
+    };
+    for (let i = 0; i < 120; i++) frame(0.72);
+    const bunny = frame(0.72);
+    const blue = frame(0.64);
+    check('Auto clears both lower pads at aspect ' + aspect,
+      bunny > blue && bunny <= 0.70 && approx(blue, 0.62));
+    const tight = frame(0.60);
+    const daylight = frame(0.60, 0);
+    check('tight viewport restores the daylight sightline at aspect ' + aspect,
+      tight < 0.60 && approx(tight, daylight));
+  }
+
+  // Compare the actual projected landing in portrait, including a transition
+  // from a full evening tilt. The seat and position easing must stay identical.
+  for (const [name, hazard] of /** @type {const} */ ([
+    ['jump', { isInAir: true }], ['nearby slide', { avalancheDistance: 15 }], ['steep drop', {}],
+  ])) {
+    const day = newCamera(), dusk = newCamera();
+    const z = name === 'steep drop' ? -2 : -120;
+    const player = new THREE.Vector3(0, Mountains.getTerrainHeight(0, z), z);
+    const velocity = { x: 0, z: -6 };
+    const landing = new THREE.Vector3(0, Mountains.getTerrainHeight(0, z - 14) + 0.5, z - 14);
+    for (const rig of [day, dusk]) {
+      rig.camera.aspect = 0.46;
+      rig.camera.updateProjectionMatrix();
+      rig.initialize(player, downhill, velocity);
+    }
+    const step = (ctx = {}) => {
+      day.update(player, downhill, velocity, Mountains.getTerrainHeight, ctx);
+      dusk.update(player, downhill, velocity, Mountains.getTerrainHeight, { ...ctx, auroraStrength: 1 });
+      return day.camera.quaternion.angleTo(dusk.camera.quaternion);
+    };
+    for (let i = 0; i < 120; i++) step();
+    const before = step();
+    if (name === 'steep drop') {
+      check('steep Auto view prioritizes the trail', day.autoPitch >= 0.28 && before < 0.001);
+    } else {
+      const first = step(hazard);
+      check(name + ' eases out of a visible tilt', before > 0.15 && first < before && before - first < Math.PI / 180);
+    }
+    for (let i = 0; i < 45; i++) step(hazard);
+    for (const rig of [day, dusk]) rig.camera.updateMatrixWorld();
+    const shift = Math.abs(landing.clone().project(day.camera).y - landing.clone().project(dusk.camera).y);
+    check(name + ' keeps the landing within 0.25% of daylight framing', shift < 0.005);
+    if (name === 'jump') {
+      for (let i = 0; i < 120; i++) step();
+      check('sky returns gradually after touchdown', step() > 0.15);
+      for (const rig of [day, dusk]) { rig.setMode('follow'); rig.setMode('auto'); }
+      check('mid-run Auto re-entry eases in even without initialize', step() < Math.PI / 180);
+    }
+  }
+
   console.log('\n--- toggleCameraMode cycles all six modes ---');
   {
     const cam = newCamera();

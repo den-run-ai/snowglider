@@ -19,6 +19,9 @@ On **Blue** and **Black**, jump obstacles and stay ahead of the slide.
 On **Expert**, ride a kicker and try a spin, flip or grab. Reach the gold arch
 to record a time. After a crash, check your progress and try the same line again.
 
+Northern lights appear at dusk. [Ski under the aurora](https://snowglider.ai/?sky=aurora)
+to keep the evening sky for the whole run.
+
 | Action | Keyboard | Touch |
 |---|---|---|
 | Steer | ← / → or A / D | Hold the left or right arrow |
