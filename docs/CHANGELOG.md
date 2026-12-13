@@ -11,6 +11,21 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## Skiing, replay and sharing — 2026-12-12
+
+- #487 and #496 moved ranked runs through v5 to v6. Steering follows an arc,
+  jumps carry forward momentum, and landing compression eases out over time.
+  Earlier scores remain in [separate namespaces](SCORE-SCHEMA-VERSIONING.md).
+- #497–#500 added articulated arms, pole plants, facial reactions, ski crossing
+  and landing preparation. See the [Expert controls](CONTROLS.md).
+- #489 and #495 refined fresh ski grooves, rocks and cliff faces.
+- #491 starts new players on Bunny, lets players switch levels directly on
+  replay and shows progress and Daily Mountain on the recap.
+- #494 added playable invitations, a QR code on the result image and local
+  crash clips on supported browsers.
+- #493 split browser checks across runners and reuses the tested build for
+  offline checks and Pages publication.
+
 ## Visible wind during the flyover and descent — 2026-12-12
 
 - Animate the forest, snow and blowing powder from the first flyover frame.
@@ -1857,7 +1872,7 @@ SnowGlider now has two independent audio subsystems: **background music** (a
 single track on a native HTML5 `<audio>` element — see below) and, new in #158,
 **procedural sound effects** (`src/sfx.ts`). Music has a long, troubled history
 across three implementations and is currently the **simplified native HTML5**
-implementation; the `AUDIO_ENABLED` flag in [`src/audio.js`](src/audio.js) gates
+implementation; the `AUDIO_ENABLED` flag in [`src/audio.ts`](../src/audio.ts) gates
 it, and `CLAUDE.md` documents the operational guidance for re-enabling/testing on
 mobile.
 

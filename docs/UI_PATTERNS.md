@@ -23,10 +23,10 @@ difficulty or action on its own.
 - Start intent survives slow script loading and a required mountain rebuild.
   Only one run starts per gesture. Same-tier replay reuses the scene; changing
   tiers rebuilds geometry and resumes the requested run without a second menu.
-  A one-shot tier parameter is validated and removed from the URL after boot.
-- Audio unlock is attempted in the user gesture. Audio/network initialization
-  must not hold up local play. After a tier navigation, retry sound on the next
-  gameplay gesture because browser activation does not carry across documents.
+  A shared run can preselect the level. Changing levels must clear a previous
+  time to beat and preserve the date for a daily challenge.
+- Unlock audio directly in the start or replay gesture, before a slow terrain
+  rebuild. Keep local play available if sound or network initialization fails.
 
 ## Welcome artwork and preparation
 

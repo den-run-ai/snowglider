@@ -3,8 +3,9 @@
 SnowGlider uses one deterministic horizontal airflow for its existing trees,
 falling snow, snowman scarf, terrain powder and procedural sound. This improves
 the sense of exposure and speed while keeping the skier's controls, collision
-geometry and ranked trajectories unchanged. Gameplay wind forces remain the
-separate, deliberately versioned follow-up in [#253](https://github.com/den-run-ai/snowglider/issues/253).
+geometry and ranked trajectories unchanged. [Phase A](https://github.com/den-run-ai/snowglider/issues/253)
+covers cosmetic motion and sound. Adding wind forces to gameplay would require
+a separate physics and scoring review.
 
 ## Shared field and frame order
 

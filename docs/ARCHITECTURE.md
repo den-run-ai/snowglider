@@ -10,10 +10,10 @@ lit and shaded see [`SNOW_RENDERING.md`](SNOW_RENDERING.md); for tests see
 
 ## 1. Big picture
 
-SnowGlider is a **Vite-bundled browser app written in TypeScript**. Every module
-under `src/` is a `.ts` ES module compiled under `strict: true` (issues #84/#98);
-the game modules link to each other through real ES `import`s, and Vite bundles
-them into the hashed `dist/` artifact deployed to GitHub Pages. `npm start` /
+SnowGlider is a **Vite-bundled browser app written in TypeScript**. The game
+modules under `src/` use `strict: true` (issues #84/#98). They link to each
+other through ES `import`s. Vite bundles them into the hashed `dist/` artifact
+deployed to GitHub Pages. `npm start` /
 `npm run dev` serve the raw `.ts` source through the same Vite pipeline.
 `file://` is **no longer a supported run path** for the game — the module graph
 and import map don't load from a `null` origin — so the only scripts that still
@@ -21,7 +21,7 @@ run as classic (non-module) scripts are the two boot scripts in `<head>` (see §
 
 Two HTML entry points:
 
-- **`index.html`** — the game. Contains the UI markup, links `styles/main.css`,
+- **`index.html`** — the game. Contains the UI markup, links the stylesheets in `styles/`,
   loads the two classic boot scripts, then loads the ES-module bundle entry
   `src/main.ts` (which import-maps/bundles three.js).
 - **`auth.html`** — a standalone Firebase auth page that loads `src/auth.js` (a
@@ -66,39 +66,37 @@ intercepts the `/__/firebase/init.json` fetch to stop Firebase's auto-init 404s.
 
 ### 2.2 The ES-module bundle (bottom of `<body>`)
 
-After the markup, `index.html` loads three `type="module"` scripts (deferred, run
+After the markup, `index.html` loads four `type="module"` scripts (deferred, run
 in document order before `DOMContentLoaded`):
 
-- `src/main.ts` — the **bundle entry**. It eagerly `import`s every game module
+- `src/main.ts` — the **bundle entry**. It eagerly `import`s the core modules
   (mountains, trees, snow, camera, snowman, audio, controls, avalanche, effects,
   course) so they join the graph, and three.js is bundled by Vite (or import-mapped
   from `node_modules` in raw source). The orchestrator `snowglider.ts` imports them
   too and drives the game.
-- `src/boot/script-loader.ts` — the **startup driver**, and still load-bearing for
-  normal play. Its `DOMContentLoaded` handler `initializeGameScripts()` sequences
-  boot: it waits for the auth fallback (`SnowGliderFirebase.waitForAuthModule()`),
-  initializes Auth (`initializeAuthModule()`), then dynamically imports and runs the
-  `snowglider.ts` orchestrator through `window.__loadSnowGliderOrchestrator` (set by
-  `main.ts`; if the hook is missing the chain rejects rather than hanging), and
-  finally announces readiness (`window.SnowGliderGameScriptsReady` + the
-  `snowglider:game-scripts-ready` event) and pre-loads audio. Its
-  `GAME_SCRIPT_ORDER` is now **empty** (every game module loads via `main.ts`) and
-  it appends the browser-test suite only when a `?test=` parameter is present — but
-  **do not mistake it for a test-only shim**: bypass or remove it outside `?test=`
-  and the orchestrator never runs, so the game never starts.
+- `src/boot/script-loader.ts` — starts optional authentication in parallel with
+  scene preparation on `DOMContentLoaded`. After the menu paints, it calls
+  `window.__loadSnowGliderOrchestrator` to import `snowglider.ts` and awaits
+  `prepareGameForStart()`. The forest must be ready or fall back to visible
+  trees before the loader sets `window.SnowGliderGameScriptsReady` and dispatches
+  `snowglider:game-scripts-ready`. Slow sign-in does not block local play.
 - `src/ui/start-menu.ts` — owns the start/about menu handlers and forwards game
   start to `window.initializeGameWithAudio()`. Fresh profiles start on Bunny.
   Saved choices, previous Blue finishes and explicit launch links take precedence.
-  The simulation and legacy score APIs keep their Blue defaults.
-- `src/snowglider.ts` owns one mounted scene. A tier change or post-run daily
-  launch disposes it, retains the unlocked audio engines and prepares a new
-  scene in the same document. An unchanged course reuses its existing scene.
-  The explicit `?play=` URL still requires a gesture on arrival.
-- The result dialog reads the furthest downhill position, including collisions
-  that end the simulation before the next HUD update. Device progress is scoped
-  to the tier and physics version or to a daily challenge. It is independent of
-  competitive times, ghosts and leaderboards. See [Daily Mountain](DAILY_CHALLENGE.md)
-  for streak and rollover behavior.
+  The simulation and legacy score APIs keep their Blue defaults. Music loads
+  on the player's start gesture, including when a link contains `?play=`.
+- `src/ui/feedback.ts` — handles the feedback form and opens a prefilled
+  GitHub issue for the player to submit.
+
+`src/snowglider.ts` owns one mounted scene. A tier change or post-run daily
+launch disposes it, retains the unlocked audio engines and prepares a new
+scene in the same document. An unchanged course reuses its existing scene.
+
+The result dialog reads the furthest downhill position, including collisions
+that end the simulation before the next HUD update. Device progress is scoped
+to the tier and physics version or to a daily challenge. It is independent of
+competitive times, ghosts and leaderboards. See [Daily Mountain](DAILY_CHALLENGE.md)
+for streak and rollover behavior.
 
 The old fixed chain (`mountains → trees → … → snowglider`) is **obsolete**:
 modules resolve each other through ES imports (e.g. `camera.ts` imports
@@ -113,8 +111,8 @@ only when a `?test=` parameter is present (see [`tests/README.md`](../tests/READ
 
 ## 3. Module exports & the global surface
 
-Each game module `export`s a single top-level symbol that other modules `import`
-by name. The per-module `window.*` namespace bridges that used to link them were
+Game modules import named exports from each other. The per-module
+`window.*` namespace bridges that used to link them were
 **removed in the TypeScript migration** (#84) — `camera.ts` does
 `import { Mountains } from './mountains.js'`, not `window.Mountains`. The exports:
 
@@ -136,11 +134,11 @@ by name. The per-module `window.*` namespace bridges that used to link them were
 | `Controls` | `controls.ts` | object + fns | Keyboard + touch input → shared `controls` state |
 | `AvalancheSystem` | `avalanche.ts` | `class` | Instanced snow-boulder physics & burial |
 | `SnowTrails` | `snowtracks.ts` | `class` | Two continuous, terrain-following grooves share one indexed mesh. They fade over four seconds and respect reduced motion. `SnowDepthField` keeps the longer-lasting packed snow (#246). Both are visual only. |
-| `SnowDepthField` | `mountains/snow-depth.ts` | `class` | Persistent snow-depth grid (#246, visual-only v1): a `[0..1]` per-cell depth field the skis compact and fresh snow refills, giving the slope *memory*. PR 1 is pure dependency-free logic (Node-tested, zero `Math.random`); later PRs drive it from the ski-track cadence and sample it into the terrain material. **Zero physics meaning** — never touches `pos`/`velocity`/`heightMap`/friction |
+| `SnowDepthField` | `mountains/snow-depth.ts` | `class` | Skis compact the snow and fresh snowfall refills it (#246). The terrain shader samples this grid. Height, friction and other gameplay state stay unchanged. |
 | `SnowmanDebris` | `debris.ts` | `class` | Crash-shatter wipeout: owned snow-ball fragments + puff, own settle loop, terrain-aware, disposable (#53) |
 | `EffectsModule` | `effects.ts` | IIFE | Avalanche warning UI + camera FOV/shake |
 | `IntroModule` | `intro.ts` | IIFE | Cinematic "fly over the mountain" intro at game start (issue #51) |
-| `CourseModule` | `course.ts` | IIFE | Gates, split timing, ghost racing, result screen |
+| `CourseModule` | `course.ts` | IIFE | Gates, splits, stored trajectories and result screen. `GHOST_VISIBLE = false` hides the ghost and live delta. |
 | `AuthModule` | `auth.ts` | ES module | Multi-provider Firebase auth (Google/GitHub/Apple/anonymous), user UI, Firestore lifecycle (also `window.AuthModule`) |
 | `ScoresModule` | `scores.ts` | ES module | Best-time recording, leaderboard, Firestore writes (also `window.ScoresModule`) |
 
@@ -163,8 +161,7 @@ The migration kept a small, deliberate global surface:
 
 > The touch/keyboard handlers in `controls.ts` and the browser tests still key off
 > these symbols (e.g. `window.toggleCameraView`, `window.resetSnowman`). Preserve
-> them until those callers are migrated — this is what the Refactoring Roadmap's
-> R2/R3 stages are gated on.
+> them until those callers are migrated.
 
 ---
 
@@ -181,9 +178,10 @@ which is what keeps physics testable and terrain swappable:
   these arrays are the collision source of truth for rendered obstacles.
 - **Terrain into avalanche.** `avalanche.setTerrainFunction(getTerrainHeight)` —
   without it boulders fall to `y = 0` instead of following the slope.
-- **Course init.** `CourseModule.init({ scene, getTerrainHeight, createSnowman })`;
-  per frame `CourseModule.update(pos, elapsed, snowman)`; on finish
-  `CourseModule.onFinish(elapsed, previousBest)`.
+- **Course init.** `CourseModule.init({ scene, getTerrainHeight, createSnowman })`.
+  Each fixed step calls `CourseModule.update(pos, simTime, snowman)`.
+  The result overlay calls `CourseModule.onFinish` with the finish time,
+  previous best, timing eligibility and optional daily result.
 - **Effects.** `EffectsModule.updateAvalanche(active, distance)` and
   `EffectsModule.tickCamera(camera, dt, speed)` — the loop applies the returned
   shake offset for the render, then reverts it.
@@ -196,7 +194,7 @@ and a mocked `THREE`.
 
 ---
 
-## 5. The game loop (`snowglider.ts`)
+## 5. The game loop (`game/main-loop.ts`)
 
 `snowglider.ts` owns the Three.js `scene`, `renderer`, `camera`/`cameraManager`,
 the shared mutable run state (now a typed `GameState` + the `Physics`
@@ -228,43 +226,49 @@ real `WEBGL_lose_context` extension exercise this contract.
 
 **Fixed-timestep loop.** `animate(time)` runs a fixed-timestep accumulator: physics
 advances **only** in `FIXED_DT = 1/60` s steps (the rate `physics_invariant_harness.js`
-pins), while cosmetics run once per render frame. This makes the live game frame-rate
-independent — terminal speed and trajectory no longer scale with FPS, and the per-step
-displacement is `v/60`, so a single step can never exceed the tree collision radius
-(2.5) and tunnel through (the #209 bug class; see `diagnostics.ts`). `MAX_SUBSTEPS = 8`
-is the spiral-of-death guard (~133 ms ceiling): below ≈8 FPS the game slows down rather
-than tunnelling — the same ceiling the old `Math.min(delta, 0.1)` clamp imposed.
+pins), while cosmetics run once per render frame. The loop caps catch-up at
+`MAX_SUBSTEPS = 8` (~133 ms) so slow frames cannot enlarge a collision step.
+Only simulated steps advance the race clock. More than 250 ms of cumulative
+dropped time disqualifies the run from ranking. A hidden-tab pause freezes
+the simulation and timer together and does not add to that budget.
 
 Per-frame order in `animate(time)`:
 
 ```
-frameDelta = min((time - lastTime)/1000, MAX_SUBSTEPS*FIXED_DT)   // ceiling
+rawDelta = (time - lastTime)/1000
+frameDelta = min(rawDelta, MAX_SUBSTEPS*FIXED_DT)
+account for dropped time before any step can finish the run
+avalanche.updateCosmetics(frameDelta)            // powder only
 accumulator += frameDelta
-avalanche.trigger/update(frameDelta)             // advance boulders BEFORE the substeps so the
-                                                  //   per-frame burial check (below) sees this frame's positions
 while accumulator >= FIXED_DT && substeps < MAX_SUBSTEPS && gameActive:   // FIXED SUBSTEPS
-    stepFixed(FIXED_DT):
-        Physics.stepPlayer(...)                  // input + physics → pos/velocity (+ in-kernel collision/finish)
-        CourseModule.update(pos, elapsed, ...)   // splits, progress HUD, ghost (outcome-gating)
+    stepFixed(FIXED_DT, stepEndMs):
+        check avalanche trigger and call avalanche.updatePhysics(FIXED_DT)
+        advance simTime and publish state.simElapsed
+        Physics.stepPlayer(...)                  // sampled input, movement, collision or finish
+        CourseModule.update(pos, simTime, ...)   // splits, progress and trajectory
+        if still active: resolve burial/dodge, then check for a passed slide and re-arm
     aggregate frame events (justLanded / tookOff / landingQuality)   // §5: don't drop a mid-frame landing
     track maxSubstepStep                         // the collision-time step (= v/60)
     accumulator -= FIXED_DT
+if the run ended: return                         // keep the last frame behind the dialog
 alpha = accumulator / FIXED_DT                    // 0..1 leftover for render interpolation
                                                   // --- once per RENDER frame (cosmetic) ---
 advanceWeather(frameDelta)                       // one wind sample, forest, falling snow and scenery
 renderObservers(frameDelta, latestResult, events)   // HUD stats, Flex.update, Expression.update, Sfx jump/land
-Diag.record(frameDelta, …, step=maxSubstepStep)  // telemetry: REAL frame dt (FPS/clamped) + substep step (tunnelRisk)
+recordDiag(rawDelta, result, maxSubstepStep)     // uncapped duration on positive intervals with a result
 TreeShed.update(frameDelta, pos, trees, scene)   // gust fronts shed laden trees (puffs + load writes) → Sfx.treeShed per event
+snowman.position = lerp(prevState, curState, alpha)
 snowTrails.update(frameDelta, snowman, isInAir)  // read the visible ski bases and shade fresh tracks
+snowDepth.update(...)                            // pack and refill persistent snow
 Sky.update(frameDelta)                           // golden-hour↔midday sun cycle
-avalanche.checkBurial(...)                       // burial = game over — once per frame, BEFORE hasPassed (runs on no-step frames too)
-avalanche.hasPassed/reset                        // + EffectsModule.updateAvalanche + Sfx.setAvalanche
-Snow.updateSnowSplash(...)  (position restored after, so particles can't move player)
-snowman.position = lerp(prevState, curState, alpha)      // render at interpolated pos (anti-alias non-60 panels)
-updateCamera()                                   // cameraManager follows the interpolated snowman
+EffectsModule.updateAvalanche(...) + Sfx.setAvalanche(...)  // proximity warnings only
+Snow.updateSnowSplash(...)
+aim sunlight and adjust shadow bias
+updateCamera(frameDelta)                         // cameraManager follows the interpolated snowman
 updateWindAudio(latestResult)                     // apparent airflow, camera-relative wind/forest stereo
 updateTimerDisplay()
 shake = EffectsModule.tickCamera(camera, frameDelta, speed)   // FOV + shake offset
+renderQuality.sample(rawDelta, ...)
 renderer.render(scene, camera)
 camera.position -= shake                          // revert so smoothing stays clean
 snowman.position = curState                       // restore authoritative physics pos
@@ -293,15 +297,6 @@ six modes/four tiers, entry/reentry, diagonal ridges, bounded fallback, and RNG.
 > behavior) that the browser suites drive directly; the live loop runs `stepFixed`
 > per substep instead.
 
-```
- input (Controls) ─┐
- terrain fns ──────┤→ stepFixed (×N @1/60) ─→ pos/velocity ─┬─→ Course (timing/ghost)
-                   │                                         ├─→ Avalanche burial (game over, per render frame)
-                   │  (per render frame, interpolated by α)  ├─→ Effects (warning + shake)
-                   │                                         └─→ Camera ─→ render ─→ revert shake
- showGameOver(reason) ─→ Course.onFinish ─→ Scores.recordScore ─→ (localStorage + Firestore)
-```
-
 > **Coordinator split (Stages R2/R3) — complete.**
 > `snowglider.ts` was thinned into `src/game/*` (scene / loop / lifecycle) and
 > `src/ui/*` (HUD, overlays), and `snowman.ts` into `src/snowman/*`. Mechanical,
@@ -325,7 +320,7 @@ six modes/four tiers, entry/reentry, diagonal ridges, bounded fallback, and RNG.
 > code calls `startLoop()` to seed+kick the loop), and
 > **`src/game/lifecycle.ts`** (`createLifecycle(deps)` returns `resetSnowman` /
 > `restartGame` / `toggleCameraView` + `initLifecycleUI()`, which wires the reset /
-> camera-toggle / restart DOM controls). The coordinator calls `setupScene()` once,
+> camera-toggle / restart DOM controls). The coordinator calls `setupScene()` once per mount,
 > destructures the handles the loop/lifecycle/proxies use, builds the loop and
 > lifecycle, and passes run state + overlay DOM nodes into the modules as parameters
 > rather than letting them reach back into its bindings.
@@ -338,7 +333,7 @@ six modes/four tiers, entry/reentry, diagonal ridges, bounded fallback, and RNG.
 > the sun direction). The sun *direction* comes from the cycle via the new
 > `Sky.getSunDirection()` / `Sky.getSunDistance()` getters. See `SNOW_RENDERING.md`.
 >
-> After R2, `snowglider.ts` is a ~380-line coordinator: imports + `setupScene()` /
+> After R2, `snowglider.ts` coordinates the imports and `setupScene()` /
 > `createMainLoop()` / `createLifecycle()` wiring, the eager `Snowman.addTestHooks`
 > calls, `window.initializeGameWithAudio`, `publishGameGlobals()`, and the test-mode
 > auto-start. (The dead local `addTestHooks` shim was deleted — the real browser hooks
@@ -406,11 +401,13 @@ and the `PHYSICS.md` discipline, not the compiler:
 
 ## 6. Input
 
-`Controls` (`controls.ts`) writes a shared `controls` state object
-(`left/right/up/down/jump`) from both keyboard (Arrows/WASD, Space, `V`) and touch
-(screen quadrants), using `{ passive: false }` handlers. Physics reads only that
-state, so keyboard and touch are interchangeable. Button touch handlers wire
-`resetSnowman`, `toggleCameraView`, and `restartGame` via the `window.*` exports.
+`Controls` (`controls.ts`) tracks each physical key and touch separately. A
+direction or jump stays held while any input owns it. The UI sees the latest
+state immediately. Each physics step calls `Controls.sampleControls(stepEndMs)`
+to read timestamped changes, preserving even a jump tap between paints.
+Reset and camera touch handlers call `window.resetSnowman` and
+`window.toggleCameraView`. Restart uses the native click in `game/lifecycle.ts`
+so a tap can activate audio.
 The full input → effect → technique map (keyboard + touch) is consolidated in
 [`CONTROLS.md`](CONTROLS.md).
 
@@ -439,7 +436,10 @@ Three runtime modes, auto-detected:
 |------|---------|------|-----------|--------|
 | **File** | `file://` | mock (Local Mode banner) | no | `src/boot/local-auth.js` |
 | **Local dev** | `localhost`/`127.0.0.1` | real | disabled (avoids 400s) | `auth.ts` / `scores.ts` |
-| **Production** | GitHub Pages (https) | real | enabled | `auth.ts` / `scores.ts` |
+| **Remote** | Other HTTP(S) hosts, including GitHub Pages and LAN previews | real | enabled if Auth initializes | `auth.ts` / `scores.ts` |
+
+Only `snowglider.ai` and `www.snowglider.ai` initialize gameplay Analytics.
+That restriction does not disable Firestore on other remote hosts.
 
 > The **File** row is now only the auth/score fallback: the game's ES-module
 > graph won't load from `file://`, so you serve the game through Vite
@@ -452,9 +452,10 @@ The HUD's simulation time and air points remain visible when Stats is collapsed.
 The result, save operation, analytics and share text use one completed-run snapshot.
 Practice worlds and timing-compromised runs do not submit competitive scores.
 
-`recordScore(time, tier)` records finish analytics once and delegates to
-`saveScore(time, tier)`. The latter saves local progress and attempts account sync;
-manual retries and post-finish sign-in use it without duplicating completion events.
+The result overlay calls `endRunTelemetry` before saving. This counts a finish
+once even if storage or sign-in fails. For eligible times, `recordScore(time, tier)`
+can also report a new account best. Both it and the explicit claim/retry path
+(`saveScore`) validate the result and call `persistScore` in `scores.ts`.
 A UID/tier pending marker is written **before** network work. Both the private
 account best and its public leaderboard mirror must be server-confirmed before
 the result says saved. Cached/pending snapshots cannot establish confirmation;
@@ -465,8 +466,8 @@ deadline returns a queued state while the SDK operation can finish later.
 **Persistence and retrieval.** Namespace helpers in `difficulty.ts` include the
 level and current physics version. `users/{uid}` holds one current-version best
 field per tier; each tier's versioned leaderboard holds one document per UID.
-Historical versions remain separate. Local device bests/splits/ghosts remain
-usable without sign-in. Additional UID-owned best records carry UID, canonical
+Historical versions remain separate. The device stores bests, splits and
+trajectories without sign-in. Additional UID-owned best records carry UID, canonical
 seed, time and physics version and are the only source for automatic backfill.
 On sign-in and reconnect, `auth.ts` restores validated account bests from the user
 document without overwriting device bests. Views refresh through

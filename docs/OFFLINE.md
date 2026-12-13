@@ -11,11 +11,13 @@ real-device checklist that the CI can't run.
 2. The app becomes installable on mobile and desktop (manifest + icons + install chip).
 3. After install / first successful load, the game launches in airplane mode.
 4. Core gameplay works offline: terrain, physics, trees/rocks, snowman, touch + keyboard
-   controls, camera, timer, local best time, splits, ghost racing.
+   controls, camera, timer, local best time and splits. The game records ghost
+   samples, but visible playback is disabled.
 5. Online-only features degrade clearly: Firebase login, the global leaderboard, GitHub
    feedback, and analytics are unavailable and say so.
-6. Local results sync later, only when the player is back online **and** signed in with a
-   real (non-anonymous) account.
+6. A queued ranked save retries when the same player reconnects and signs in.
+   Guest and device bests stay local. A guest can explicitly claim the completed
+   run from the recap. Daily Mountain records stay on the device.
 
 We do **not** promise: an offline global leaderboard, offline login, or direct
 `file://` play.
@@ -52,7 +54,8 @@ devtools. `?no-sw=1` loads once without registering the worker.
 - **Production-build E2E:** `npm run test:pwa` builds `dist/` and drives the **real**
   service worker under `vite preview` with Playwright (`tests/e2e/pwa-offline.spec.ts`):
   offline launch after one online load, `?test=` never registers the SW, and the
-  `?sw=reset` hatch clears caches. Runs in CI as the non-deploy-gating `pwa` job.
+  `?sw=reset` hatch clears caches. CI runs `npm run test:pwa:built`
+  against the artifact from `test`. The `pwa` job must pass before rules and Pages deploy.
 
 The service worker registers under real browsers but **self-gates off `?test=`**, so the
 deployed Puppeteer/`?test=` suites keep their network path. The dev-server Playwright e2e
@@ -68,7 +71,7 @@ Run this before relying on offline in production.
 - [ ] Launch the installed app (standalone, no Safari chrome).
 - [ ] Start a run; enable audio after the start gesture.
 - [ ] Airplane mode → relaunch the installed app → start a game again.
-- [ ] Confirm local best / splits / ghost persist; leaderboard shows the offline copy.
+- [ ] Confirm local best and splits persist. Check the offline leaderboard message.
 - [ ] Note: iOS routes Web Audio through the hardware silent switch — verify with the
       switch off.
 
@@ -87,5 +90,6 @@ Run this before relying on offline in production.
 ### Sync honesty (any platform)
 - [ ] Signed in (real provider), go offline, finish a ranked run → result says it saved
       locally and will sync. Reconnect → the best syncs to the global leaderboard.
-- [ ] As an anonymous guest, a run stays local-only (never hits the global board) until
-      upgrading to a real provider.
+- [ ] As a guest, finish a run, then sign in separately. Confirm the device best
+      stays local. Repeat using the explicit sign-in and save action on the recap
+      and confirm only that eligible result is claimed by the account.
