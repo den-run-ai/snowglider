@@ -846,6 +846,15 @@ function ezDetailForPlacement(x: number, z: number): EzDetail {
   return Math.abs(x - activeLaneX(z)) > EZ_LOD_FAR_DISTANCE ? 'far' : 'near';
 }
 
+/** The firs nearest a winding run stand against light snow. Fade the extra
+ * contrast across the shoulder, before the background turns to dark rock.
+ * Straight runs have no banked channel and keep their original palette. */
+export function treeShoulderWeight(x: number, z: number): number {
+  const line = getActiveCourseLine();
+  if (!line) return 0;
+  return 1 - THREE.MathUtils.smoothstep(Math.abs(x - line.laneX(z)), 6, 11);
+}
+
 /** One tree slot for the async EZ build: its placement matrix + palette-driving hash.
  *  `index` is the tree's position in the treePositions/collision order — the key the
  *  tree-load registry (and the shed system reading it) addresses trees by. */
@@ -1214,6 +1223,7 @@ function buildEzForest(scene: THREE.Scene, placements: EzPlacement[], archetypes
   const sets = getEzMaterialSets(archetypes);
   const trunkPalette = getTrunkColors();
   const leafTints = getEzLeafTints();
+  const tint = new THREE.Color();
 
   // Bucket placements per archetype: the species comes from a spatial hash (stable
   // stands), the detail level from the corridor-distance LOD split. When the
@@ -1289,8 +1299,11 @@ function buildEzForest(scene: THREE.Scene, placements: EzPlacement[], archetypes
       branches.setMatrixAt(j, fullMat);
       leaves.setMatrixAt(j, fullMat);
       const h = hashPlacement(p.x, p.z, 2);
-      branches.setColorAt(j, trunkPalette[h % TRUNK_WEATHERED_START]!);
-      leaves.setColorAt(j, leafTints[(h >>> 4) % leafTints.length]!);
+      // Keep the dark bark and evergreen silhouette legible below the frost.
+      // The shader still lays the same white highlights over these base tints.
+      const shoulder = treeShoulderWeight(p.x, p.z);
+      branches.setColorAt(j, tint.copy(trunkPalette[h % TRUNK_WEATHERED_START]!).multiplyScalar(1 - 0.30 * shoulder));
+      leaves.setColorAt(j, tint.copy(leafTints[(h >>> 4) % leafTints.length]!).multiplyScalar(1 - 0.23 * shoulder));
       // Base snow load: deterministic from the same hash that sizes the snow below,
       // registered so the shed system can retune this tree at runtime.
       const load = ezLoadFromHash(h);
