@@ -159,6 +159,8 @@ export function createLifecycle(deps: LifecycleDeps) {
     // Reset course (gates/splits/ghost) and effects (avalanche UI, FOV, shake) for the new run
     if (CourseModule) CourseModule.reset();
     if (EffectsModule) EffectsModule.reset();
+    // A same-level replay reuses the document and may receive no resize event.
+    Controls.updateTouchRegions();
     announceGameStatus(`${getDifficultyConfig(state.difficulty).label} run started.`);
   }
 

@@ -26,12 +26,6 @@ const { window } = dom;
 const g = /** @type {any} */ (globalThis);
 g.window = window;
 g.document = window.document;
-// controls.ts references these bare (globalThis): the game-over observer and the
-// `new Event('resize')` that toggleTouchControls dispatches. (Node 22+ already
-// provides a built-in global `navigator`, which isMobileDevice never reaches because
-// window.orientation short-circuits it.)
-g.MutationObserver = window.MutationObserver;
-g.Event = window.Event;
 // Mark the environment "mobile" so setupTouchControls enables the visual controls and
 // the reset/camera/restart button touch handlers.
 /** @type {any} */ (window).orientation = 0;
@@ -670,6 +664,10 @@ async function main() {
   // jsdom validates that an addEventListener signal is its OWN realm's AbortSignal, so
   // use window.AbortController (in a real browser the global IS the window's — no mismatch).
   const ac = new window.AbortController();
+  // Browser toolbars can resize only the visual viewport. This listener belongs
+  // to the new setup, so we can check both active input and cleanup on remount.
+  const viewport = Object.assign(new window.EventTarget(), { scale: 1, width: W, height: H });
+  Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
   const seen = [];
   const realDocAdd = document.addEventListener;
   const realWinAdd = window.addEventListener;
@@ -686,6 +684,20 @@ async function main() {
     withSignal.includes('keydown') && withSignal.includes('keyup'));
   check('setupControls(signal) threads the signal into the resize + touch listeners',
     withSignal.includes('resize') && withSignal.includes('touchstart'));
+  viewport.width = 428;
+  viewport.height = 600;
+  viewport.dispatchEvent(new window.Event('resize'));
+  const brake = /** @type {HTMLElement} */ (document.querySelector('.touch-down'));
+  const brakePoint = {
+    identifier: 95,
+    clientX: parseFloat(brake.style.left) + parseFloat(brake.style.width) / 2,
+    clientY: parseFloat(brake.style.top) + parseFloat(brake.style.height) / 2,
+  };
+  check('visual-only resize moves the brake above Camera without a window resize',
+    brakePoint.clientX === 214 && brakePoint.clientY < 480);
+  dispatchTouch('touchstart', document, [brakePoint]);
+  check('the resized brake marker brakes instead of jumping', controls.down && !controls.jump);
+  dispatchTouch('touchend', document, [brakePoint]);
   check('an aborted signal removes the keyboard handler (no state mutation after abort)',
     (() => {
       // Verify removal end-to-end on an ISOLATED handler set: a fresh keydown handler
@@ -703,6 +715,11 @@ async function main() {
   // handler): with the keyboard-held ledger (PR #404) an unreleased key would
   // otherwise keep its control asserted through the touch tests below.
   keyup('ArrowLeft');
+
+  viewport.height = H;
+  viewport.dispatchEvent(new window.Event('resize'));
+  check('visual viewport resize after abort leaves the old controls alone', document.querySelector('.touch-down') === brake);
+  Reflect.deleteProperty(window, 'visualViewport');
 
   // --- debug touch zones (?debugTouchZones=1) ---
   // Re-run setup under the debug flag (with the affordance opt-out alongside, which
