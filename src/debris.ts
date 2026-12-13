@@ -77,6 +77,7 @@ export class SnowmanDebris {
   private _active = false;
   private rafId: number | null = null;
   private settleTime = 0;
+  private render?: ShatterOptions['render'];
   private contact = new THREE.Vector3();
 
   /** True while the burst is still settling. */
@@ -85,10 +86,16 @@ export class SnowmanDebris {
   /** Inject the terrain sampler so fragments rest on the slope (not at y=0). */
   setTerrainFunction(fn: TerrainFn): void { this.getTerrainHeight = fn; }
 
+  /** Resizing clears WebGL. Once the animation stops there is no next frame. */
+  repaintStill(): void {
+    if (!this.active) this.render?.(this.settleTime);
+  }
+
   /** Return a preview only when there is an actual animation to wait for. */
   shatter(scene: THREE.Scene, snowman: THREE.Object3D, velocity: PlanarVelocityLike,
     opts: ShatterOptions = {}): Promise<void> | undefined {
     this.reset();
+    this.render = opts.render;
     this.snowman = snowman;
     this._active = true;
     snowman.visible = false;
@@ -100,9 +107,9 @@ export class SnowmanDebris {
         // One still instead of delaying replay or animating behind the dialog.
         for (let i = 0; i < 30; i++) this.update(STEP);
         this._active = false;
-        opts.render?.(this.settleTime);
+        this.repaintStill();
       } else if (typeof requestAnimationFrame === 'function') {
-        return this.startLoop(opts.render);
+        return this.startLoop();
       }
     } catch (error) {
       this.reset();
@@ -170,7 +177,7 @@ export class SnowmanDebris {
     }
   }
 
-  private startLoop(render?: ShatterOptions['render']): Promise<void> {
+  private startLoop(): Promise<void> {
     return new Promise(resolve => {
       let last: number | undefined;
       const tick = (now: number) => {
@@ -180,7 +187,7 @@ export class SnowmanDebris {
         last = now;
         try {
           this.update(dt);
-          render?.(this.settleTime);
+          this.render?.(this.settleTime);
           if (this.settleTime >= PREVIEW_SECONDS) resolve();
           this.rafId = this.active ? requestAnimationFrame(tick) : null;
         } catch (error) {
@@ -244,6 +251,7 @@ export class SnowmanDebris {
   reset(): void {
     if (this.rafId != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.rafId);
     this.rafId = null;
+    this.render = undefined;
     for (const f of this.fragments) f.mesh.removeFromParent();
     this.fragments = [];
     this.powder?.dispose();

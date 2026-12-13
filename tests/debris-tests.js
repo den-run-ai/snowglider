@@ -106,6 +106,9 @@ async function main() {
     const headShot = createCrashCamera(camera, snowman.position, { x: 0, z: -35 }, true)(0.6);
     check('first-person cutaway stays outside the body and leaves the game camera untouched',
       headShot.position.z > -35 && camera.position.z === -48 && camera.fov === 75);
+    camera.aspect = 667 / 375;
+    check('repainting a portrait shot after rotation uses landscape framing',
+      frame(0.6).aspect === camera.aspect);
     debris.reset();
     check('teardown leaves only original, unmodified skier meshes',
       scene.children.length === 1 && originals.every(o => o.parent && snowman.getObjectById(o.id) === o));
@@ -150,7 +153,12 @@ async function main() {
         { reducedMotion: true, render: t => frames.push(t) });
       check('reduced motion renders one still with no wait and no loop',
         !reduced && frames.length === 14 && !debris.active && queue.size === 0);
+      debris.repaintStill();
+      check('resize repaints the same still without starting a loop',
+        frames.length === 15 && frames.at(-1) === frames.at(-2) && queue.size === 0);
       debris.reset();
+      debris.repaintStill();
+      check('resize after restart cannot repaint the old crash', frames.length === 15);
     } finally {
       globalThis.requestAnimationFrame = prevRequest;
       globalThis.cancelAnimationFrame = prevCancel;

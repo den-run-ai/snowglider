@@ -185,22 +185,24 @@ function mountGame(requestedTier?: Difficulty): void {
     const allowDebris = !automated || !!(window.testHooks && window.testHooks.debrisEnabled);
     if (!allowDebris) return;
     const reduced = prefersReducedMotion();
-    const shot = reduced ? null : createCrashCamera(camera, snowman.position, velocity, cameraManager.mode === 'firstPerson');
-    let impactCamera = shot?.(0) ?? camera;
+    // Reduced motion uses the same cutaway, rendered just once.
+    const shot = createCrashCamera(camera, snowman.position, velocity, cameraManager.mode === 'firstPerson');
+    let impactCamera = shot(0);
     let clip: ReturnType<typeof createCrashClip> = undefined;
     const preview = debris.shatter(scene, snowman, velocity, {
       reducedMotion: reduced,
       render: seconds => {
-        impactCamera = shot?.(seconds) ?? camera;
+        impactCamera = shot(seconds);
         renderer.render(scene, impactCamera);
         clip?.frame(!debris.active);
+        if (!debris.active) clip = undefined; // resizes repaint only the still
       },
     });
-    // The recap waits for rendered motion regardless of codec availability.
-    if (!preview) return;
-    clip = createCrashClip(renderer.domElement, shareUrl);
     // A later PNG capture must not redraw from the live first-person camera.
     const getCapture = () => ({ renderer, scene, camera: impactCamera });
+    if (!preview) return { getCapture };
+    // The recap waits for rendered motion regardless of codec availability.
+    clip = createCrashClip(renderer.domElement, shareUrl);
     return { preview, getCapture, ...(clip ? { clip } : {}) };
   }
 
