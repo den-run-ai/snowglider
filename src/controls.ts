@@ -13,6 +13,7 @@
 // no-op — every edit is type-only/erasable, so esbuild (Vite) and Node's native
 // type-stripping both run it exactly as before.
 
+import { playSurfaceSize } from './ui/play-surface.js';
 import { isTestModeSearch } from './test-mode.js';
 
 /** A rectangular on-screen touch zone (CSS pixels). */
@@ -110,6 +111,15 @@ const TICK_EPSILON_MS = 1e-6;
 function syncInputHistory(): void {
   pendingInputs.length = 0;
   sampledControls = { ...gameControls };
+}
+
+// A canceled jump must not launch on the next tick. Clear only the final
+// unsampled hold, preserving earlier taps and any steering changes during it.
+function cancelPendingJump(): void {
+  let start = pendingInputs.length;
+  while (start > 0 && pendingInputs[start - 1]!.state.jump) start--;
+  if (start === 0 && sampledControls.jump) return; // already sampled, record a normal release
+  for (let i = start; i < pendingInputs.length; i++) pendingInputs[i]!.state.jump = false;
 }
 
 function recordInput(event: Event): void {
@@ -407,6 +417,15 @@ function setupTouchControls(signal?: AbortSignal) {
   window.addEventListener('resize', updateTouchRegions, opts);
   window.visualViewport?.addEventListener('resize', updateTouchRegions, opts);
 
+  // Guest upgrade and account changes move Stats without a viewport resize.
+  // Observe its sibling, never the pads we redraw or the ticking score.
+  const account = document.getElementById('authContainer');
+  if (account && isTouchCapableDevice() && typeof ResizeObserver !== 'undefined' && !signal?.aborted) {
+    const observer = new ResizeObserver(updateTouchRegions);
+    observer.observe(account);
+    signal?.addEventListener('abort', () => observer.disconnect(), { once: true });
+  }
+
   // Touches that begin inside a scrollable UI panel (the Controls / Ski Techniques
   // guides, Game Stats, onboarding, feedback, or the finish/game-over result overlay)
   // go to the browser so the panel can scroll natively. The document-level handlers
@@ -549,9 +568,12 @@ function setupTouchControls(signal?: AbortSignal) {
       delete touchState.touches[touch.identifier];
       delete touchState.owners[touch.identifier];
     }
+    const wasJumpHeld = gameControls.jump;
     applyTouchOwnership();
-    if (event.type === 'touchcancel') syncInputHistory();
-    else recordInput(event);
+    // A browser can cancel just one finger. Only cancel a pending jump
+    // when this event removed its last owner. Blur and reset clear all input.
+    if (event.type === 'touchcancel' && wasJumpHeld && !gameControls.jump) cancelPendingJump();
+    recordInput(event);
     repaintVisualControls();
   };
 
@@ -566,12 +588,7 @@ function setupTouchControls(signal?: AbortSignal) {
  * reporting the fullscreen innerHeight after the toolbars return on replay.
  * Use one set of CSS pixels for both hit testing and the visible pads. */
 function updateTouchRegions(): void {
-  const surface = document.getElementById('gameCanvas');
-  const viewport = window.visualViewport;
-  // Pinch zoom pans over the layout. Keep its client-coordinate system intact.
-  const visible = viewport?.scale === 1 ? viewport : null;
-  const width = Math.min(surface?.clientWidth || window.innerWidth, visible?.width || Infinity);
-  const height = Math.min(surface?.clientHeight || window.innerHeight, visible?.height || Infinity);
+  const { width, height } = playSurfaceSize();
   const padSize = Math.max(44, Math.min(58, width / 6, height / 7));
   const half = padSize / 2;
   const narrow = width < 480;

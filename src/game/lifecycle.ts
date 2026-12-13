@@ -41,6 +41,7 @@ export interface LifecycleDeps extends
   // button (the loop keeps running), so it must reseed here or the stale pre-reset position
   // leaks into the render lerp and the first diagnostics step.
   resetLoopState: () => void;
+  resizeScene?: () => void;
   // A level change hands off to another scene instead of resetting this one.
   maybeRebuildForRunTier?: () => boolean;
   // Optional AbortSignal tying the game-lifetime DOM listeners wired in initLifecycleUI
@@ -160,6 +161,7 @@ export function createLifecycle(deps: LifecycleDeps) {
     if (CourseModule) CourseModule.reset();
     if (EffectsModule) EffectsModule.reset();
     // A same-level replay reuses the document and may receive no resize event.
+    deps.resizeScene?.();
     Controls.updateTouchRegions();
     announceGameStatus(`${getDifficultyConfig(state.difficulty).label} run started.`);
   }
@@ -179,12 +181,17 @@ export function createLifecycle(deps: LifecycleDeps) {
     // Add game-active class to body for styling
     document.body.classList.add('game-active');
 
-    // Show and reset game stats
-    const gameStatsContainer = document.getElementById('gameStatsContainer');
-    if (gameStatsContainer) {
-      const toggleBtn = document.getElementById('toggleStats');
-      if (toggleBtn) {
-        setPanelCollapsed(gameStatsContainer, toggleBtn, isCompactPanelViewport());
+    // On Replay, clear compact panels before measuring the steering surface.
+    // Pins still prevent idle folding. A mid-run Reset keeps the user's panels.
+    const compact = isCompactPanelViewport();
+    const stats = document.getElementById('gameStatsContainer');
+    const statsToggle = document.getElementById('toggleStats');
+    if (stats && statsToggle) setPanelCollapsed(stats, statsToggle, compact);
+    if (compact) {
+      for (const id of ['controlsInfo', 'cameraControls']) {
+        const panel = document.getElementById(id);
+        const toggle = panel?.querySelector<HTMLElement>('.panel-disclosure');
+        if (panel && toggle && !panel.classList.contains('collapsed')) setPanelCollapsed(panel, toggle, true);
       }
     }
 

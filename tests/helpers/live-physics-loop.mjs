@@ -47,9 +47,8 @@ export function livePhysicsLoop({ snowman, pos, velocity, treePositions, rockPos
       target: { position: { set() {} }, updateMatrixWorld() {} }, shadow: { normalBias: 0 } },
     showGameOver(reason) { if (stopOnOutcome) state.gameActive = false; showGameOver(reason); },
   }));
-  // animate's initial lastTime is zero. No performance.now() rounding may change
-  // profile step counts: start directly at timestamp zero on a reset loop.
-  loop.resetLoopState();
+  // Use the same virtual clock for reset and frames to preserve exact step counts.
+  loop.resetLoopState(false, 0);
   let timestamp = 0;
   return {
     frame(delta) {

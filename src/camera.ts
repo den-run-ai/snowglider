@@ -1112,9 +1112,9 @@ export class Camera {
     this.smoothingVectors.lastPosition.copy(this.camera.position);
   }
 
-  // Handle window resize
-  handleResize() {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
+  // Standalone callers default to the window. The game supplies its visible surface.
+  handleResize(width = window.innerWidth, height = window.innerHeight) {
+    this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
   }
 

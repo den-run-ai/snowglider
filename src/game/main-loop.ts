@@ -18,6 +18,7 @@
 // accumulator lives entirely here. See `docs/PHYSICS.md` and the §-comments below.
 
 import * as THREE from 'three';
+import { playSurfaceSize } from '../ui/play-surface.js';
 import { Controls } from '../controls.js';
 import { Snow, landingSpray } from '../snow.js';
 import { Trees } from '../trees.js';
@@ -650,10 +651,13 @@ export function createMainLoop(deps: MainLoopDeps) {
     });
   }
 
-  function animate(time: number) {
+  function animate(timestamp: number) {
     if (loopFailed) return; // a prior frame failed fatally; stay stopped until reload
     if (state.gameActive) {
       requestAnimationFrame(animate);
+      // A queued frame can predate Reset, even across a pause or resume.
+      // Keep the frame clock and input sampling on the same monotonic timeline.
+      const time = Math.max(timestamp, lastTime);
       // Paused-by-hide (run-clock.ts): the run clock is frozen while the document is
       // hidden, so physics must not advance either — a background tab whose rAF is
       // throttled (~1 fps) rather than stopped would otherwise bank up to
@@ -891,7 +895,10 @@ export function createMainLoop(deps: MainLoopDeps) {
   // keeps the loop running (no startLoop), so without this the stale pre-reset position
   // would leak into the render lerp (a visible camera/snowman jump) and into the first
   // diagnostics step (a huge maxSubstepStep false tunnel-risk sample). Idempotent.
-  function resetLoopState(keepWeather = false) {
+  function resetLoopState(keepWeather = false, frameOrigin = performance.now()) {
+    // An early Replay or in-game Reset reuses the pending animation frame.
+    // Count only time since this reset, including any genuine stall after it.
+    lastTime = frameOrigin;
     Controls.syncInputHistory();
     renderQuality?.resetTiming();
     accumulator = 0;
@@ -918,21 +925,27 @@ export function createMainLoop(deps: MainLoopDeps) {
     TreeShed.reset();
   }
 
-  // Seed the frame clock and kick the loop. Replaces the lifecycle sites' previous
-  // `lastTime = performance.now(); animate(lastTime)` so the first delta stays ~0 while
-  // `lastTime`/`accumulator` remain private to the loop. resetLoopState() clears the
-  // per-run carry-over so a restart doesn't render one stale frame from the previous run.
+  // Only a stopped loop needs a new frame chain. Render at zero delta first.
   function startLoop(keepWeather = false) {
-    lastTime = performance.now();
     resetLoopState(keepWeather);
     animate(lastTime);
   }
 
-  // --- Handle Window Resize ---
+  // Window and visualViewport can both fire for one toolbar change.
+  // Avoid clearing the canvas twice or resetting the adaptive quality policy.
+  const renderSize = new THREE.Vector2();
+  let lastPixelRatio: number | undefined;
   function handleResize() {
-    cameraManager.handleResize();
-    renderQuality?.setDevicePixelRatio(window.devicePixelRatio || 1);
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    const { width, height } = playSurfaceSize();
+    const ratio = window.devicePixelRatio || 1;
+    if (ratio !== lastPixelRatio) {
+      renderQuality?.setDevicePixelRatio(ratio);
+      lastPixelRatio = ratio;
+    }
+    renderer.getSize(renderSize);
+    if (renderSize.x === width && renderSize.y === height && camera.aspect === width / height) return;
+    cameraManager.handleResize(width, height);
+    renderer.setSize(width, height);
   }
 
   return { updateSnowman, updateCamera, advanceWeather, animate, startLoop, resetLoopState, handleResize };

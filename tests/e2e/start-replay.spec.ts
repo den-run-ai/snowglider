@@ -38,6 +38,16 @@ async function activate(control: Locator, hasTouch: boolean): Promise<void> {
   else await control.click();
 }
 
+async function deferGameScripts(page: Page): Promise<() => void> {
+  let release = () => {};
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/src\/snowglider\.(?:js|ts)(?:\?|$)/, async route => {
+    await gate;
+    await route.continue();
+  });
+  return release;
+}
+
 async function waitForRun(page: Page): Promise<void> {
   // gameActive flips before the first frame. Observe real simulation progress
   // before inspecting its start event or synthesizing a terminal result.
@@ -217,13 +227,8 @@ test.describe('start and replay audio gestures', () => {
   });
 
   test('a Start before scripts arrive completes once when they become ready', async ({ page, hasTouch }) => {
-    let release = () => {};
-    const gate = new Promise<void>(resolve => { release = resolve; });
     await collectRunEvents(page);
-    await page.route(/\/src\/snowglider\.(?:js|ts)(?:\?|$)/, async route => {
-      await gate;
-      await route.continue();
-    });
+    const release = await deferGameScripts(page);
     try {
       await page.goto('/index.html?intro=off', { waitUntil: 'domcontentloaded' });
       await activate(page.locator('#startGameButton'), hasTouch);
@@ -239,6 +244,50 @@ test.describe('start and replay audio gestures', () => {
       release();
     }
   });
+
+  for (const dialog of ['About', 'Feedback']) {
+    test(`queued Start waits for ${dialog} to close and leaves the HUD usable through replay`, async ({ page, hasTouch }) => {
+      await collectRunEvents(page);
+      await page.clock.install();
+      const release = await deferGameScripts(page);
+      const about = dialog === 'About';
+      try {
+        await page.goto('/index.html?intro=off', { waitUntil: 'domcontentloaded' });
+        await activate(page.locator('#startGameButton'), hasTouch);
+        await expect(page.locator('#startGameButton')).toBeDisabled();
+        await activate(page.locator(about ? '#aboutGameButton' : '#feedbackButton'), hasTouch);
+        const content = page.locator(about ? '#aboutGamePanel' : '#feedbackMessage');
+        await expect(content).toBeVisible();
+        release();
+        await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready', { timeout: 30_000 });
+        await expect(content).toBeFocused();
+        expect(await page.evaluate(() => (window as GameWindow).gameActive)).toBe(false);
+        expect(await runEvents(page)).toEqual([]);
+        // Advance just enough frames to play each run. A natural crash or
+        // slow software renderer must not race these focus and tap assertions.
+        await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+        await activate(page.locator(about ? '#closeAboutButton' : '#feedbackCancel'), hasTouch);
+        await page.clock.runFor(50);
+        await waitForRun(page);
+        await expect(page.locator('#gameCanvas')).toBeFocused();
+        expect((await runEvents(page)).filter(e => e.name === 'game_start')).toHaveLength(1);
+
+        await showResult(page, 'bunny');
+        await activate(page.locator('#restartButton'), hasTouch);
+        await page.clock.runFor(50);
+        await waitForRun(page);
+        const nextView = page.locator('#cameraToggleBtn');
+        const mode = await nextView.getAttribute('aria-label');
+        await activate(nextView, hasTouch);
+        await expect(nextView).not.toHaveAttribute('aria-label', mode!);
+        const priorResets = (await runEvents(page)).filter(e => e.name === 'game_reset').length;
+        await activate(page.locator('#resetBtn'), hasTouch);
+        expect((await runEvents(page)).filter(e => e.name === 'game_reset')).toHaveLength(priorResets + 1);
+      } finally {
+        release();
+      }
+    });
+  }
 
   test('the intro is not a playable start and late analytics preserves a finish despite score failures', async ({ page, hasTouch, baseURL }) => {
     await collectRunEvents(page);

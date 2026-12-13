@@ -1,5 +1,9 @@
 // DOM-only accessibility helpers. No game state, timers, or per-frame observers.
-const sessions = new Map<HTMLElement, { close: (restore: boolean) => void; refresh: () => void }>();
+const sessions = new Map<HTMLElement, {
+  close: (restore: boolean) => void;
+  refresh: () => void;
+  onResume: (() => void) | undefined;
+}>();
 const stack: HTMLElement[] = [];
 
 export function announceGameStatus(message: string): void {
@@ -12,6 +16,11 @@ export function closeOverlayFocus(root: HTMLElement, restore = true): void {
   sessions.get(root)?.close(restore);
 }
 
+/** A child dialog must restore its inert snapshot before the parent can close. */
+export function isOverlayCovered(root: HTMLElement): boolean {
+  return sessions.has(root) && stack.at(-1) !== root;
+}
+
 /** Trap focus inside a blocking surface, including explicitly allowed account UI.
  * Snapshots preserve nested dialog/disclosure inert state; closing restores it.
  * Only direct body additions are observed, so HUD/frame updates incur no work. */
@@ -20,6 +29,7 @@ export function openOverlayFocus(root: HTMLElement, options: {
   allowed?: HTMLElement[];
   onEscape?: () => void;
   onClose?: () => void;
+  onResume?: () => void;
   modal?: boolean;
 } = {}): void {
   closeOverlayFocus(root, false);
@@ -97,18 +107,20 @@ export function openOverlayFocus(root: HTMLElement, options: {
   }
   doc.addEventListener('keydown', onKey, true);
   doc.addEventListener('focusin', onFocus);
-  sessions.set(root, { refresh: () => isolate(doc.body), close(restore) {
+  sessions.set(root, { refresh: () => isolate(doc.body), onResume: options.onResume, close(restore) {
     observer?.disconnect();
     doc.removeEventListener('keydown', onKey, true);
     doc.removeEventListener('focusin', onFocus);
     options.onClose?.();
     for (const [el, wasInert] of changed) el.inert = wasInert;
     allowed.forEach((scope, index) => { scope.inert = allowedInert[index] ?? false; });
+    const wasActive = stack.at(-1) === root;
     stack.splice(stack.indexOf(root), 1);
     sessions.delete(root);
     const active = stack.at(-1);
     if (active) sessions.get(active)?.refresh();
     if (restore && previous?.isConnected && !previous.closest('[inert]')) previous.focus({ preventScroll: true });
+    if (wasActive && active && stack.at(-1) === active) sessions.get(active)?.onResume?.();
   } });
   focusFirst();
 }

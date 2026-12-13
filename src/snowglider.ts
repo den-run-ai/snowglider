@@ -42,8 +42,8 @@ import { Sky } from './sky.js';
 import { Physics } from './player-state.js';
 import { resolveActiveDifficulty, storeDifficulty, runTierNeedsRebuild, type Difficulty } from './difficulty.js';
 import { focusGameCanvas } from './ui/accessibility.js';
-import { getDailySelection, getSharedRun } from './daily-session.js';
-import { isRunTransition, runLaunchUrl } from './game/run-transition.js';
+import { getDailySelection } from './daily-session.js';
+import { isRunTransition, readRunLaunch, runLaunchUrl } from './game/run-transition.js';
 import { IntroModule, prefersReducedMotion, type IntroHandle } from './intro.js';
 import { initializeGameStats, initializeControlsToggle, updateTimerDisplay } from './ui/hud.js';
 import { readStoredBestTime, createShowGameOver } from './ui/result-overlay.js';
@@ -255,6 +255,7 @@ function mountGame(requestedTier?: Difficulty): void {
     renderQuality,
   });
   window.addEventListener('resize', handleResize, { signal: listenerAbort.signal });
+  window.visualViewport?.addEventListener('resize', handleResize, { signal: listenerAbort.signal });
 
   // --- Physics / frame-rate diagnostics (see src/diagnostics.ts) ---
   // A read-only telemetry observer the main loop feeds each frame (beside Sfx/Flex). It
@@ -328,11 +329,13 @@ function mountGame(requestedTier?: Difficulty): void {
     const tier = state.difficulty;
     if (!runTierNeedsRebuild(tier, state.builtDifficulty, Boolean(window.isTestMode))) return false;
     storeDifficulty(tier);
-    // Changing a daily level retains its date, never another level's target.
-    // A regular invitation also loses its old target on a tier change.
+    // The first level change strips a friend's target and share marker, but
+    // leaves a play intent for reload. Keep that intent current on later
+    // changes too, without adding one to ordinary runs. Daily runs keep the date.
     const selection = getDailySelection();
-    const invited = selection.kind === 'daily' || getSharedRun(state.builtDifficulty) !== null;
-    replaceScene(tier, invited ? runLaunchUrl(location.href, tier, selection) : undefined);
+    const updateUrl = selection.kind === 'daily' ||
+      (selection.kind === 'none' && readRunLaunch(location.search) !== null);
+    replaceScene(tier, updateUrl ? runLaunchUrl(location.href, tier, selection) : undefined);
     return true;
   }
 
@@ -348,6 +351,7 @@ function mountGame(requestedTier?: Difficulty): void {
     player,
     startLoop,
     resetLoopState,
+    resizeScene: handleResize,
     maybeRebuildForRunTier,
     signal: listenerAbort.signal,
   });
