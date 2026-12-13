@@ -51,6 +51,9 @@ const WIND_BASE = 0.05;          // ambient wind floor while barely moving (natu
 const WIND_SPEED_GAIN = 0.40;    // extra wind at full speed
 const WIND_FIELD_GAIN = 0.16;    // extra ambient bed at full Wind-field strength (#253 PR5)
 const CARVE_SPEED_REF = 12;      // edge swish fades out below this speed
+const EDGE_FREQUENCY = 2500;     // Hz, broad initial scrape before the skis grip
+const EDGE_Q = 0.8;
+const EDGE_RELEASE = 0.018;      // clear ground noise quickly on release or takeoff
 const AVAL_NEAR = 8;             // distance (world units) at which rumble is full
 const AVAL_FAR = 80;             // distance beyond which the slide is inaudible
 const AVAL_MAX_GAIN = 0.6;       // loudest the avalanche bed gets
@@ -163,6 +166,34 @@ export function windGainForField(speed: number, windStrength: number): number {
 export function carveGainForTechnique(technique: string, speed: number): number {
   const s = Number.isFinite(speed) ? Math.max(0, speed) : 0;
   return techniqueEdge(technique) * clamp01(s / CARVE_SPEED_REF);
+}
+
+interface EdgeCharge {
+  readonly carveCharge?: number;
+  readonly plowCharge?: number;
+}
+
+/** The existing scrape thins to a hiss as the edge sets. Only the kernel's
+ *  'carve' transition adds the final lift in pitch, at the right instant for
+ *  each difficulty. A deepening wedge instead moves more snow at a lower pitch.
+ *  No charge history here: release, air and restart can all discard it. */
+export function edgeAudioForTechnique(technique: string, speed: number, charge?: EdgeCharge) {
+  let gain = carveGainForTechnique(technique, speed);
+  let frequency = EDGE_FREQUENCY;
+  if (gain > 0 && technique === 'snowplow' && charge?.plowCharge !== undefined) {
+    const brake = clamp01(finite(charge.plowCharge));
+    gain *= 0.52 + 0.48 * brake;
+    frequency -= 950 * brake;
+  } else if (gain > 0 && (technique === 'parallel' || technique === 'carve') &&
+             charge?.carveCharge !== undefined) {
+    const grip = clamp01(finite(charge.carveCharge));
+    const locked = technique === 'carve';
+    gain *= 1 - (locked ? 0.12 : 0.22) * grip;
+    frequency += 950 * grip + (locked ? 750 : 0);
+  }
+  // Keep the bright hiss within the original noise bandwidth and gain budget.
+  const q = EDGE_Q * Math.max(1, frequency / EDGE_FREQUENCY);
+  return { gain, frequency, q };
 }
 
 /** Avalanche rumble gain (0..AVAL_MAX_GAIN). Silent when inactive; otherwise grows
@@ -338,7 +369,7 @@ export const Sfx = (function() {
 
     noiseBuffer = makeNoiseBuffer(context);
     wind = makeBed(context, noiseBuffer, master, 'lowpass', 500, 0.7, 0, true);
-    carve = makeBed(context, noiseBuffer, master, 'bandpass', 2500, 0.8, 0.79);
+    carve = makeBed(context, noiseBuffer, master, 'bandpass', EDGE_FREQUENCY, EDGE_Q, 0.79);
     avalanche = makeBed(context, noiseBuffer, master, 'lowpass', 110, 0.6, 1.67);
     howl = makeBed(context, noiseBuffer, master, 'bandpass', HOWL_FREQ_LO, HOWL_Q, 2.91, true);
     // The forest rustle: a broad, bright bandpass → the needle hiss of wind through
@@ -349,6 +380,15 @@ export const Sfx = (function() {
   function rampTo(param: AudioParam, value: number, tau = RAMP_TAU) {
     if (!ctx) return;
     param.setTargetAtTime(finite(value), ctx.currentTime, tau);
+  }
+
+  function updateEdge(speed: number, technique: string, charge?: EdgeCharge) {
+    if (!carve) return;
+    const { gain, frequency, q } = edgeAudioForTechnique(technique, speed, charge);
+    const tau = gain > 0 ? RAMP_TAU : EDGE_RELEASE;
+    rampTo(carve.gain.gain, gain, tau);
+    rampTo(carve.filter.frequency, frequency, tau);
+    rampTo(carve.filter.Q, q, tau);
   }
 
   function clearGraph() {
@@ -455,7 +495,7 @@ export const Sfx = (function() {
     // muted beds is intentional: the master is silent, and unmute gets fresh wind.
     // Wind strength defaults to zero for existing callers.
     updateSkiing: function(speed: number, technique: string, isInAir: boolean,
-                          windStrength = 0, motion?: WindAudioMotion) {
+                          windStrength = 0, motion?: WindAudioMotion, charge?: EdgeCharge) {
       if (!running || !ctx) return;
       if (wind) {
         const sound = motion ? windAudioForMotion(motion, windStrength) : null;
@@ -464,10 +504,7 @@ export const Sfx = (function() {
           (300 + clamp01(finite(speed) / SPEED_REF) * 700 + clamp01(finite(windStrength)) * 180), WIND_RAMP_TAU);
         if (wind.panner) rampTo(wind.panner.pan, sound?.pan ?? 0, WIND_RAMP_TAU);
       }
-      if (carve) {
-        const g = isInAir ? 0 : carveGainForTechnique(technique, speed);
-        rampTo(carve.gain.gain, g);
-      }
+      updateEdge(speed, isInAir ? 'air' : technique, charge);
     },
 
     // Per-frame avalanche rumble. Pass the same (active, closestDistance) the effects
@@ -542,7 +579,7 @@ export const Sfx = (function() {
       if (!ctx) { running = false; return; }
       running = false;
       if (wind) rampTo(wind.gain.gain, 0);
-      if (carve) rampTo(carve.gain.gain, 0);
+      updateEdge(0, 'glide');
       if (avalanche) rampTo(avalanche.gain.gain, 0);
       if (howl) rampTo(howl.gain.gain, 0);
       if (rustle) rampTo(rustle.gain.gain, 0);
