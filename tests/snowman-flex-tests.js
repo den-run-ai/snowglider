@@ -159,10 +159,13 @@ async function main() {
 
     // A carve drives extra tip-pressure: the shovel presses DOWN (rotation.x goes more
     // positive) relative to the glide arch — this passes through flat, so it's the SIGNED
-    // shift, not the magnitude, that grows. The margin is >> the chatter swing (~0.012).
+    // shift, not the magnitude, that grows. Too much digs the blade below
+    // the surface. Check the loaded outside ski and its unloaded partner.
     const glideTip = sm.userData.parts.rightSkiTip.rotation.x;
     for (let i = 0; i < 40; i++) Flex.update(sm, 1 / 60, { speed: 20, technique: 'carve', turnRate: 1, justLanded: false, landingForce: 0, isInAir: false });
-    check('carve presses the shovel down (tip-pressure)', sm.userData.parts.rightSkiTip.rotation.x > glideTip + 0.05);
+    const outside = sm.userData.parts.rightSkiTip.rotation.x;
+    check('outside shovel loads without overbending', outside > glideTip + 0.035 && outside < 0.015);
+    check('inside shovel releases', sm.userData.parts.leftSkiTip.rotation.x < outside - 0.012);
 
     // reset() restores ski arms exactly.
     Flex.reset(sm);

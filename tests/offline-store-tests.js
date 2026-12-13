@@ -121,8 +121,13 @@ async function main() {
   // Composite storage key: `${uid}\u0000${tier}` (the NUL separator the module uses).
   const pk = (uid, tier) => uid + '\u0000' + tier;
   ls.reset();
+  const previousQueue = JSON.stringify({
+    [pk('u1', 'black')]: { tier: 'black', time: 21, uid: 'u1', recordedAt: 1, physicsVersion: PV - 1 },
+  });
+  ls.setItem('snowgliderPendingSync', previousQueue);
   check('readPendingSync empty when absent', Object.keys(store.readPendingSync(ls)).length === 0);
   check('markPendingSync writes a valid entry', store.markPendingSync('black', 25, 'u1', { recordedAt: 111, storage: ls }) === true);
+  check('writing a new score preserves the cached client’s pending queue', ls.getItem('snowgliderPendingSync') === previousQueue);
   const p1 = store.getPendingSync('u1', 'black', ls);
   check('pending entry has tier/time/uid/recordedAt', !!p1 && p1.tier === 'black' && p1.time === 25 && p1.uid === 'u1' && p1.recordedAt === 111);
   // Version gate (Codex review PR #408): a queued score is only comparable within the
@@ -131,10 +136,10 @@ async function main() {
   // so a reconnect flush can never republish it into the current leaderboard.
   check('markPendingSync stamps the current physics version', p1.physicsVersion === PV);
   {
-    const raw = JSON.parse(ls.getItem('snowgliderPendingSync'));
+    const raw = JSON.parse(ls.getItem(store.PENDING_SYNC_KEY));
     raw[pk('vold', 'black')] = { tier: 'black', time: 21, uid: 'vold', recordedAt: 1, physicsVersion: PV - 1 };
     raw[pk('vnone', 'black')] = { tier: 'black', time: 21, uid: 'vnone', recordedAt: 1 };
-    ls.setItem('snowgliderPendingSync', JSON.stringify(raw));
+    ls.setItem(store.PENDING_SYNC_KEY, JSON.stringify(raw));
     check('an old-version pending entry is dropped on read', store.getPendingSync('vold', 'black', ls) === null);
     check('a pre-stamp legacy pending entry is dropped on read', store.getPendingSync('vnone', 'black', ls) === null);
     check('the current-version entry survives the same read', store.getPendingSync('u1', 'black', ls)?.time === 25);

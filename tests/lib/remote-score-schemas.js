@@ -2,11 +2,11 @@
 // Append-only history shared by the fast drift gate and the Firestore emulator.
 // V1/V2 never shipped versioned remote names; V3 is the first. Never replace an
 // old version: stored fields and old clients still require their original rules.
-const SHIPPED_REMOTE_VERSIONS = Object.freeze([3, 4, 5]);
+const SHIPPED_REMOTE_VERSIONS = Object.freeze([3, 4, 5, 6]);
 const TIERS = Object.freeze(/** @type {const} */ (['blue', 'bunny', 'black', 'expert']));
 
 function schemaForVersion(version) {
-  // v5 starts new records with the same shape and per-tier score bounds as v4.
+  // v5 and v6 start new records with the same shape and per-tier score bounds as v4.
   // Pin the validator family independently of the board and field namespaces.
   const validatorVersion = version >= 4 ? 4 : null;
   const fieldSuffix = version === null ? '' : `V${version}`;

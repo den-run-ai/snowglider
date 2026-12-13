@@ -120,7 +120,7 @@ test('daily level changes rebuild the intended course and clear a different leve
 test('old or malformed daily invitations cannot silently enter ranked play', async ({ page, baseURL }) => {
   await mockFirebase(page, baseURL);
   const version = `pv=${PHYSICS_VERSION}`;
-  for (const query of [dailyQuery.replace(version, 'pv=4'), dailyQuery.replace(version, 'pv=999'), `${dailyQuery}&seed=123`]) {
+  for (const query of [dailyQuery.replace(version, `pv=${PHYSICS_VERSION - 1}`), dailyQuery.replace(version, 'pv=999'), `${dailyQuery}&seed=123`]) {
     await gotoGame(page, query);
     await expect(page.locator('#startGameButton')).toBeDisabled();
     await expect(page.locator('#dailyMountain')).toContainText('unavailable');

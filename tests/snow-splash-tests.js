@@ -59,7 +59,7 @@ async function main() {
     const pos = { x: 0, z, y: getTerrainHeight(0, z) };
     applySnowmanPose(rider, {
       delta: 1 / 60, pos, velocity: downhill, isInAir: false, verticalVelocity: 0,
-      currentSpeed: 8, technique, steering: 0, getTerrainHeight
+      technique, turnLoad: 0, getTerrainHeight
     });
   };
   const spans = [];

@@ -10,12 +10,12 @@ const { JSDOM } = require('jsdom');
 
 const dist = path.resolve(__dirname, '../dist');
 const read = file => readFileSync(path.join(dist, file), 'utf8');
-const cached = '<script src="src/boot/local-auth.js"></script><script src="src/boot/firebase-bootstrap.js"></script>';
+const cached = dir => `<script src="${dir}/boot/local-auth.js"></script><script src="${dir}/boot/firebase-bootstrap.js"></script>`;
 
 async function checkShell(shell) {
-  const version = shell === 'cached' ? 4 : 5;
-  const dir = shell === 'index' ? 'scores-v5' : 'src';
-  const dom = new JSDOM(shell === 'cached' ? cached : read(shell + '.html'),
+  const version = shell === 'cached-v4' ? 4 : shell === 'cached-v5' ? 5 : 6;
+  const dir = version === 4 || shell === 'auth' ? 'src' : `scores-v${version}`;
+  const dom = new JSDOM(shell.startsWith('cached-') ? cached(dir) : read(shell + '.html'),
     { url: 'https://snowglider.ai/', runScripts: 'outside-only' });
   const win = dom.window;
   const doc = win.document;
@@ -35,7 +35,9 @@ async function checkShell(shell) {
     assert.equal(doc.querySelector('script[type="module"][src$="/auth.js"]')?.getAttribute('src'), dir + '/auth.js');
     const context = await load('run-context.js');
     const difficulty = await load('difficulty.js');
+    const store = await load('offline/offline-store.js');
     assert.equal(context.PHYSICS_VERSION, version);
+    assert.equal(store.PENDING_SYNC_KEY, version < 6 ? 'snowgliderPendingSync' : 'snowgliderPendingSync_v' + version);
     assert.equal(difficulty.leaderboardCollectionName('blue'), 'leaderboard_v' + version);
     assert.equal(difficulty.userBestTimeField('blue'), 'bestTimeV' + version);
     win.SnowGliderLocalAuth.installScoresModule();
@@ -51,10 +53,13 @@ async function checkShell(shell) {
       stamp.practice = true;
       assert.equal((await api.recordScore(24, 'blue')).status, 'invalid');
       stamp.practice = false;
-      stamp.physicsVersion = version === 4 ? 5 : 4;
-      assert.equal((await api.recordScore(23, 'blue')).status, 'invalid');
-      assert.equal(win.localStorage.getItem(key), '26');
-      assert.equal(win.localStorage.getItem('snowgliderBestTime_v' + stamp.physicsVersion), null);
+      for (const other of [4, 5, 6]) {
+        if (other === version) continue;
+        stamp.physicsVersion = other;
+        assert.equal((await api.recordScore(23, 'blue')).status, 'invalid');
+        assert.equal(win.localStorage.getItem(key), '26');
+        assert.equal(win.localStorage.getItem('snowgliderBestTime_v' + other), null);
+      }
     }
     console.log('PASS', shell, 'score shell v' + version);
   } finally { win.close(); }
@@ -66,7 +71,7 @@ if (!existsSync(path.join(dist, 'index.html'))) {
   checkShell(process.argv[2]).catch(error => { console.error(error); process.exitCode = 1; });
 } else {
   const loader = pathToFileURL(path.join(__dirname, 'loaders/register-firebase-mock.mjs')).href;
-  for (const name of ['cached', 'index', 'auth']) {
+  for (const name of ['cached-v4', 'cached-v5', 'index', 'auth']) {
     execFileSync(process.execPath, ['--import', loader, __filename, name], { stdio: 'inherit' });
   }
 }

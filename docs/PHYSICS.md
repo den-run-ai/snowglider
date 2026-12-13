@@ -141,10 +141,10 @@ they read clearly differently to drive and to watch.
 | **Tuck**  | Up, no steer or brake, grounded | 25% less base drag (`TUCK_DRAG_FACTOR = 0.75`), with `accel = 10` on `-z` (Blue). Steering, braking, releasing Up, or taking off restores the corresponding normal drag model. |
 | **Hop turn** | Jump **+** Left/Right (grounded) | A quick edge-set pivot: snaps heading ~0.4 rad toward the steer, scrubs ~18% speed, small pop; lands on a fresh edge (see §4) |
 
-**Ranked physics v5.** Geometric takeoffs on Expert (§4.3) can change race times.
-The game starts separate v5 records on all four levels to keep one physics
-version per client. Older clients retain their v4 boards. Score floors remain
-15 / 15 / 10 / 10 seconds for Bunny / Blue / Black / Expert.
+**Ranked physics v6.** Steering and flight change race times. All four
+levels have separate v6 records and Daily Mountain links. Previous clients
+retain their own boards. Score floors remain 15 / 15 / 10 / 10 seconds
+for Bunny / Blue / Black / Expert.
 
 The v4 tuck corrects an advertised low-drag stance that previously kept all of
 coasting's drag. On the actual Blue surface, three seconds of Up from spawn now
@@ -179,12 +179,12 @@ if steering != 0:
 else:
     carveCharge = max(0, carveCharge - delta * 3.0)   // releases ~2x faster than it engages
 
-// Turn RADIUS is the inverse of commitment (a carve can't be whipped tight):
-turnForce   = 24.0                                    if snowplow   // tightest, planted wedge
-            = 19.0 + (10.0 - 19.0) * carveCharge      otherwise     // 19 skid (tight) -> 10 carve (wide)
-            *= 0.85                                    if currentSpeed > 18 (no snowplow)
-left/right:  velocity.x ∓= turnForce * delta
-
+// Signed edge pressure crosses neutral on reversal and releases faster than it loads.
+rate = steering == 0 ? 30 : 17
+edge = steering + (edge - steering) * exp(-rate * delta)
+pivot = steering * edge > 0 ? 1 - carveCharge : 0
+authority = snowplow ? 24 : (0.8 + 0.4 * terrainGrip) * (10 + 9 * pivot)
+omega = edge * authority * speed / (speed² + 3²)
 skidScrub = 0  unless (steering && currentSpeed > 4):
     speedFactor2 = min(1, currentSpeed / 22)
     grip = snowplow ? 1.0 : terrainGrip
@@ -192,10 +192,17 @@ skidScrub = 0  unless (steering && currentSpeed > 4):
     skidScrub = edgeScrub + 0.008 * speedFactor2 * (1 - carveCharge)              // turn tax, faded by a carve
 ```
 
+Rotate the post-force velocity by `omega * delta`. Steering tapers over
+the final 0.5 rad before a ±1.2 rad traverse. Rotation preserves speed
+and makes the radius grow with speed. Up directs up to 45% of its push
+along travel on edge. While steering without braking, the edge reduces
+base drag by up to 45% (25% under Up) and reduces the calculated skid
+loss by up to 85%. Rapid reversals keep crossing neutral and shed speed.
+
 `technique` is classified each frame and returned for the HUD and ski pose: a steered
 turn reads as **`parallel`** (skidded) until the edge locks in, then **`carve`** once
 `carveCharge > CARVE_LOCK` (0.6). The snowplow forms a ski wedge whose depth tracks the
-brake commitment (`wedge = 0.18 + 0.32 * plowCharge` rad — a light check that opens
+brake commitment (`wedge = 0.10 + 0.14 * plowCharge` rad — a light check that opens
 into a deep "pizza") with the **tips converging and the tails splayed out**; a **carve**
 rolls the skis hard onto their edges, draws them together, and inclines the whole body
 into the turn (lean clamp raised to ~0.42 rad); a **skidded parallel** turn keeps the
@@ -271,15 +278,21 @@ turnIntensity = min(currentSpeed, 10) / 10
 velocity.x += sin(turnPhase*0.3) * (turnAmplitude*0.7) * delta * turnIntensity * dir
 ```
 
-### 3.6 Orientation & tilt
+### 3.6 Orientation and load transfer
 
-- **Heading** (`rotation.y`) eases toward `atan2(velocity.x, velocity.z)` only
-  when `currentSpeed > 0.5`, capped at `delta*3` rad/frame (~180°/s) to prevent
-  spinning, with shortest-arc wrapping at 2π.
-- **Tilt** (`rotation.x/z`) blends a slope component (`grad*0.3` from a
-  `sampleDist = 0.4` central difference) with a turn lean (`velocity.x *
-  min(0.3, speed/25)`) and a jump lean, lerped (`0.08` grounded / `0.05` airborne)
-  and clamped to `±0.25 rad` (~14°).
+Each grounded fixed step computes the signed angle between its incoming
+and outgoing horizontal velocities using cross and dot products. The bank
+signal is `clamp(atan2(meanSpeed * angle / dt, 9.81) / 0.70, -1, 1)`.
+A straight traverse, a stop and free flight have zero turn load. This
+one signal drives ski roll, inclination, hip shift, shoulders, head and
+arms. The articulated groups under the body pivot react at different rates
+while the lower ski frame continues to fit the terrain.
+
+Above 0.5 units/s, yaw follows the shortest arc toward the travel tangent
+with exponential response at 22/s and a 4 rad/s cap. A freestyle spin
+has a separate camera correction. The skis pivot about the bearing edge
+when rolled. `tests/ski-heading-tests.js` checks the world-space direction
+of the pair during linked turns and braking.
 
 ---
 
@@ -314,7 +327,12 @@ if (!isInAir && tuning.autoJump && !jump && heightDifference < -0.8 && currentSp
 // `tuning.manualJump` (true on Blue == default) gates the jump VERB per tier — this
 // branch AND the hop turn below (a hop is bound to the jump input).
 if (tuning.manualJump && jump && !isInAir && jumpCooldown <= 0 && steering == 0):
-    verticalVelocity = 10 + currentSpeed * 0.5 ; isInAir = true ; jumpCooldown = 0.5
+    tangent = clamp(gradient · horizontalVelocity, -10, 6)
+    pop = min(14.5, 10 + currentSpeed * 0.4)
+    dropPop = crossedDrop ? 7 + currentSpeed * 0.3 : 0
+    verticalVelocity = min(16, max(dropPop, tangent + pop))
+    isInAir = true
+    jumpCooldown = 0.5
     playerJump = true
 
 // Hop turn — Jump WHILE steering Left/Right (issue #48). A quick edge-set pivot:
@@ -324,48 +342,48 @@ if (tuning.manualJump && jump && !isInAir && jumpCooldown <= 0 && steering == 0)
 if (tuning.manualJump && jump && !isInAir && jumpCooldown <= 0 && steering != 0):
     theta = steering * 0.4                          // HOP_PIVOT_ANGLE (~23°), right => +x
     (velocity.x, velocity.z) = rotate(velocity, theta) * 0.82   // HOP_SPEED_KEEP (scrub ~18%)
-    verticalVelocity = 5.0                          // HOP_POP (small, < a full jump)
+    verticalVelocity = tangent + 5.0                // small hop relative to the surface
     isInAir = true ; jumpCooldown = 0.45            // HOP_COOLDOWN
     carveCharge = 0 ; lastSteerDir = steering       // re-set the edge for the new line
     playerJump = false                              // a hop is a steering move, not a graded jump
 
-// While airborne:
-airTime += delta
-verticalVelocity -= 16 * delta                 // stronger gravity than ground "pull"
-pos.y += verticalVelocity * delta
-left/right: velocity.x ∓= 5.0 * delta          // limited air control
-velocity *= (1 - 0.01)                          // low air friction
+// During flight, use only the airborne fraction dt of a crossing step.
+// Held steering trims heading by up to 0.45 rad/s, within ±1.2 rad.
+positionXZ += velocityXZ * (1 - exp(-0.05 * dt)) / 0.05
+velocityXZ *= exp(-0.05 * dt)
+pos.y += verticalVelocity * dt - airGravity * dt² / 2
+verticalVelocity -= airGravity * dt
+airTime += dt
 
-// Landing (pos.y <= terrain). The landing reads + clears playerJump (consume the
-// provenance) and branches on it (meaningful jumps #47, §3.2/§3.3):
-landingImpact = min(0.5, airTime * 0.15)
-landingForce = airTime                          // fed to camera shake (EffectsModule)
-
-if (playerJump):                                // a graded *manual*-jump landing
-    alignment = dot(velocityHeading, downhill)  // cosine vs the fall line at touchdown
-    vImpact   = |v³ · n|                        // impact into the surface — see §4.2 (JP-4)
+// Bracket first contact within the fixed step by bisection. Resolve the
+// normal and score there, then ride out the remaining fraction on the snow.
+landingAirTime = airTime
+vImpact = max(0, -dot(velocity3D, surfaceNormal))
+landingForce = vImpact
+landingImpact = min(0.5, vImpact * 0.015)
+if (playerJump or freestyleAir):
+    alignment = dot(velocityHeading, downhill)
     if   wipeout (§4.2, tuning.wipeouts only):  quality = WIPEOUT; run ends (crash path)
     elif alignment > 0.85 and vImpact < 24: quality = CLEAN  ; velocity *= (1 + min(0.06, airTime*0.04))  // boost
     elif alignment > 0.55 and vImpact <= 30: quality = OK    ;                                            // neutral
     else:                  quality = SKETCHY; velocity *= (1 - scrub)   // deeper scrub if vImpact > 30
     airScoreDelta = quality==WIPEOUT ? 0 : round(airTime*100 + (quality==CLEAN ? 50 : 0))
-else:                                           // auto-jump / hop — UNCHANGED from before
+else:                                           // ungraded auto-jump or hop
     velocity *= (1 - landingImpact)             // bleed speed on impact
 jumpCooldown = 0.3
 ```
 
-`landingForce` (seconds aloft) and `justLanded` are returned so the main loop can
-trigger a proportional camera shake on touchdown. `landingQuality` (CLEAN/OK/SKETCHY,
-null off a manual landing) and `airScoreDelta` are also returned: the loop toasts
-`✈ AIR <t>s · <grade>` via `CourseModule.flashAir(...)` and banks `airScoreDelta` into a
-per-run **air score** shown on the result screen. The score is banked from *inside* the
-kernel step (`Snowman.updateSnowman`, via an injected `bankAirScore` callback) **before**
-its synchronous finish/collision check, so a jump that lands on the same frame the player
-crosses the finish line is still counted on the result screen. **All of this is gated on
-the `playerJump` provenance flag** (set true only at a deliberate straight-jump takeoff,
-false at auto-jump/hop takeoffs, cleared on landing and in `resetSnowman`), so the
-auto-jump / hop / coasting landing path is byte-identical to before — see §6 and the
-new gating checks in the invariant harness.
+The timer and points use `landingAirTime` in seconds. The animation uses
+`landingForce`, the incoming normal speed in world units/s. The ski spring
+compresses first, followed by the body, a small rebound and a damped return.
+Both springs use the analytic response to an impulse at contact. The main
+loop forwards the contact once even when a frame spans several physics ticks.
+Shake and audio use the same impact divided by 12.
+
+Manual pops and Expert freestyle kickers receive a grade. The loop displays
+the time and grade via `CourseModule.flashAir`. The kernel banks any air score
+before a synchronous finish check, so a landing on the finish step still counts.
+Only deliberate straight jumps set `playerJump` and qualify for clears and dodges.
 
 **Scored obstacle clears (JP-2, #245 item 1).** The collision layer (§5) already
 *suppresses* tree/rock hits while airborne-clear (`isJumpingHighAboveTrees` /
@@ -468,8 +486,8 @@ and `trickName` is returned for the toast (`✈ AIR <t>s · <trick> · <grade>`)
 Trick state (and the `freestyleAir` flag) lives on `snowman.userData` with the same
 lifecycle as `playerJump`: set/reset at every freestyle takeoff (a manual pop or an
 Expert kicker), consumed at landing, cleared in `resetSnowman`.
-Because spins can't yet alter the *velocity* heading (that needs heading-relative
-velocity, #244), a spun landing is still graded by velocity-vs-fall-line alignment.
+A spin rotates the model independently of the bounded air steering. Landing
+alignment compares horizontal travel to the fall line.
 Tunables + grading live in `src/snowman/physics.ts` (exported constants +
 `gradeFreestyleTrick`), pinned by `tests/freestyle-tests.js`.
 
@@ -494,12 +512,12 @@ component *into* the landing surface —
 
 ```
 n       = normalize(-∇x, 1, -∇z)                       // surface normal at the landing point
-vImpact = |(vx, verticalVelocity, vz) · n|             // computed before verticalVelocity is zeroed
+vImpact = max(0, -(vx, verticalVelocity, vz) · n)             // computed before verticalVelocity is zeroed
 ```
 
 Touching down where the surface falls away along travel (a downslope transition)
 absorbs the fall — `vImpact` drops — while flatting out from big air reads harsh
-even perfectly aligned. Grade gates (in the `playerJump` branch only):
+even perfectly aligned. Manual pops and Expert freestyle kickers use these grades.
 
 - **CLEAN** additionally requires `vImpact < LAND_SOFT_NORMAL (24)`;
 - `vImpact > LAND_HARSH_NORMAL (30)` forces **SKETCHY** with a deeper scrub
@@ -511,14 +529,9 @@ even perfectly aligned. Grade gates (in the `playerJump` branch only):
   banks **zero** air score and `updateSnowman` routes it to the crash path
   (`showGameOver` → the #171 shatter): freestyle risk with real consequences.
 
-Thresholds are calibrated to **measured** touchdown impacts (probe over speeds
-8–25 on the harness hill + constant 9°/18°/30° slopes: a plain full-power straight
-jump lands at `vImpact ≈ 15–28`), so ordinary stomps keep the #186 CLEAN boost and
-harsh/wipeout live past what a plain downhill jump reaches (flat-outs and
-kicker-scale air get there). Pinned by the harness's **landing-monotonicity** check
-(equal touchdown velocity: a downslope landing never grades worse than flat) and
-the **wipeout-gate** check (`'wipeout'` unreachable when `tuning.wipeouts` is
-false); the freestyle suite pins the wipeout residual/impact tables.
+The landing-monotonicity and wipeout checks cover these thresholds.
+`tests/jump-flight-tests.js` also checks momentum, timing, surface contact
+and normal impact across frame rates.
 
 ### 4.3 Designed air: kickers + lip-consistent launch (JP-6 — Expert)
 
@@ -558,9 +571,8 @@ line. The launch requires `autoJump` and `lipLaunch`, an expired cooldown and
 no manual jump or hop. A passive launch enables tricks on Expert and leaves
 `playerJump` false, so the skier gains no dodge or clear reward.
 
-The bends slow riders considerably. A test rider from spawn reached the first
-lip at 7.51 m/s downhill and landed cleanly. The paced route crossed all three
-below 6.6 m/s downhill. A 7 m/s threshold lets players choose either line.
+Riders can coast over a ramp below the forward-speed threshold or build
+speed to launch. The full-course tests include a clean landing from spawn.
 `tests/kicker-launch-tests.js` checks a real approach, takeoff timing, side
 and cooldown exclusions, control precedence and 15 centered takeoffs and
 landings across all three ramps. Holding Up throughout must give the same
@@ -841,7 +853,7 @@ then reverted so the camera manager's smoothing never re-ingests its own shake.
 | Ground gravity (slope pull) | 9.8 | `snowman.js` |
 | Air gravity | 16 | `snowman.js` |
 | Base / max coast friction | 0.012 / 0.032 | `snowman.js` |
-| Turn force (parallel/snowplow/carve) | 19 / 24 / 10 (×0.85 over 18 u/s) | `snowman.js` |
+| Base authority (parallel/snowplow/carve) | 19 / 24 / 10 | `snowman/physics.ts` |
 | Accel (tuck) | 10 | `snowman.js` |
 | Straight grounded tuck drag factor | 0.75 × base drag | `snowman/physics.ts` |
 | Brake decel (light → full wedge) | 3.14 → 5.68 (lerp by `plowCharge`) | `snowman.js` |
@@ -852,8 +864,9 @@ then reverted so the camera manager's smoothing never re-ingests its own shake.
 | Carve lock threshold | `carveCharge > 0.6` | `snowman.js` |
 | Carve body-lean clamp | 0.42 rad (~24°) | `snowman.js` |
 | Hop turn pivot / speed-keep / pop / cooldown | 0.4 rad / 0.82 / 5.0 / 0.45 s | `snowman.js` |
-| Manual / auto jump impulse | `10 + v*0.5` / `6 + v*0.3` | `snowman.js` |
-| Landing scrub | `min(0.5, airTime*0.15)` | `snowman.js` |
+| Manual pop relative to slope / natural lip (Blue) | `min(14.5, 10 + 0.4v)` / `6 + 0.3v` | `snowman/physics.ts` |
+| Air drag rate | 0.05/s | `snowman/physics.ts` |
+| Base landing scrub | `min(0.5, vImpact*0.015)` | `snowman/physics.ts` |
 | Jump landing grade (CLEAN / OK align) | `> 0.85` / `> 0.55` | `snowman/physics.ts` |
 | Landing impact bands (soft / harsh / wipeout, JP-4) | `vImpact` 24 / 30 / 34 m/s | `snowman/physics.ts` |
 | Wipeout flip residual / harsh scrub factor (JP-4) | 120° / ×1.5 | `snowman/physics.ts` |
@@ -869,7 +882,7 @@ then reverted so the camera manager's smoothing never re-ingests its own shake.
 | Freestyle score (per 180° spin / 360° flip / grab s) | 40 / 120 / 60 | `snowman/physics.ts` |
 | Freestyle landing tolerance (spin / flip residual) | 60° / 75° | `snowman/physics.ts` |
 | Freestyle grab min hold / under-rotation penalty | 0.25 s / ×0.5 + SKETCHY | `snowman/physics.ts` |
-| Max tilt | 0.25 rad (~14°) | `snowman.js` |
+| Body roll / tuck pitch limits | 0.42 / 0.50 rad | `snowman/pose.ts` |
 | Tree collision radius | 2.5 | `snowman.js` |
 | Rock hazard min size / radius clamp | 1.25 / `1.25 .. 3.0` | `mountains.ts`, `snowman.ts` |
 | Rock hazard clear-zone (path half-width / start radius) | `|x|>=5` / `10` from `(0,-15)` | `mountains.ts` |

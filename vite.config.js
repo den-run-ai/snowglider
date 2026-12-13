@@ -11,7 +11,7 @@ const outDir = 'dist';
 // A waiting worker still serves the previous HTML + bundled game, while the
 // score scripts are network-only. Keep each shell's entire scoring graph at
 // stable URLs, including relative imports that an HTTP cache may retain.
-const scoreDir = 'scores-v5';
+const scoreVersion = 6;
 
 function versionScoreScripts() {
   return {
@@ -19,35 +19,45 @@ function versionScoreScripts() {
     apply: 'build',
     transformIndexHtml(html) {
       return html.replace(/src="src\/boot\/(local-auth|firebase-bootstrap)\.js"/g,
-        `src="${scoreDir}/boot/$1.js"`);
+        `src="scores-v${scoreVersion}/boot/$1.js"`);
     }
   };
 }
 
 async function publishScoreScripts(distDir) {
   const src = path.join(distDir, 'src');
-  const scores = path.join(distDir, scoreDir);
-  await mkdir(path.join(scores, 'boot'), { recursive: true });
   const bootstrap = await readFile(path.join(src, 'boot/firebase-bootstrap.js'), 'utf8');
   const authEntry = "authScript.src = 'src/auth.js'";
   if (!bootstrap.includes(authEntry)) throw new Error('Review the score bootstrap entry path');
-  await writeFile(path.join(scores, 'boot/firebase-bootstrap.js'),
-    bootstrap.replace(authEntry, `authScript.src = '${scoreDir}/auth.js'`));
-  await cp(path.join(src, 'boot/local-auth.js'), path.join(scores, 'boot/local-auth.js'));
-  await copyModuleGraph(src, scores, 'auth.js');
 
-  // The old unversioned boot path serves the last deployed v4. Keep the standalone
-  // auth page and direct imports on the current version. The v4 and v5
-  // scorers share all keys, validators and floors except the version number.
+  // v4–v6 share the same score shape, validators and floors. Keep the ESM
+  // graph and classic fallback for each shell on the same fixed version.
   // Never choose a version from a submitted time, run stamp or query string.
-  for (const name of ['run-context.js', 'boot/local-auth.js']) {
-    const file = path.join(src, name);
-    const code = await readFile(file, 'utf8');
-    const declaration = 'const PHYSICS_VERSION = 5;';
-    if (!code.includes(declaration)) throw new Error(`Review cached score compatibility for ${name}`);
-    await writeFile(file, code.replace(declaration,
-      `const PHYSICS_VERSION = typeof document !== 'undefined' && document.querySelector('script[src="src/boot/local-auth.js"]') ? 4 : 5;`));
+  async function pinScoreVersion(dir, version) {
+    for (const name of ['run-context.js', 'boot/local-auth.js']) {
+      const file = path.join(dir, name);
+      const code = await readFile(file, 'utf8');
+      const declaration = `const PHYSICS_VERSION = ${scoreVersion};`;
+      if (!code.includes(declaration)) throw new Error(`Review cached score compatibility for ${name}`);
+      await writeFile(file, code.replace(declaration, `const PHYSICS_VERSION = ${version};`));
+    }
   }
+
+  for (const version of [5, scoreVersion]) {
+    const scoreDir = `scores-v${version}`;
+    const scores = path.join(distDir, scoreDir);
+    await mkdir(path.join(scores, 'boot'), { recursive: true });
+    await writeFile(path.join(scores, 'boot/firebase-bootstrap.js'),
+      bootstrap.replace(authEntry, `authScript.src = '${scoreDir}/auth.js'`));
+    await cp(path.join(src, 'boot/local-auth.js'), path.join(scores, 'boot/local-auth.js'));
+    await copyModuleGraph(src, scores, 'auth.js');
+    if (version !== scoreVersion) await pinScoreVersion(scores, version);
+  }
+
+  // Only the v4 shell has these unversioned boot tags. The standalone
+  // auth page and direct imports must still use the current version.
+  await pinScoreVersion(src,
+    `typeof document !== 'undefined' && document.querySelector('script[src="src/boot/local-auth.js"]') ? 4 : ${scoreVersion}`);
 }
 
 // Replace the placeholder build-id meta in index.html with the actual build

@@ -505,6 +505,21 @@ async function main() {
     }
   });
 
+  await runTest('current scores can improve together on an account with every historical field', async () => {
+    const alice = dbFor('alice');
+    const ref = doc(alice, 'users', 'alice');
+    const active = REMOTE_SCORE_SCHEMAS.at(-1);
+    const allFields = Object.fromEntries(REMOTE_SCORE_SCHEMAS.flatMap(schema =>
+      schema.tiers.map(({ field }) => [field, 30])));
+    await assertSucceeds(setDoc(ref, { ...profile(), ...allFields }));
+    const improvements = Object.fromEntries(active.tiers.map(({ field, minTime }) => [field, minTime]));
+    await assertSucceeds(setDoc(ref, { ...improvements, updatedAt: serverTimestamp() }, { merge: true }));
+    const snapshot = await assertSucceeds(getDoc(ref));
+    for (const [field, expected] of Object.entries({ ...allFields, ...improvements })) {
+      if (snapshot.data()[field] !== expected) throw new Error(`Current score update changed ${field} incorrectly`);
+    }
+  });
+
   console.log(`\nFIRESTORE RULES TEST TOTAL: ${pass} passed, ${fail} failed`);
   await testEnv.cleanup();
   process.exit(fail ? 1 : 0);

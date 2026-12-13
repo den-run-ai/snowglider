@@ -77,7 +77,7 @@ async function main() {
       assert.equal(result.technique, technique);
       assert.equal(player.isInAir, false);
       Flex.update(snowman, dt, {
-        speed: result.currentSpeed, technique, turnRate: player.velocity.x / result.currentSpeed,
+        speed: result.currentSpeed, technique, turnRate: result.turnLoad,
         isInAir: false, justLanded: false, landingForce: 0
       });
       checkContact(getTerrainHeight, 0.09);
@@ -112,7 +112,7 @@ async function main() {
           showGameOver: reason => assert.fail(reason)
         });
         Flex.update(snowman, dt, {
-          speed: result.currentSpeed, technique: result.technique, turnRate: player.velocity.x / result.currentSpeed,
+          speed: result.currentSpeed, technique: result.technique, turnRate: result.turnLoad,
           isInAir: player.isInAir, justLanded: false, landingForce: 0
         });
         snowman.updateMatrixWorld(true);
@@ -144,15 +144,16 @@ async function main() {
   // The skis should open their stance as the tips converge, never cross.
   for (const side of [-1, 1]) {
     reset();
+    snowman.userData.carveCharge = 1;
     const turn = { pos: { x: 0, y: 0, z: 0 }, velocity: { x: side * 4, z: -12 },
-      delta: dt, currentSpeed: 13, isInAir: false, verticalVelocity: 0, getTerrainHeight: () => 0 };
+      delta: dt, isInAir: false, verticalVelocity: 0, getTerrainHeight: () => 0 };
     for (let i = 0; i < 45; i++) {
-      applySnowmanPose(snowman, { ...turn, technique: 'carve', steering: side });
+      applySnowmanPose(snowman, { ...turn, technique: 'carve', turnLoad: side });
     }
     assert.ok(parts.head.getWorldPosition(new THREE.Vector3()).x * side > 1, 'lean follows the turn');
     snowman.userData.plowCharge = 1;
     for (let i = 0; i < 45; i++) {
-      applySnowmanPose(snowman, { ...turn, technique: 'snowplow', steering: 0 });
+      applySnowmanPose(snowman, { ...turn, technique: 'snowplow', turnLoad: 0 });
       snowman.updateMatrixWorld(true);
       checkWedge();
     }
@@ -167,8 +168,8 @@ async function main() {
       snowman.rotation.y = angle;
       const velocity = Object.freeze({ x: 12 * Math.sin(angle), z: 12 * Math.cos(angle) });
       applySnowmanPose(snowman, {
-        pos, velocity, delta: dt, currentSpeed: 12, isInAir: false, verticalVelocity: 0,
-        technique: 'glide', steering: 0, getTerrainHeight: sampleHeight
+        pos, velocity, delta: dt, isInAir: false, verticalVelocity: 0,
+        technique: 'glide', turnLoad: 0, getTerrainHeight: sampleHeight
       });
       checkContact(slope, 0.06);
       assert.ok(Math.abs(snowman.rotation.y - angle) < 1e-9, 'terrain pitch cannot steer the camera');
@@ -192,7 +193,7 @@ async function main() {
   // with an unfinished spin bank. An immediate restart must clear both layers.
   reset();
   const initial = [bodyPose.matrix.toArray(), skiFrame.matrix.toArray()];
-  const state = { pos, velocity: { x: 0, z: -12 }, delta: dt, currentSpeed: 12, verticalVelocity: 2, steering: 0 };
+  const state = { pos, velocity: { x: 0, z: -12 }, delta: dt, verticalVelocity: 2, turnLoad: 0 };
   Object.assign(snowman.userData, { trickSpin: 90, trickFlip: 180 });
   applySnowmanPose(snowman, {
     ...state, isInAir: true, technique: 'air', getTerrainHeight: () => assert.fail('air sampled the ground')

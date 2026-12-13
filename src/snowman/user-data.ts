@@ -13,7 +13,7 @@ export interface BaseTransform {
 
 /** Only the transforms the ski pose actually consumes (also supports headless rigs). */
 interface SkiPosePart {
-  position: { x: number };
+  position: { x: number; y?: number };
   rotation: { y: number; z: number };
 }
 
@@ -33,6 +33,8 @@ export interface SnowmanUserData {
   currentRotX?: number;
   currentRotZ?: number;
   carveCharge?: number;
+  /** Signed input load on the current edge, from -1 (left) to +1 (right). */
+  edgePressure?: number;
   lastSteerDir?: number;
   plowCharge?: number;
   playerJump?: boolean;
@@ -77,6 +79,7 @@ function isVector(value: unknown): boolean {
 }
 function isSki(value: unknown): boolean {
   return isRecord(value) && isRecord(value.position) && isNumber(value.position.x)
+    && (value.position.y === undefined || isNumber(value.position.y))
     && isRecord(value.rotation) && isNumber(value.rotation.y) && isNumber(value.rotation.z);
 }
 function isBaseTransform(value: unknown): boolean {
@@ -107,6 +110,7 @@ const fieldValidators = {
   currentRotX: isNumber,
   currentRotZ: isNumber,
   carveCharge: isNumber,
+  edgePressure: isNumber,
   lastSteerDir: isNumber,
   plowCharge: isNumber,
   playerJump: (value: unknown) => typeof value === 'boolean',

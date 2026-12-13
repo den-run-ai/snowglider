@@ -10,7 +10,7 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
   const { courseLineFor } = await import('../src/course-line.ts');
   const T = await import('../src/mountains/terrain.ts');
   const { Snowman } = await import('../src/snowman.ts');
-  const { LIP_MAX } = await import('../src/snowman/physics.ts');
+  const { AIR_DRAG, LIP_MAX } = await import('../src/snowman/physics.ts');
   const { fakeSnowman, makeRng } = await import('./helpers/tier-descent.mjs');
   const { FIXED_DT: dt } = await import('../src/game/main-loop.ts');
   const config = getDifficultyConfig('expert');
@@ -61,16 +61,23 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
             assert.equal(data.freestyleAir, true);
             assert.equal(data.trickFlip, 0, 'the approach tuck should not start a flip');
             assert.ok(state.airTime > 0 && state.airTime <= dt);
-            const afterLip = (pos.z - lip.z) / velocity.z;
-            const lipX = pos.x - velocity.x * afterLip;
+            // Recover the airborne fraction independently from the end velocity
+            // and traveled distance under linear air drag. The horizontal heading
+            // remains unchanged from the intersection until the next input step.
+            const distanceOverEndSpeed = (pos.z - lip.z) / velocity.z;
+            const afterLip = Math.log1p(AIR_DRAG * distanceOverEndSpeed) / AIR_DRAG;
+            const lipX = pos.x - velocity.x * distanceOverEndSpeed;
             assert.ok(Math.abs(state.airTime - afterLip) < 1e-9);
-            const expectedY = T.getTerrainHeight(lipX, lip.z) + state.verticalVelocity * afterLip;
+            const expectedY = T.getTerrainHeight(lipX, lip.z)
+              + (state.verticalVelocity + 0.5 * config.ski.airGravity * afterLip) * afterLip;
             assert.ok(Math.abs(pos.y - expectedY) < 1e-9, 'start at crest height');
             assert.ok(state.verticalVelocity > 0 && state.verticalVelocity <= LIP_MAX);
             tookOff = true;
           }
           if (state.justLanded) {
             assert.ok(tookOff && !state.isInAir, `${label}: missing air phase`);
+            assert.equal(pos.y, T.getTerrainHeight(pos.x, pos.z), `${label}: touchdown seated on terrain`);
+            assert.ok(state.landingForce > 0 && state.landingAirTime > dt, label);
             assert.ok(state.landingQuality && state.landingQuality !== 'wipeout', label);
             assert.equal(state.landingQuality, released.landingQuality, label);
             assert.equal(state.airScoreDelta, released.airScoreDelta, label);
@@ -150,7 +157,8 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
     let airborne = false, landed = false;
     for (let i = 0; i < 720; i++) {
       const { pos, velocity: v } = run;
-      const err = pos.x + 0.5 * v.x - line.laneX(pos.z + 0.9 * v.z);
+      // Allow the edge to transfer through neutral before the next bend.
+      const err = pos.x + 0.5 * v.x - line.laneX(pos.z + 0.95 * v.z);
       const before = pos.z;
       const state = run.step({ ...coast, left: err > 0.5, right: err < -0.5, up: !airborne && -v.z < 7.5 });
       if (!airborne && state.isInAir) assert.ok(before >= z && pos.z < z);

@@ -301,11 +301,33 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   // cosmetic geometry; the expression controller animates these as offsets from neutral.
   const face = createFace(head, blackMaterial, leftEye, rightEye);
 
+  // Articulate about the soles, waist and neck. Only the snowballs deform.
+  // A compressed lower ball moves the waist down without squashing all its
+  // descendants. Each shoulder can swing independently of the turning chest.
+  // Use a private stream for new THREE UUIDs to preserve seeded world draws.
+  const { hips, torso, neck } = withPrivateThreeRandom(() => ({
+    hips: new THREE.Group(), torso: new THREE.Group(), neck: new THREE.Group()
+  }));
+  const waistY = 3.5;
+  torso.position.y = waistY;
+  neck.position.y = NECK_Y - waistY;
+  for (const part of [middle, leftArmGroup, rightArmGroup]) {
+    part.position.y -= waistY;
+    torso.add(part);
+  }
+  for (const part of [headGroup, scarf, scarfTail]) {
+    part.position.y -= NECK_Y;
+    neck.add(part);
+  }
+  torso.add(neck);
+  hips.add(bottom, torso);
+  group.add(hips);
+
   // --- Cosmetic part registries (issue #53) ---------------------------------
   // FLEX registry: fine-grained animatable refs read by src/snowman-flex.ts. Every
   // value is a renderable Object3D; headGroup is the neck-pivoted cluster above.
   const parts = {
-    bottom, middle,
+    hips, torso, neck, bottom, middle,
     headGroup, head,
     leftEye, rightEye, nose,
     button1, button2, button3,

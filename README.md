@@ -17,6 +17,8 @@ https://github.com/user-attachments/assets/6eed3feb-0352-42bc-9768-91654e93b5e1
 ## Overview
 SnowGlider is a Three.js-based skiing game featuring a snowman gliding down a procedurally generated mountain. The game includes realistic physics, terrain generation, tree obstacles, and specialized camera tracking.
 
+**Physics v6** changes how you carve, jump and land. Personal bests and all four leaderboards start fresh so everyone races with the same physics. Earlier times are preserved separately. Share a new Daily Mountain link to challenge a friend under these rules.
+
 ## Features
 - Smooth snowman skiing with realistic physics and terrain interaction
 - Procedurally generated backcountry mountain terrain with natural features
