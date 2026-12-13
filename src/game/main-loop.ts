@@ -557,6 +557,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     }
     const cameraContext = {
       auroraStrength: Sky.getAuroraStrength(),
+      lowerPadTop: Controls.lowerPadTop(),
       isInAir: player.isInAir, avalancheDistance, frameDt,
       treePositions: Trees.treeCollidersReady() ? treePositions : NO_TREE_COLLIDERS,
       rockPositions,

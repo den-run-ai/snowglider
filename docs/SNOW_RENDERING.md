@@ -342,7 +342,8 @@ The existing sky dome blends in a star field and two curtains above the horizon
 the camera turns. At the horizon the blend is zero to preserve the fog match.
 Daytime clouds fade out. On gentle runs Auto eases up by at most 9° to show
 the skyline. It returns toward normal framing on steep drops, during jumps,
-near an avalanche or when the player adjusts the camera.
+near an avalanche or when the player adjusts the camera. On touch screens the
+camera limits this extra tilt to keep the skier above the Jump or Brake pad.
 Other camera modes keep their framing. The sun stays at or above 8° to preserve
 shadow quality and snow contrast.
 

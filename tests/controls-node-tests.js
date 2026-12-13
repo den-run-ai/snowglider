@@ -461,6 +461,11 @@ async function main() {
       check(name + ' marker has a usable target at ' + width, size >= 44 && y + size / 2 <= height);
       if (name === 'jump') {
         check('Jump sits below the rider at ' + width, y - size / 2 > height / 2);
+        check('Auto sees Jump top at ' + width, Math.abs((Controls.lowerPadTop() ?? 0) * height - parseFloat(pad.style.top)) < 0.01);
+        Controls.setJumpEnabled(false);
+        const brake = /** @type {HTMLElement} */ (document.querySelector('.touch-down'));
+        check('Bunny uses Brake top at ' + width, Math.abs((Controls.lowerPadTop() ?? 0) * height - parseFloat(brake.style.top)) < 0.01);
+        Controls.setJumpEnabled(true);
       }
       const point = { identifier: 92, clientX: x, clientY: y };
       dispatchTouch('touchstart', document, [point]);
@@ -474,6 +479,7 @@ async function main() {
   check('toggleTouchControls(false) removes the visual controls and returns false',
     Controls.toggleTouchControls(false) === false &&
     document.querySelectorAll('.touch-control').length === 0);
+  check('hidden controls do not affect Auto', Controls.lowerPadTop() === undefined);
   // With every visual hidden (affordances toggled off, debug zones never enabled),
   // touch INPUT still drives the shared controls — the repaint helper's "nothing to
   // paint" early-out is the only visual code that runs.

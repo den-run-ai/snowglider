@@ -90,6 +90,31 @@ async function main() {
     }
   }
 
+  // A level change can bring Jump back above Brake. A rotation can move it
+  // higher still. Check the next rendered frame, without waiting for an ease.
+  for (const aspect of [0.46, 2.16]) {
+    const rig = newCamera();
+    const player = new THREE.Vector3(0, Mountains.getTerrainHeight(0, -120), -120);
+    const velocity = { x: 0, z: -6 };
+    rig.camera.aspect = aspect;
+    rig.camera.updateProjectionMatrix();
+    rig.initialize(player, downhill, velocity);
+    const frame = (lowerPadTop, auroraStrength = 1) => {
+      rig.update(player, downhill, velocity, Mountains.getTerrainHeight, { auroraStrength, lowerPadTop });
+      rig.camera.updateMatrixWorld();
+      return (1 - player.clone().project(rig.camera).y) / 2;
+    };
+    for (let i = 0; i < 120; i++) frame(0.72);
+    const bunny = frame(0.72);
+    const blue = frame(0.64);
+    check('Auto clears both lower pads at aspect ' + aspect,
+      bunny > blue && bunny <= 0.70 && approx(blue, 0.62));
+    const tight = frame(0.60);
+    const daylight = frame(0.60, 0);
+    check('tight viewport restores the daylight sightline at aspect ' + aspect,
+      tight < 0.60 && approx(tight, daylight));
+  }
+
   // Compare the actual projected landing in portrait, including a transition
   // from a full evening tilt. The seat and position easing must stay identical.
   for (const [name, hazard] of /** @type {const} */ ([
