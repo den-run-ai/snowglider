@@ -179,7 +179,10 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
   fs.chestLoad += (load - fs.chestLoad) * -Math.expm1(-8 * dt);
   fs.look += ((air ? 0 : turn) - fs.look) * -Math.expm1(-18 * dt);
   const pressure = Math.abs(fs.hipLoad);
-  const compression = clamp(shock + 0.23 * pressure, -0.15, 1);
+  // Fold at the waist during rotation. Open before contact so the landing
+  // spring has its full range of travel even when Grab is still held.
+  const tuck = air && typeof ud.airTuck === 'number' ? ud.airTuck : 0;
+  const compression = clamp(shock + 0.23 * pressure + 0.44 * tuck, -0.15, 1);
 
   // Conserve each snowball's volume. Idle breathing stays small compared
   // with the change in height under load. Avoid deforming the whole stack.

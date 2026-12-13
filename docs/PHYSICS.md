@@ -468,28 +468,31 @@ airScoreDelta = round(airTime*100 + cleanBonus + trickScore)
 trickName = "540 + BACKFLIP + GRAB"-style label (null when nothing completed)
 ```
 
-The rotation itself is **cosmetic** — applied in `pose.ts` from the `userData`
-accumulators (`trickSpin` drives `rotation.y` directly while spinning, pausing the
-velocity-facing smoothing; `trickFlip` rotates the model's **COM pivot** —
-`userData.flipPivot`, a child group at the mass-weighted center y ≈ 3.1 (JP-5,
-radii 2/1.5/1 ⇒ masses ∝ 8/3.375/1) — so a somersault orbits the body's center of
-mass instead of the feet while the root keeps position/yaw/tilt and the follow
-camera stays steady; a held grab tucks `scale.y`; and a **spin-lean flair** banks the
-body off-vertical into a spin — a roll on the COM pivot scaled by the live spin rate
-and eased in/out — so a big spin reads as athletic rather than a stiff turntable, all
-cosmetic and leaving the root/camera heading untouched) — so the trajectory of a trick
-flight is identical to the same flight without the trick system (pinned pose-only
-by the freestyle suite's pivot trajectory-identity check). The **only** physics consequence is at touchdown:
-landing mid-rotation (under-rotated) forces the SKETCHY scrub, which is the
-freestyle risk/reward. Trick points ride inside `airScoreDelta` (same banking path),
-and `trickName` is returned for the toast (`✈ AIR <t>s · <trick> · <grade>`).
-Trick state (and the `freestyleAir` flag) lives on `snowman.userData` with the same
-lifecycle as `playerJump`: set/reset at every freestyle takeoff (a manual pop or an
-Expert kicker), consumed at landing, cleared in `resetSnowman`.
-A spin rotates the model independently of the bounded air steering. Landing
-alignment compares horizontal travel to the fall line.
-Tunables + grading live in `src/snowman/physics.ts` (exported constants +
-`gradeFreestyleTrick`), pinned by `tests/freestyle-tests.js`.
+**Launch, aerial pose and touchdown.** The rider crouches as a launchable
+Expert crest approaches, then extends off the lip. A slower crossing keeps
+the tails supported as the boots roll over the crest. The visual stance
+uses the same speed and rise thresholds as the jump decision.
+
+A straight pop staggers the skis. In Expert air, a spin, flip or grab draws
+the bindings inward and crosses the shovels. The first trick sets which ski
+passes over the other. Flex folds the torso, then the reaching arm follows
+the moving tail in shoulder space. The body rotates about its mass centre
+at y ≈ 3.1. Flip timing eases near upright and accelerates through inversion.
+The camera cancels trick yaw, including a reversal through zero.
+
+The pose previews up to 0.42 seconds along the current ballistic path, using
+the same horizontal drag, gravity and snow surface as the kernel. It checks
+a kicker crest separately when the preview ends beyond the drop. The rider
+opens the skis before contact, matches the slope and transfers the remaining
+spin bank into the torso. Near-complete flips ease upright while missed flips
+stay visible. The actual input angles, flight path, landing grade, collision
+tests and v6 score rules are unchanged. Reduced motion suppresses the new
+ski crossing, scissor kick, grab reach and tuck.
+
+See `src/snowman/flight.ts`, `air-pose.ts`, `ski-contact.ts` and `pose.ts`.
+The tests in `aerial-pose-tests.js`, `ski-grab-tests.js` and
+`kicker-rollover-tests.js` exercise the actual ski, arm and body geometry.
+`tests/freestyle-tests.js` covers trick scoring, the camera and resets.
 
 **Style/combo chain (JP-7 — loop-side, no kernel state).** Consecutive rewarded air
 events — CLEAN landings, scored clears (JP-2), avalanche dodges (JP-3) — build a
