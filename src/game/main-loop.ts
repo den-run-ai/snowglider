@@ -19,7 +19,7 @@
 
 import * as THREE from 'three';
 import { Controls } from '../controls.js';
-import { Snow } from '../snow.js';
+import { Snow, landingSpray } from '../snow.js';
 import { Trees } from '../trees.js';
 import { Sky } from '../sky.js';
 import { aimSunLight, compensateShadowBiasForElevation } from './sun-shadow.js';
@@ -829,14 +829,8 @@ export function createMainLoop(deps: MainLoopDeps) {
         Sfx.setAvalanche(avActive, avDist);
       }
 
-      // Update snow splash particles - pass all required parameters.
-      // Touchdown burst by grade (JP-5): a graded manual-jump landing kicks a one-shot
-      // radial puff — CLEAN a crisp small one, SKETCHY a wide skidding wash (a wipeout
-      // gets nothing here; the #171 shatter debris owns that crash). 0 on every other
-      // frame, so the splash call is byte-identical outside a graded landing.
-      const landingBurst = ev.justLanded && ev.landingQuality && ev.landingQuality !== 'wipeout'
-        ? (ev.landingQuality === 'sketchy' ? 1.0 : ev.landingQuality === 'ok' ? 0.55 : 0.35)
-        : 0;
+      // One impact-driven puff even if touchdown was in an earlier substep.
+      const landingBurst = ev.justLanded ? landingSpray(ev.landingQuality, ev.landingForce) : 0;
       Snow.updateSnowSplash(snowSplash, frameDelta, snowman, velocity, player.isInAir, scene, landingBurst);
 
       // Ensure snowman position wasn't affected by particles

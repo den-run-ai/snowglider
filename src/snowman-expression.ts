@@ -25,6 +25,7 @@
 // THREE is imported type-only so this module has no runtime dependency on three and stays
 // trivially testable headless with plain `{position,scale,rotation,userData}` stand-ins.
 import type * as THREE from 'three';
+import { posePoles } from './snowman/pole-pose.js';
 import { MOUTH_Y, MOUTH_HALF_WIDTH, surfaceZ, layoutMouthLine } from './snowman/mouth-line.js';
 
 /** Per-frame motion. Flex and Expression share the normalized signed turn
@@ -61,9 +62,9 @@ interface BaseTransform { position: XYZ; scale: XYZ; rotation: XYZ; }
  *  fresh state renders the shipped relaxed-smile face. */
 interface ExprState {
   t: number;          // time accumulator (blink + micro-motion), seconds
-  blink: number;      // countdown to the next blink; negative = mid-blink
   curve: number;      // mouth smile(+)/frown(-), eased  [-1..1]
-  open: number;       // mouth jaw-open (O),        eased  [0..1]
+  open: number;       // jaw drop, eased [0..1]
+  round: number;      // purse the smile into an O, eased [0..1]
   brow: number;       // brow raise(+ surprise)/lower(- focus), eased [-1..1]
   eye: number;        // eye openness from technique (squint<1),eased [0..1]
   look: number;       // pupil shift toward the turn, eased [-1..1]
@@ -71,6 +72,8 @@ interface ExprState {
   armSpread: number;  // arms splay out/up (air / snowplow / hop), eased [0..1]
   armBack: number;    // arms swept back (tuck),                   eased [0..1]
   armAsym: number;    // carve counterbalance (inside fwd / outside back), eased [-1..1]
+  armFlight: number;
+  plantSide: number; leftTap: number; rightTap: number;
   hatTilt: number;    // hat lean into the turn + tuck push-down,  eased [-1..1]
   // Event reactions (issue #364 PR 4): short-lived timers (seconds remaining) + a hat
   // bounce spring kicked on landing. All zero at rest.
@@ -99,16 +102,14 @@ const OPEN_AMP = 0.16;          // extra jaw drop of the centre beads at full "O
 const BROW_RAISE_AMP = 0.06;    // brow y-raise at full surprise (world units)
 const BROW_ANGLE_AMP = 0.15;    // brow rotation.z swing at full focus/surprise (rad)
 const EYE_MIN = 0.12;           // eye scale.y at a full blink (a thin coal line)
-const PUPIL_SHIFT = 0.05;       // pupil x-shift toward a full-rate turn (world units)
+const EYE_SHIFT = 0.034;        // both eyes glance into a turn before the body follows
+const PUPIL_SHIFT = 0.028;      // additional eye-local travel of the catchlight
 const CHEEK_POP = 0.12;         // extra cheek scale on a big smile
 const MICRO = 0.02;             // idle micro-motion amplitude on the mouth curve
 
 // --- body-acting tuning (issue #364 PR 3) — all clamped rotation offsets (rad) ------
-const ARM_SPREAD = 0.7;         // arm splay-out around the shoulder z-axis at full spread
-const ARM_RAISE = 0.5;          // arm lift (forward/up around x) at full spread
-const ARM_BACK = 0.8;           // arm sweep-back (around x) at full tuck
+const TAP_DURATION = 0.32;      // seconds from the start of a pole swing through release
 const ARM_TUCK_BACK = 0.85;     // armBack channel's eased target in a full tuck (drives the hat drop)
-const ARM_ASYM = 0.55;          // carve counterbalance swing per arm at full turn
 const HAT_TILT = 0.22;          // hat lean into a full-rate turn
 const HAT_TUCK_DROP = 0.12;     // hat pushed down/forward in a full tuck (world units)
 const NOSE_WOBBLE = 0.06;       // deterministic carrot wobble amplitude at speed (rad)
@@ -146,7 +147,7 @@ const MOUTH_SEGS: ReadonlyArray<string> = [
 ];
 
 /** A technique's steady-state face target. Missing channels default to neutral. */
-interface FaceTarget { curve: number; open: number; brow: number; eye: number; }
+interface FaceTarget { curve: number; open: number; round?: number; brow: number; eye: number; }
 
 /** Map the ski technique (+ air) to a steady-state face. Small state machine, not
  *  dozens of bespoke animations — every value is eased toward, so transitions are smooth.
@@ -162,7 +163,7 @@ function techniqueTarget(m: ExpressionMotion, speedN: number): FaceTarget {
       return { curve: 0.25, open: 0, brow: -0.25, eye: 0.8 };
     case 'snowplow':
       // Braking "uh-oh": wide eyes, raised brows, a small O-mouth.
-      return { curve: -0.1, open: 0.4, brow: 0.5, eye: 1 };
+      return { curve: -0.1, open: 0.4, round: 0.88, brow: 0.5, eye: 1 };
     case 'tuck':
       // Racer: slightly low brows, compressed squint, flat mouth.
       return { curve: 0, open: 0, brow: -0.35, eye: 0.6 };
@@ -220,7 +221,7 @@ function reactionOverride(es: ExprState, m: ExpressionMotion): ReactionPose | nu
     // Avalanche close: panic eyes + raised brows, a frantic arm brace/windmill. Intensity
     // climbs as the slide closes in.
     const p = clamp(1 - avDist / AVAL_PANIC_DIST, 0, 1);
-    return { face: { curve: -0.35, open: 0.2 + 0.4 * p, brow: 0.6 + 0.4 * p, eye: 1.1 }, spread: 0.45 + 0.4 * p, back: 0, asym: Math.sin(es.t * WINDMILL_RATE) * 0.5 * p, wince: 0 };
+    return { face: { curve: -0.35, open: 0.2 + 0.4 * p, round: 0.88 + 0.12 * p, brow: 0.6 + 0.4 * p, eye: 1.1 }, spread: 0.45 + 0.4 * p, back: 0, asym: Math.sin(es.t * WINDMILL_RATE) * 0.5 * p, wince: 0 };
   }
   if (es.okT > 0) {
     // Relieved smile.
@@ -237,8 +238,9 @@ function getState(ud: Record<string, unknown>): ExprState {
 
 function freshState(): ExprState {
   return {
-    t: 0, blink: BLINK_INTERVAL, curve: 0.3, open: 0, brow: 0, eye: 1, look: 0,
+    t: 0, curve: 0.3, open: 0, round: 0, brow: 0, eye: 1, look: 0,
     armSpread: 0, armBack: 0, armAsym: 0, hatTilt: 0,
+    armFlight: 0, plantSide: 0, leftTap: 0, rightTap: 0,
     cleanT: 0, okT: 0, sketchyT: 0, trickT: 0, wooT: 0, hatBounce: 0, hatBounceV: 0,
   };
 }
@@ -248,15 +250,10 @@ function prefersReducedMotion(): boolean {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** Advance the deterministic blink clock and return this frame's eye-open multiplier
- *  (1 = open, EYE_MIN at the bottom of a blink). Frame-rate independent. */
-function blinkFactor(es: ExprState, dt: number): number {
-  es.blink -= dt;
-  if (es.blink > 0) return 1;
-  // Mid-blink: es.blink runs from 0 down to -BLINK_DUR, then re-arms.
-  const p = clamp(-es.blink / BLINK_DUR, 0, 1);
-  if (-es.blink >= BLINK_DUR) es.blink = BLINK_INTERVAL; // re-arm for the next blink
-  return 1 - (1 - EYE_MIN) * Math.sin(p * Math.PI); // smooth down-and-up dip
+/** Sample absolute animation time so the blink cadence never accumulates frame rounding. */
+function blinkFactor(t: number): number {
+  const elapsed = t % (BLINK_INTERVAL + BLINK_DUR) - BLINK_INTERVAL;
+  return elapsed <= 0 ? 1 : 1 - (1 - EYE_MIN) * Math.sin(Math.PI * elapsed / BLINK_DUR);
 }
 
 /** Animate the snowman's facial expression for one frame. No-ops unless the face rig
@@ -268,8 +265,14 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   const parts = ud.parts as Record<string, THREE.Object3D>;
   if (!parts.mouth || !parts.mouthBead0) return; // no face rig on this snowman
 
-  // Reduced motion => rigid: snap the face to neutral and skip all motion.
-  if (prefersReducedMotion()) { reset(snowman); return; }
+  const frame = ud.skiFrame as THREE.Object3D | undefined;
+  // Reduced motion keeps the arms neutral and skips pole taps. The grips
+  // still follow the banked body, so fit their shafts to the ski plane.
+  if (prefersReducedMotion()) {
+    reset(snowman);
+    posePoles(parts, frame);
+    return;
+  }
 
   const base = ud.partBaseTransforms as Record<string, BaseTransform>;
   const es = getState(ud);
@@ -313,9 +316,10 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   const k = -Math.expm1(-dt * EASE);
   es.curve += (tgt.curve - es.curve) * k;
   es.open += (tgt.open - es.open) * k;
+  es.round += ((tgt.round ?? 0) - es.round) * k;
   es.brow += (tgt.brow - es.brow) * k;
   es.eye += (tgt.eye - es.eye) * k;
-  es.look += (-turn - es.look) * k;
+  es.look += (-turn - es.look) * -Math.expm1(-dt * 16); // eyes lead the shoulders through a turn
   es.curve = finite(es.curve); es.open = finite(es.open);
   es.brow = finite(es.brow); es.eye = finite(es.eye); es.look = finite(es.look);
 
@@ -336,17 +340,24 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   // joint.y = base.y + smile/frown(nx²) - jaw-open(centre). nx in [-1..1] is the joint's
   // normalized horizontal position, so the ENDS carry the smile/frown and the CENTRE
   // carries the jaw drop. Neutral (curve 0, open 0) reproduces the shipped smile exactly.
+
+  const crook = wince * WINCE_CROOK;
+  const sin = Math.sin(crook), cos = Math.cos(crook);
   for (const key of MOUTH_BEADS) {
     const p = parts[key]; const b = base[key];
     if (!p || !b) continue;
     const nx = clamp(b.position.x / MOUTH_HALF_WIDTH, -1, 1);
     const dy = curve * CURVE_AMP * nx * nx - open * OPEN_AMP * (1 - nx * nx);
-    const y = b.position.y + clamp(dy, -0.5, 0.5);
-    // Ride the joint along the head sphere as it lifts/drops instead of holding its neutral z:
-    // recompute the surface z for the joint's NEW head-local latitude (MOUTH_Y + y; x is
-    // group-local, and the group sits at x=0/z=0 so joint-local == head-local here). At neutral
-    // (dy=0) this reproduces the baked z exactly, so the resting face stays byte-identical.
-    p.position.set(b.position.x, y, surfaceZ(b.position.x, MOUTH_Y + y));
+    // Brake and panic: draw both corners in and widen the centre
+    // joint into a small open mouth. Keep a non-zero chord at full O.
+    const x = b.position.x * (1 - 0.92 * es.round);
+    const y = (b.position.y + dy) * (1 - es.round) - 0.03 * es.round;
+    if (key === 'mouthBead3') {
+      const widen = es.round * es.round;
+      p.scale.set(1 + 2.7 * widen, 1 + 2 * widen, 1);
+    }
+    // Project the actual head-local point, including the sketchy landing's crook.
+    p.position.set(x, y, surfaceZ(x * cos - y * sin, MOUTH_Y + x * sin + y * cos));
   }
   // Refit the 6 thin line segments between the reshaped joints (the silhouette-line
   // mouth) with the same math that baked the neutral pose. No-ops on a rig without
@@ -354,25 +365,25 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   layoutMouthLine(MOUTH_BEADS.map((k) => parts[k]), MOUTH_SEGS.map((k) => parts[k]));
   // Crook the whole mouth on a sketchy wince (a lopsided grimace).
   if (parts.mouth && base.mouth) {
-    parts.mouth.rotation.set(base.mouth.rotation.x, base.mouth.rotation.y, base.mouth.rotation.z + wince * WINCE_CROOK);
+    parts.mouth.rotation.set(base.mouth.rotation.x, base.mouth.rotation.y, base.mouth.rotation.z + crook);
   }
 
   // --- Brows: raise/lower + angle from the single brow channel -----------------------
   // brow>0 (surprise/panic) lifts the brows and arches them; brow<0 (focus/determined)
   // lowers them and angles the inner ends down. The per-brow sign mirrors left/right.
-  writeBrow(parts.leftBrow, base.leftBrow, es.brow, +1);
-  writeBrow(parts.rightBrow, base.rightBrow, es.brow, -1);
+  // Let the leading brow lift a little as the eyes find the new line.
+  writeBrow(parts.leftBrow, base.leftBrow, es.brow + 0.18 * es.look, +1);
+  writeBrow(parts.rightBrow, base.rightBrow, es.brow - 0.18 * es.look, -1);
 
   // --- Eyes: squint/wide from technique-or-reaction, times the deterministic blink dip -
   // A sketchy wince squeezes ONE eye (the left) shut for a lopsided grimace.
-  const blink = blinkFactor(es, dt);
+  const blink = blinkFactor(es.t);
   const eyeOpen = clamp(es.eye * blink, EYE_MIN, EYE_WIDE);
-  writeEye(parts.leftEye, base.leftEye, clamp(eyeOpen * (1 - 0.9 * wince), EYE_MIN, EYE_WIDE));
-  writeEye(parts.rightEye, base.rightEye, eyeOpen);
-
-  // --- Pupils: shift a touch toward the turn (eye-local; ride the eye squash) ---------
-  writePupil(parts.leftPupil, base.leftPupil, es.look);
-  writePupil(parts.rightPupil, base.rightPupil, es.look);
+  const leftOpen = clamp(eyeOpen * (1 - 0.9 * wince), EYE_MIN, EYE_WIDE);
+  writeEye(parts.leftEye, base.leftEye, leftOpen, es.look);
+  writeEye(parts.rightEye, base.rightEye, eyeOpen, es.look);
+  writePupil(parts.leftPupil, base.leftPupil, es.look, leftOpen);
+  writePupil(parts.rightPupil, base.rightPupil, es.look, eyeOpen);
 
   // --- Cheeks: pop out on a big grin --------------------------------------------------
   const pop = 1 + Math.max(0, es.curve) * CHEEK_POP;
@@ -403,31 +414,58 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   es.armSpread = finite(es.armSpread); es.armBack = finite(es.armBack);
   es.armAsym = finite(es.armAsym); es.hatTilt = finite(es.hatTilt);
 
-  writeArm(parts.leftArmGroup, base.leftArmGroup, es, +1);
-  writeArm(parts.rightArmGroup, base.rightArmGroup, es, -1);
+  es.armFlight += ((air ? 1 : 0) - es.armFlight) * k;
+  // A tap starts once on entry to a loaded edge. Use separate clocks so a
+  // quick reversal lets the old pole finish its swing without snapping back.
+  const load = !react && !air && (m.technique === 'carve' || m.technique === 'parallel') ? turn : 0;
+  if (Math.abs(load) < 0.08) es.plantSide = 0;
+  if (Math.abs(load) > 0.17 && es.plantSide !== -Math.sign(load)) {
+    es.plantSide = -Math.sign(load);
+    if (es.plantSide > 0 && !es.leftTap) es.leftTap = TAP_DURATION;
+    if (es.plantSide < 0 && !es.rightTap) es.rightTap = TAP_DURATION;
+  }
+  es.leftTap = Math.max(0, es.leftTap - dt);
+  es.rightTap = Math.max(0, es.rightTap - dt);
+  const trail = es.armFlight * 0.55 + es.armBack;
+  const left = poleTap(es.leftTap) * (1 - es.armFlight);
+  const right = poleTap(es.rightTap) * (1 - es.armFlight);
+  writeArm(parts.leftArmGroup, base.leftArmGroup, parts.leftForearm, es, 1, left);
+  writeArm(parts.rightArmGroup, base.rightArmGroup, parts.rightForearm, es, -1, right);
+  posePoles(parts, frame, left, right, trail);
   writeHat(parts.hatBase, base.hatBase, es);
-  writeHat(parts.hatTop, base.hatTop, es);
-  // Deterministic carrot wobble: a tiny speed-scaled quiver plus a lean into the turn. The
-  // nose lean uses the same into-turn sign as the hat/head (`-turn` on rotation.z).
-  writeNose(parts.nose, base.nose, Math.sin(es.t * 9) * NOSE_WOBBLE * speedN - turn * NOSE_TURN);
+  writeHat(parts.hatTop, base.hatTop, es,
+    (base.hatTop?.position.y ?? 0) - (base.hatBase?.position.y ?? 0));
+  // The lathed carrot points along local +Y, so positive Z rotation
+  // carries the tip toward -X. Let the tip follow the glance.
+  writeNose(parts.nose, base.nose, Math.sin(es.t * 9) * NOSE_WOBBLE * speedN - es.look * NOSE_TURN);
 }
 
 function writeBrow(p: THREE.Object3D | undefined, b: BaseTransform | undefined, brow: number, sign: number): void {
   if (!p || !b) return;
-  const raise = clamp(brow, -1, 1) * BROW_RAISE_AMP;
-  const angle = sign * -brow * BROW_ANGLE_AMP; // lowered brows (brow<0) angle inward-down
-  p.position.set(b.position.x, b.position.y + clamp(raise, -0.1, 0.1), b.position.z);
-  p.rotation.set(b.rotation.x, b.rotation.y, b.rotation.z + clamp(angle, -0.25, 0.25));
+  const x = b.position.x;
+  const y = b.position.y + clamp(brow, -1, 1) * BROW_RAISE_AMP;
+  const z = surfaceZ(x, y, 0);
+  const angle = clamp(-sign * brow * BROW_ANGLE_AMP, -0.25, 0.25);
+  p.position.set(x, y, z);
+  p.rotation.set(-Math.asin(y), Math.atan2(x, z), b.rotation.z + angle);
 }
 
-function writeEye(p: THREE.Object3D | undefined, b: BaseTransform | undefined, open: number): void {
+function writeEye(p: THREE.Object3D | undefined, b: BaseTransform | undefined, open: number, look: number): void {
   if (!p || !b) return;
+  // Keep the coal embedded at constant depth as the gaze swings across
+  // the curved face. The two eyes have different Z offsets in a turn.
+  const { x, y, z } = b.position;
+  const nextX = x + look * EYE_SHIFT;
+  p.position.set(nextX, y, Math.sqrt(Math.max(0, z * z + x * x - nextX * nextX)));
   p.scale.set(b.scale.x, b.scale.y * open, b.scale.z);
 }
 
-function writePupil(p: THREE.Object3D | undefined, b: BaseTransform | undefined, look: number): void {
+function writePupil(p: THREE.Object3D | undefined, b: BaseTransform | undefined, look: number, open: number): void {
   if (!p || !b) return;
   p.position.set(b.position.x + clamp(look, -1, 1) * PUPIL_SHIFT, b.position.y, b.position.z);
+  // Tuck the highlight into the coal during blinks and one-eyed winces.
+  const glint = clamp(open / 0.55, 0.1, 1);
+  p.scale.set(b.scale.x * glint, b.scale.y * glint, b.scale.z * glint);
 }
 
 function writeCheek(p: THREE.Object3D | undefined, b: BaseTransform | undefined, pop: number): void {
@@ -436,42 +474,43 @@ function writeCheek(p: THREE.Object3D | undefined, b: BaseTransform | undefined,
   p.scale.set(b.scale.x * s, b.scale.y * s, b.scale.z * s);
 }
 
-/** Pose one arm group as rotation OFFSETS from its neutral base (the arm points +y out
- *  of the shoulder). `sign` is +1 for the left arm (+x shoulder), -1 for the right, so
- *  spread splays both arms symmetrically OUTWARD and the carve asymmetry counter-rotates
- *  them (inside arm forward, outside back). All offsets clamped so a pose never breaks. */
-function writeArm(p: THREE.Object3D | undefined, b: BaseTransform | undefined, es: ExprState, sign: number): void {
-  if (!p || !b) return;
-  // rotZ splays the arms OUTWARD: the left arm (sign +1, +x shoulder) rotates -z so its tip
-  // swings out to +x, the right arm mirrors it. (The earlier +sign rotation swung both arms
-  // inward-and-up over the head, clipping the twigs into the r=1 head sphere in the spread
-  // states — snowplow/air/hop; invisible from the front follow cam but visible in orbit/drone.)
-  //
-  // rotX: the arm sticks extend along local +Y and the face/nose point +Z, so a POSITIVE x
-  // rotation swings the hands toward the FRONT (+z). The tuck sweep-back must therefore
-  // SUBTRACT armBack (negative rotX → hands go behind, -z); a positive term reversed it,
-  // throwing the hands out in front of the racer. Spread's raise is negative for the same
-  // reason (up-and-slightly-back), and the carve asym counter-rotates the pair.
-  const rotX = clamp(-es.armSpread * ARM_RAISE - es.armBack * ARM_BACK - sign * es.armAsym * ARM_ASYM, -1.4, 1.4);
-  const rotZ = clamp(-sign * es.armSpread * ARM_SPREAD, -1.2, 1.2);
-  // As the arms splay, pitch alone has less leverage. Sweep the inside
-  // hand forward and the outside hand back around the shoulder as well.
-  p.rotation.set(b.rotation.x + rotX, b.rotation.y + 0.42 * es.armAsym, b.rotation.z + rotZ);
+// Flatten the peak into ~50 ms of contact, then lift the basket again.
+function poleTap(time: number): number {
+  return Math.min(1, 1.07 * Math.sin(Math.PI * time / TAP_DURATION) ** 2);
 }
 
-/** Lean the hat into the turn (rotation.z), bounce it on a landing (the hatBounce spring),
- *  and in a tuck push it down/forward. The two hat pieces share the head cluster's bob via
- *  their parenting; this adds the personality on top. The tuck push-down/forward is scaled by
- *  the already-eased armBack channel (its tuck target is ARM_TUCK_BACK) rather than snapping
- *  on the raw tuck boolean, so the hat eases in/out in lockstep with the arms instead of
- *  popping 0.12u + ~7° in a single frame on tuck enter/exit. */
-function writeHat(p: THREE.Object3D | undefined, b: BaseTransform | undefined, es: ExprState): void {
+/** Upper twigs point out and down. Roll lifts the elbows, then yaw brings
+ * the inside arm forward. Forearms turn in mirrored shoulder space, opening
+ * in flight and folding close in a tuck. A short wrist dip marks pole contact. */
+function writeArm(p: THREE.Object3D | undefined, b: BaseTransform | undefined,
+  forearm: THREE.Object3D | undefined, es: ExprState, side: number, plant: number): void {
+  if (!p || !b) return;
+  const tuck = es.armBack / ARM_TUCK_BACK;
+  const lift = 0.59 * es.armSpread - 0.33 * Math.abs(es.armAsym) + 0.22 * es.armFlight;
+  p.rotation.set(
+    b.rotation.x + 0.11 * side * es.armAsym - 0.18 * tuck,
+    b.rotation.y + 0.6 * es.armAsym + 1.05 * side * tuck,
+    b.rotation.z + side * (lift - 0.26 * tuck)
+  );
+  forearm?.rotation.set(
+    -0.43 * es.armSpread + 0.11 * Math.abs(es.armAsym) + 0.22 * tuck + 0.24 * plant,
+    0.44 * es.armSpread + 0.22 * side * es.armAsym + 1.34 * tuck,
+    0
+  );
+}
+
+/** Pivot the crown around the brim. Rotating both pieces about their own
+ * centres made the crown slide off the ribbon in a deep tuck or carve. */
+function writeHat(p: THREE.Object3D | undefined, b: BaseTransform | undefined, es: ExprState, height = 0): void {
   if (!p || !b) return;
   const tilt = clamp(es.hatTilt * HAT_TILT, -0.4, 0.4);
   const tuck = clamp(es.armBack / ARM_TUCK_BACK, 0, 1);
-  const drop = tuck * HAT_TUCK_DROP;
-  p.position.set(b.position.x, b.position.y - drop + clamp(es.hatBounce, -HAT_BOUNCE_CLAMP, HAT_BOUNCE_CLAMP), b.position.z);
-  p.rotation.set(b.rotation.x + tuck * 0.12, b.rotation.y, b.rotation.z + tilt);
+  const pitch = tuck * 0.12;
+  const lift = clamp(es.hatBounce - tuck * HAT_TUCK_DROP, -0.15, 0.095);
+  const rise = height * Math.cos(tilt);
+  p.position.set(b.position.x - height * Math.sin(tilt),
+    b.position.y + lift + rise * Math.cos(pitch) - height, b.position.z + rise * Math.sin(pitch));
+  p.rotation.set(b.rotation.x + pitch, b.rotation.y, b.rotation.z + tilt);
 }
 
 /** A subtle deterministic carrot wobble/tilt (rotation.z offset from the base +x/2 pose). */
@@ -492,7 +531,8 @@ function reset(snowman: THREE.Object3D): void {
     ...MOUTH_BEADS, ...MOUTH_SEGS, 'mouth', 'leftBrow', 'rightBrow', 'leftEye', 'rightEye',
     'leftPupil', 'rightPupil', 'leftCheek', 'rightCheek',
     // Body acting (PR 3): arms / hat / nose.
-    'leftArmGroup', 'rightArmGroup', 'hatBase', 'hatTop', 'nose',
+    'leftArmGroup', 'rightArmGroup', 'leftForearm', 'rightForearm', 'leftPole', 'rightPole',
+    'hatBase', 'hatTop', 'nose',
   ];
   for (const key of keys) {
     const p = parts[key]; const b = base[key];

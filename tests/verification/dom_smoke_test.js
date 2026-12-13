@@ -372,20 +372,21 @@ async function main() {
   const headWorld = new RealTHREE.Vector3();
   ud.parts.head.getWorldPosition(headWorld);
   check('head world position preserved at rest (~y=7, x~0)', Math.abs(headWorld.y - 7.0) < 1e-6 && Math.abs(headWorld.x) < 1e-6);
-  // Reparenting is rest-pose-neutral: every reparented accessory keeps its shipped
-  // world position (world pos == the pre-fix literal it was authored at).
+  // The hat and face keep their anchors. Each button sits on its ball at the chosen latitude.
   const wp = new RealTHREE.Vector3();
   /** @type {Array<[import('three').Object3D, number, number, number]>} */
   const restWorld = [
     [ud.parts.leftEye, 0.4, 7.2, 0.8], [ud.parts.rightEye, -0.4, 7.2, 0.8],
     [ud.parts.nose, 0, 7.0, 1], [ud.parts.hatBase, 0, 7.9, 0], [ud.parts.hatTop, 0, 8.45, 0],
-    [ud.parts.button1, 0, 5.5, 1.4], [ud.parts.button2, 0, 4.5, 1.45], [ud.parts.button3, 0, 3.0, 1.9]
+    [ud.parts.button1, 0, 5.33, Math.sqrt(1.5 ** 2 - 0.83 ** 2)],
+    [ud.parts.button2, 0, 4.34, Math.sqrt(1.5 ** 2 - 0.16 ** 2)],
+    [ud.parts.button3, 0, 3.02, Math.sqrt(2 ** 2 - 1.02 ** 2)]
   ];
   const restOk = restWorld.every(([p, x, y, z]) => {
     p.getWorldPosition(wp);
     return Math.abs(wp.x - x) < 1e-6 && Math.abs(wp.y - y) < 1e-6 && Math.abs(wp.z - z) < 1e-6;
   });
-  check('reparented face/hat/buttons keep their shipped world position at rest', restOk);
+  check('face, hat and surface-fitted button anchors at rest', restOk);
   // Flex drives the REAL snowman finitely, then resets clean.
   Flex.update(snowman, 1 / 60, { speed: 18, technique: 'carve', turnRate: 0.6, justLanded: true, landingForce: 0.9, isInAir: false });
   check('Flex.update mutates the real snowman finitely', Number.isFinite(ud.parts.head.scale.y) && Number.isFinite(ud.parts.headGroup.rotation.z));

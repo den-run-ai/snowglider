@@ -22,7 +22,7 @@ export const MOUTH_HALF_WIDTH = 0.3;
 export const MOUTH_SMILE_BASE = 0.1;
 /** Line thickness: the joint sphere radius AND the segment cylinder radius, so the
  *  joints read as the rounded bends of one thin line — not as separate dots. */
-export const MOUTH_LINE_R = 0.025;
+export const MOUTH_LINE_R = 0.028;
 
 /** Surface z on the unit head for a face feature at head-local (x, y), a hair proud so
  *  the feature sits ON the snow rather than half-sunk. Guards the sqrt against a
@@ -42,9 +42,8 @@ export interface MouthTransformLike {
 /**
  * Fit each line segment between its two neighbouring joints: positioned at the chord
  * midpoint, stretched to the chord length (unit-height cylinder → scale.y), and rotated
- * about z to lie along the chord (cylinder axis is +y). The tiny out-of-plane z delta
- * between adjacent joints (< the line radius on the head sphere) is absorbed by the
- * joint spheres, so no x-tilt is needed. Skips any missing joint/segment, so a partial
+ * onto the 3D chord. A deep smile can traverse more than the line radius in Z,
+ * so a purely planar fit would leave gaps. Skips any missing joint/segment, so a partial
  * rig (or an old test stub without segments) is a safe no-op.
  */
 export function layoutMouthLine(
@@ -66,7 +65,7 @@ export function layoutMouthLine(
       (a.position.z + b.position.z) / 2
     );
     seg.scale.set(1, len, 1);
-    // Rotate the +y cylinder axis onto the chord direction in the face plane.
-    seg.rotation.set(0, 0, Math.atan2(dy, dx) - Math.PI / 2);
+    // In XYZ Euler order +Y tips toward +X first, then yaws into depth.
+    seg.rotation.set(0, -Math.atan2(dz, dx), -Math.atan2(Math.hypot(dx, dz), dy));
   }
 }
