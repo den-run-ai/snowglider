@@ -161,15 +161,6 @@ export function createLifecycle(deps: LifecycleDeps) {
     if (CourseModule) CourseModule.reset();
     if (EffectsModule) EffectsModule.reset();
     // A same-level replay reuses the document and may receive no resize event.
-    // Fold compact panels before measuring. A pin prevents idle folding but
-    // should never leave a new run's steering or Brake under a previous tray.
-    if (isCompactPanelViewport()) {
-      for (const id of ['controlsInfo', 'gameStatsContainer', 'cameraControls']) {
-        const panel = document.getElementById(id);
-        const toggle = panel?.querySelector<HTMLElement>('.panel-disclosure');
-        if (panel && toggle && !panel.classList.contains('collapsed')) setPanelCollapsed(panel, toggle, true);
-      }
-    }
     deps.resizeScene?.();
     Controls.updateTouchRegions();
     announceGameStatus(`${getDifficultyConfig(state.difficulty).label} run started.`);
@@ -190,12 +181,17 @@ export function createLifecycle(deps: LifecycleDeps) {
     // Add game-active class to body for styling
     document.body.classList.add('game-active');
 
-    // Show and reset game stats
-    const gameStatsContainer = document.getElementById('gameStatsContainer');
-    if (gameStatsContainer) {
-      const toggleBtn = document.getElementById('toggleStats');
-      if (toggleBtn) {
-        setPanelCollapsed(gameStatsContainer, toggleBtn, isCompactPanelViewport());
+    // On Replay, clear compact panels before measuring the steering surface.
+    // Pins still prevent idle folding. A mid-run Reset keeps the user's panels.
+    const compact = isCompactPanelViewport();
+    const stats = document.getElementById('gameStatsContainer');
+    const statsToggle = document.getElementById('toggleStats');
+    if (stats && statsToggle) setPanelCollapsed(stats, statsToggle, compact);
+    if (compact) {
+      for (const id of ['controlsInfo', 'cameraControls']) {
+        const panel = document.getElementById(id);
+        const toggle = panel?.querySelector<HTMLElement>('.panel-disclosure');
+        if (panel && toggle && !panel.classList.contains('collapsed')) setPanelCollapsed(panel, toggle, true);
       }
     }
 

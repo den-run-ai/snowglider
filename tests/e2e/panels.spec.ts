@@ -163,14 +163,16 @@ async function expectSceneSize(page: Page, { width, height }: { width: number; h
   expect(size.aspect).toBeCloseTo(width / height, 6);
 }
 
-test('replay keeps the touch pads clear of the HUD when browser bars return', async ({ page, hasTouch }, testInfo) => {
+test('replay keeps the touch pads clear of the HUD when browser bars return', async ({ page, hasTouch, baseURL }, testInfo) => {
   test.skip(!hasTouch, 'Mobile controls only');
   test.setTimeout(120_000);
   const landscape = page.viewportSize()!.width > page.viewportSize()!.height;
   const full = landscape ? { width: 844, height: 390 } : { width: 428, height: 926 };
   const visible = { width: full.width, height: landscape ? 267 : 757 };
   await page.setViewportSize(full);
+  await mockFirebase(page, baseURL);
   await openPausedGame(page, true);
+  await page.waitForFunction(() => window.AuthModule?.isFirebaseAvailable?.().auth === true);
   await setExpanded(page, '#toggleCamera', true, true);
   await page.evaluate(() => window.showGameOver?.('Tree Collision'));
   await expect(page.locator('#gameOverOverlay')).toBeVisible();
@@ -221,16 +223,34 @@ test('replay keeps the touch pads clear of the HUD when browser bars return', as
     return actions;
   });
   const expected = ['left', 'right', 'down', 'up'];
-  for (const name of expected) {
-    const pad = `.touch-${name}`;
-    await expectInsideViewport(page, pad);
-    for (const panel of ['#controlsInfo', '#cameraControls', '#gameStatsContainer', '#cameraToggleBtn', '#resetBtn', '#audioControlBtn']) {
-      await expectNoOverlap(page, pad, panel);
+  const tapPads = async () => {
+    for (const name of expected) {
+      const pad = `.touch-${name}`;
+      await expectInsideViewport(page, pad);
+      for (const panel of ['#controlsInfo', '#cameraControls', '#gameStatsContainer', '#cameraToggleBtn', '#resetBtn', '#audioControlBtn']) {
+        await expectNoOverlap(page, pad, panel);
+      }
+      const box = (await page.locator(pad).boundingBox())!;
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     }
-    const box = (await page.locator(pad).boundingBox())!;
-    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    expect(await presses.evaluate(actions => actions.splice(0))).toEqual(expected);
+  };
+  await tapPads();
+  if (landscape) {
+    // #504: delay the real offline notice until after the pads have settled.
+    // The pad center alone still worked with 21px of its top behind Stats.
+    await page.evaluate(() => {
+      window.SnowGliderLocalAuth!.installAuthModule!();
+      window.AuthModule.initializeAuth!({});
+    });
+    await expect(page.locator('#authContainer .local-mode-notice')).toBeVisible();
+    await expect(async () => expectNoOverlap(page, '.touch-right', '#gameStatsContainer')).toPass({ timeout: 3000 });
+    await tapPads();
+    const box = (await page.locator('.touch-right').boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width * 0.75, box.y + box.height * 0.2);
+    expect(await presses.jsonValue()).toEqual(['right']);
+    await testInfo.attach('offline-replay', { body: await page.screenshot(), contentType: 'image/png' });
   }
-  expect(await presses.jsonValue()).toEqual(expected);
 
   // When bars retract again, the old, smaller drawing buffer must not leave
   // a blank strip. Dispatch just the visualViewport event, without Replay.
