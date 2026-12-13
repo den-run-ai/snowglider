@@ -190,9 +190,11 @@ jobs:
 
       - name: Capture before and after HUD review screenshots
         if: ${{ github.event_name == 'pull_request' }}
-        env:
-          HUD_BASE_REF: ${{ github.event.pull_request.base.sha }}
-        run: node scripts/capture-hud-review.mjs
+        # main can advance between the PR event and the generated merge.
+        # Compare the actual checkout with its base, present at depth two.
+        run: |
+          base_sha=$(git -c safe.directory="$(pwd -P)" rev-parse --verify 'HEAD^1')
+          HUD_BASE_REF="$base_sha" node scripts/capture-hud-review.mjs
 
       - name: Upload HUD review screenshots
         uses: actions/upload-artifact@v7
