@@ -607,7 +607,7 @@ async function main() {
     fb.read('users', 'blockedfs1')?.displayName === 'Blocked');
 
   // A profile failure cannot drop the selected account's stored result.
-  localStorage.removeItem('snowgliderPendingSync');
+  localStorage.removeItem(store.PENDING_SYNC_KEY);
   Scores.rememberAccountBest('syncfail1', 20.5, 'blue');
   const displayLeaderboardBeforeFailure = Scores.displayLeaderboard;
   let directLeaderboardRenders = 0;

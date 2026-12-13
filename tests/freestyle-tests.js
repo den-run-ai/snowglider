@@ -502,8 +502,8 @@ function assert(cond, msg) { if (!cond) throw new Error(msg || 'assertion failed
     for (let i = 0; i < 30; i++) {
       applySnowmanPose(snowman, {
         delta: 1 / 60, pos: { x: 0, y: 10, z: -50 }, velocity: { x: 4, z: -16 },
-        isInAir: technique === 'air', verticalVelocity: 4, currentSpeed: 16,
-        technique, steering: 1, getTerrainHeight
+        isInAir: technique === 'air', verticalVelocity: 4,
+        technique, turnLoad: 1, getTerrainHeight
       });
     }
   }

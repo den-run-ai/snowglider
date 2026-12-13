@@ -1,34 +1,25 @@
 // snowman-flex.ts — cosmetic "flexible / wiggly snowman" layer (issue #53).
 //
-// Purely visual. It reads the per-frame motion the physics kernel already produced
-// (speed/technique/landing) and writes ONLY child-mesh transforms on the snowman:
-// squash-and-stretch breathing, a head-cluster bob + turn lag, a landing settle
-// bounce, and a carve lean. It NEVER touches pos/velocity or anything inside
-// `Snowman.updateSnowman`, so the physics-invariant harness and the frozen
-// snowman_baseline stay byte-identical (no baseline regeneration). The orchestrator
-// calls Flex.update(...) once per frame AFTER the physics step (see game/main-loop.ts)
-// and Flex.reset(...) on every run reset (see game/lifecycle.ts).
+// The plant and whole-body bank come from pose.ts. This observer only writes
+// the local joints, snowball scales and ski bends. The expression layer poses
+// arms relative to these moving shoulders. Reset restores every rest transform.
 //
 // THREE is imported type-only so this module has no runtime dependency on three and
 // stays trivially testable headless with plain `{position,scale,rotation,userData}`
 // stand-ins.
 import type * as THREE from 'three';
 
-/** The per-frame motion the flex layer reads. All fields come straight from the
- *  updateSnowman `UpdateResult` except `turnRate`, which the caller derives with a
- *  ZERO-SPEED GUARD (`speed > eps ? velocity.x / speed : 0`) so a 0/0 first frame can
- *  never feed a NaN into the transforms below. */
+/** Normalized signed curvature is positive when turning right. A straight
+ *  traverse has no turn load even when the velocity has a large X component. */
 export interface FlexMotion {
   speed: number;
   technique: string;
   turnRate: number;
   justLanded: boolean;
+  /** Incoming speed normal to the snow surface, in world units/s. */
   landingForce: number;
   isInAir: boolean;
-  /** Deliberate-takeoff anticipation (JP-5): true only on the frame a MANUAL jump
-   *  leaves the ground (the loop gates it on playerJump provenance). Kicks the
-   *  settle spring down for a 1–2 frame crouch whose overshoot reads as the stretch
-   *  toward apex. DEFAULTS to absent, so every existing caller/test is byte-identical. */
+  /** A manual launch kicks a small crouch and extension toward the apex. */
   tookOff?: boolean;
   /** Apparent wind (wind − player velocity) resolved into the snowman's LOCAL frame and
    *  normalized to ~[-1,1] by the caller, so the scarf streams downwind (issue #253).
@@ -42,9 +33,12 @@ export interface FlexMotion {
 interface XYZ { x: number; y: number; z: number; }
 interface BaseTransform { position: XYZ; scale: XYZ; rotation: XYZ; }
 interface FlexState {
-  t: number; settle: number; settleVel: number; leanZ: number; lagY: number;
+  t: number;
+  hipLoad: number; chestLoad: number; look: number;
+  compression: Spring;
+  normal?: THREE.Vector3; inverse?: THREE.Quaternion;
   // Ski flex (issue #189): a smoothed base camber + a landing compression spring.
-  skiCamber: number; skiSettle: number; skiSettleVel: number;
+  skiCamber: number; skiFlex: Spring;
   // Wind (issue #253): smoothed apparent-wind sway/stream so the scarf cloth and the
   // brace lean ease between gusts instead of snapping.
   windSwayS: number; windStreamS: number;
@@ -53,25 +47,24 @@ interface FlexState {
 const finite = (n: number): number => (Number.isFinite(n) ? n : 0);
 const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n));
 
-// --- tuning (clamped, so the snowman reads as clearly alive but never breaks) ---
-// Amplitudes are sized to be visible at the follow-cam distance: the earlier values
-// (~1.5% squash / 0.05u bob) rounded to nothing on screen (issue #53 follow-up).
-const BREATHE_FREQ = 6.0;       // rad/s of the squash-stretch wobble
-const BREATHE_BASE = 0.04;      // idle squash amplitude (4%)
-const BREATHE_SPEED = 0.06;     // extra amplitude at full speed (=> ~10% squashing fast)
-const BREATHE_AIR = 0.02;       // quieter breathing while airborne
-const SPEED_REF = 18;           // speed at which the "fast" terms saturate
-const SETTLE_K = 50;            // landing-spring stiffness
-const SETTLE_C = 12;            // landing-spring damping
-const SETTLE_CLAMP = 0.30;      // max squash from a landing
-const BOB_FREQ = 5.0;           // head bob rad/s
-const BOB_AMP = 0.16;           // head bob world units
-const LAG_TARGET = 0.20;        // how far the head trails into a turn (rad)
-const LEAN_TARGET = 0.28;       // carve lean of the head cluster (rad)
-const LEAN_GLIDE = 0.5;         // fraction of the lean kept when not actively carving
+// Give the skis a fast response, then absorb the remaining impact lower
+// body first. The closed form of an underdamped spring makes the rebound
+// independent of the number of render frames, including slow frames.
+interface Spring { x: number; v: number; }
+function spring(s: Spring, dt: number, impulse: number, decay: number, frequency: number): number {
+  const x = s.x, v = s.v + impulse;
+  const envelope = Math.exp(-decay * dt);
+  const sin = Math.sin(frequency * dt) / frequency;
+  const cos = Math.cos(frequency * dt);
+  s.x = finite(envelope * (x * cos + (v + decay * x) * sin));
+  s.v = finite(envelope * (v * cos - (decay * v + (frequency ** 2 + decay ** 2) * x) * sin));
+  return clamp(s.x, -0.15, 1);
+}
 
-const BALLS: ReadonlyArray<string> = ['bottom', 'middle', 'head'];
-const BALL_PHASE: ReadonlyArray<number> = [0, 1.1, 2.2]; // stagger so the stack ripples
+const SPEED_REF = 18;
+const HARD_LANDING = 21;  // m/s into the slope for full travel
+const BALLS = ['bottom', 'middle', 'head'] as const;
+const SQUASH = [0.17, 0.08, 0.025] as const; // lower ball yields most, face stays readable
 
 // --- wind tuning (issue #253) -----------------------------------------------
 // The caller passes apparent wind (wind - velocity) resolved into the snowman's local
@@ -94,12 +87,11 @@ const SKI_CAMBER_AIR = 0.0;      // airborne ski de-cambers (relaxes flat)
 const SKI_TIP_GAIN = 1.0;        // tip-arm angle per unit camber
 const SKI_TAIL_GAIN = 0.8;       // tail kicks a little less than the shovel
 const SKI_CHATTER_FREQ = 34;     // rad/s of the speed-chatter vibration
-const SKI_CHATTER_AMP = 0.012;   // chatter amplitude at full speed
-const SKI_TIP_PRESS = 0.11;      // extra shovel bend in a full-rate carve
-const SKI_SETTLE_K = 60;         // landing-spring stiffness (skis)
-const SKI_SETTLE_C = 11;         // landing-spring damping (skis)
-const SKI_SETTLE_CLAMP = 0.18;   // max reverse-camber from a landing
-const SKI_ARM_CLAMP = 0.5;       // hard clamp on any ski-arm bend (rad)
+const SKI_CHATTER_AMP = 0.002;   // chatter amplitude at full speed
+// Press the outside shovel harder and limit the running surface's travel
+// under the contact plane, even if a landing and an edge change coincide.
+const SKI_TIP_PRESS = 0.032;
+const SKI_ARM_CLAMP = 0.035;
 const SKI_TIP_PARTS: ReadonlyArray<string> = ['leftSkiTip', 'rightSkiTip'];
 const SKI_TAIL_PARTS: ReadonlyArray<string> = ['leftSkiTail', 'rightSkiTail'];
 
@@ -110,12 +102,36 @@ function getState(ud: Record<string, unknown>): FlexState {
 }
 
 function freshState(): FlexState {
-  return { t: 0, settle: 0, settleVel: 0, leanZ: 0, lagY: 0, skiCamber: SKI_CAMBER_GLIDE, skiSettle: 0, skiSettleVel: 0, windSwayS: 0, windStreamS: 0 };
+  return {
+    t: 0, hipLoad: 0, chestLoad: 0, look: 0,
+    compression: { x: 0, v: 0 }, skiFlex: { x: 0, v: 0 }, skiCamber: SKI_CAMBER_GLIDE,
+    windSwayS: 0, windStreamS: 0
+  };
 }
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && !!window.matchMedia &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+// A bank about the soles rotates part of the round lower ball below the
+// snow. Project the fitted ski normal into its local frame, including the
+// tuck scale. The support radius of an ellipsoid along n is |radii * n|.
+// Correct only the visual stack, leaving the ski frames and camera alone.
+function seatHips(fs: FlexState, hips: THREE.Object3D, bottom: THREE.Object3D, ski: THREE.Object3D): void {
+  const body = hips.parent;
+  if (!body) return;
+  const n = fs.normal ??= ski.up.clone();
+  const inverse = fs.inverse ??= body.quaternion.clone();
+  n.set(0, 1, 0).applyQuaternion(ski.quaternion)
+    .applyQuaternion(inverse.copy(body.quaternion).invert()).multiply(body.scale);
+  const liftAxis = n.y;
+  const offset = n.x * hips.position.x;
+  n.applyQuaternion(inverse.copy(hips.quaternion).invert());
+  const centre = offset + n.y * bottom.position.y;
+  const radius = 2 * n.multiply(bottom.scale).length();
+  // Let the snow give a little under load. Limit displacement over a sharp crest.
+  hips.position.y = clamp((radius - centre - 0.05) / Math.max(liftAxis, 0.5), 0, 0.55);
 }
 
 /** Animate the snowman's cosmetic flex for one frame. No-ops unless the part registry
@@ -150,58 +166,59 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
 
   fs.t += dt;
 
-  // Landing settle: a downward squash impulse that springs back to neutral.
-  if (m.justLanded && finite(m.landingForce) > 0.25) {
-    fs.settleVel -= clamp(finite(m.landingForce) * 1.4, 0, 1.8);
-  }
-  // Takeoff anticipation (JP-5): a deliberate jump's launch frame dips the body — the
-  // same spring then overshoots past neutral, which reads as the stretch toward apex.
-  // Smaller than a real landing hit; absent (default) on every non-takeoff frame.
-  if (m.tookOff) {
-    fs.settleVel -= 0.9;
-  }
-  fs.settleVel += (-SETTLE_K * fs.settle - SETTLE_C * fs.settleVel) * dt;
-  fs.settle += fs.settleVel * dt;
-  fs.settle = clamp(finite(fs.settle), -SETTLE_CLAMP, SETTLE_CLAMP);
-  fs.settleVel = finite(fs.settleVel);
+  const impact = m.justLanded ? clamp(finite(m.landingForce) / HARD_LANDING, 0, 1) : 0;
+  // The boot pressure peaks around 55 ms. The body reaches maximum
+  // compression around 95 ms and then gently extends past neutral.
+  const skiFlex = spring(fs.skiFlex, dt, 40 * impact, 12, 18);
+  const shock = spring(fs.compression, dt, 25 * impact + (m.tookOff ? 7 : 0), 7.5, 10);
 
-  // Breathing / jiggle on the three balls (volume-conserving squash<->stretch).
-  const amp = air ? BREATHE_AIR : BREATHE_BASE + BREATHE_SPEED * speedN;
+  // The head turns through the arc ahead of the shoulders. The hips change
+  // edges more quickly than the chest, especially during linked S-turns.
+  const load = air ? 0 : turn * (m.technique === 'carve' ? 1 : 0.62);
+  fs.hipLoad += (load - fs.hipLoad) * -Math.expm1(-14 * dt);
+  fs.chestLoad += (load - fs.chestLoad) * -Math.expm1(-8 * dt);
+  fs.look += ((air ? 0 : turn) - fs.look) * -Math.expm1(-18 * dt);
+  const pressure = Math.abs(fs.hipLoad);
+  const compression = clamp(shock + 0.23 * pressure, -0.15, 1);
+
+  // Conserve each snowball's volume. Idle breathing stays small compared
+  // with the change in height under load. Avoid deforming the whole stack.
   for (let i = 0; i < BALLS.length; i++) {
-    const p = parts[BALLS[i]!]; const b = base[BALLS[i]!];
+    const p = parts[BALLS[i]!], b = base[BALLS[i]!];
     if (!p || !b) continue;
-    const sq = Math.sin(fs.t * BREATHE_FREQ + BALL_PHASE[i]!) * amp + fs.settle;
-    const sy = clamp(1 + sq, 0.7, 1.3);
-    const sxz = clamp(1 - 0.5 * sq, 0.7, 1.3);
+    const ripple = Math.sin(fs.t * 6 + 1.1 * i) * (air ? 0.008 : 0.016 + 0.01 * speedN);
+    const sy = 1 + ripple - SQUASH[i]! * compression;
+    const sxz = 1 / Math.sqrt(sy);
     p.scale.set(b.scale.x * sxz, b.scale.y * sy, b.scale.z * sxz);
   }
 
-  // Head cluster: vertical bob, turn lag, and carve lean — all relative to neutral.
-  const hg = parts.headGroup; const hb = base.headGroup;
+  const { hips, torso, neck, bottom, middle } = parts;
+  if (hips && torso && neck && bottom && middle && base.bottom && base.torso && base.neck) {
+    // Compress from the waist down, keeping the lower surface at the soles.
+    // Hips move back and the torso folds forward. The neck rides the top of
+    // the chest and carries both the scarf and the head pivot.
+    // The bank around the feet already moves the centre inside. Counter it
+    // slightly at the base to keep weight over the outside binding too.
+    hips.position.x = 0.30 * fs.hipLoad;
+    hips.rotation.set(-0.12 * compression, 0, 0.09 * fs.hipLoad);
+    bottom.position.y = base.bottom.position.y * bottom.scale.y;
+    if (ud.skiFrame) seatHips(fs, hips, bottom, ud.skiFrame as THREE.Object3D);
+    torso.position.y = base.torso.position.y * bottom.scale.y - 0.14 * compression;
+    torso.rotation.set(0.49 * compression + 0.09 * pressure, -0.15 * fs.chestLoad, -0.19 * fs.chestLoad);
+    neck.position.y = base.neck.position.y + 1.5 * (middle.scale.y - 1);
+  }
+
+  const hg = parts.headGroup, hb = base.headGroup;
   if (hg && hb) {
-    const bob = Math.sin(fs.t * BOB_FREQ) * BOB_AMP * (0.5 + 0.5 * speedN) + fs.settle * 0.4;
-    hg.position.set(hb.position.x, hb.position.y + clamp(bob, -0.3, 0.3), hb.position.z);
-
-    const targetLag = -turn * LAG_TARGET;
-    // Lean into every turn (the most readable cue), but only a committed CARVE gets the
-    // full deep head-cluster lean; a skidded parallel turn (and glide/snowplow) keep the
-    // lighter glide lean so the "skis flatter, body upright" parallel pose actually reads
-    // (the body-lean split is driven harder in pose.ts). Both stay above the old hard gate
-    // that left non-carve turns at 0.
-    const carving = !air && m.technique === 'carve';
-    const targetLean = air ? 0 : -turn * LEAN_TARGET * (carving ? 1 : LEAN_GLIDE);
-    fs.lagY += (targetLag - fs.lagY) * clamp(dt * 6, 0, 1);
-    fs.leanZ += (targetLean - fs.leanZ) * clamp(dt * 5, 0, 1);
-    fs.lagY = finite(fs.lagY); fs.leanZ = finite(fs.leanZ);
-
-    // Brace lightly INTO a crosswind (opposite the direction the scarf streams). Tiny and
-    // clamped so it never reads as a turn; zero while airborne (#253).
-    const brace = air ? 0 : clamp(-fs.windSwayS * BRACE_LEAN, -0.09, 0.09);
-
+    // Brace lightly into the wind and counter the bank of the hips to
+    // keep the horizon steady. Positive turns look toward local -X.
+    const brace = air ? 0 : -fs.windSwayS * BRACE_LEAN;
+    const bob = Math.sin(fs.t * 5) * 0.04 - 0.065; // maintain overlap at the neck
+    hg.position.y = hb.position.y + bob;
     hg.rotation.set(
-      hb.rotation.x + clamp(fs.settle * 0.25, -0.1, 0.1),
-      hb.rotation.y + clamp(fs.lagY, -0.28, 0.28),
-      hb.rotation.z + clamp(fs.leanZ + brace, -0.36, 0.36)
+      hb.rotation.x - 0.18 * compression - 0.07 * pressure,
+      hb.rotation.y - 0.21 * fs.look,
+      hb.rotation.z - 0.16 * fs.chestLoad + brace
     );
   }
 
@@ -226,31 +243,18 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
   // wedge / parallel edge + draw). Present-or-absent: no-ops on a snowman without arms.
   if (parts.leftSkiTip || parts.rightSkiTip) {
     const snowplow = !air && m.technique === 'snowplow';
-    // Only a committed CARVE digs the shovel in (tip-pressure). A skidded parallel
-    // turn keeps the skis flatter — it must NOT get carve tip-pressure (#191: the
-    // low-charge skidded turn now reports 'parallel', not the old locked-edge tier).
-    const carving = !air && m.technique === 'carve';
-
     // Smooth the resting camber between techniques so changes don't snap.
     const camberTarget = air ? SKI_CAMBER_AIR : (snowplow ? SKI_CAMBER_PLOW : SKI_CAMBER_GLIDE);
-    fs.skiCamber += (camberTarget - fs.skiCamber) * clamp(dt * 6, 0, 1);
-    fs.skiCamber = finite(fs.skiCamber);
-
-    // Landing compression: a damped spring kicked toward reverse camber on touchdown.
-    if (m.justLanded && finite(m.landingForce) > 0.25) {
-      fs.skiSettleVel -= clamp(finite(m.landingForce) * 1.2, 0, 1.6);
-    }
-    fs.skiSettleVel += (-SKI_SETTLE_K * fs.skiSettle - SKI_SETTLE_C * fs.skiSettleVel) * dt;
-    fs.skiSettle += fs.skiSettleVel * dt;
-    fs.skiSettle = clamp(finite(fs.skiSettle), -SKI_SETTLE_CLAMP, SKI_SETTLE_CLAMP);
-    fs.skiSettleVel = finite(fs.skiSettleVel);
+    fs.skiCamber += (camberTarget - fs.skiCamber) * -Math.expm1(-6 * dt);
 
     // Speed-chatter: a fast low-amplitude vibration of the whole arch while gliding.
     const chatter = air ? 0 : Math.sin(fs.t * SKI_CHATTER_FREQ) * SKI_CHATTER_AMP * speedN;
-    const camber = fs.skiCamber + fs.skiSettle + chatter;       // signed arch (negative => reverse)
-    const tipPress = carving ? SKI_TIP_PRESS * Math.abs(turn) : 0; // shovel digs in mid-carve
+    const camber = fs.skiCamber - 0.036 * skiFlex + chatter;
 
     for (const key of SKI_TIP_PARTS) {
+      // Right ski is at local +X, the outside of a right turn.
+      const outside = key === 'rightSkiTip' ? fs.hipLoad : -fs.hipLoad;
+      const tipPress = SKI_TIP_PRESS * pressure + 0.009 * outside;
       const p = parts[key]; const b = base[key];
       if (p && b) p.rotation.set(b.rotation.x + clamp(-camber * SKI_TIP_GAIN + tipPress, -SKI_ARM_CLAMP, SKI_ARM_CLAMP), b.rotation.y, b.rotation.z);
     }

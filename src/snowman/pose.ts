@@ -1,6 +1,7 @@
 // Snowman visual pose updates: ski wedge, heading, terrain tilt, jump tilt, and turn lean.
 import * as THREE from 'three';
 import { crossedKickerLip } from '../mountains/terrain.js';
+import { SKI_ROOT_Y } from './ski.js';
 import { getSnowmanUserData } from './user-data.js';
 
 import type { PlanarVelocity, PlayerPos, SkiTechnique, TerrainHeightFn } from './index.js';
@@ -11,9 +12,8 @@ interface SnowmanPoseState {
   velocity: PlanarVelocity;
   isInAir: boolean;
   verticalVelocity: number;
-  currentSpeed: number;
   technique: SkiTechnique;
-  steering: number;
+  turnLoad: number;
   getTerrainHeight: TerrainHeightFn;
 }
 
@@ -69,7 +69,9 @@ function fitSkiFrame(frame: THREE.Object3D, pos: PlayerPos, yaw: number,
 
 /** Seat the new run before its first render, even during a stationary intro. */
 export function resetGroundPose(snowman: THREE.Object3D, height: TerrainHeightFn): void {
-  const { bodyPose, skiFrame, flipPivot } = getSnowmanUserData(snowman);
+  const { bodyPose, skiFrame, flipPivot, leftSki, rightSki } = getSnowmanUserData(snowman);
+  if (leftSki?.position.y !== undefined) leftSki.position.y = SKI_ROOT_Y;
+  if (rightSki?.position.y !== undefined) rightSki.position.y = SKI_ROOT_Y;
   if (!bodyPose || !skiFrame || !flipPivot) return;
   fitSkiFrame(skiFrame, snowman.position, snowman.rotation.y, flipPivot.position.y, height);
   bodyPose.scale.y = 1;
@@ -85,9 +87,8 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     velocity,
     isInAir,
     verticalVelocity,
-    currentSpeed,
     technique,
-    steering,
+    turnLoad,
     getTerrainHeight
   } = state;
 
@@ -96,9 +97,11 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
   // their edges and draws them together (paired with a deep body lean below); a
   // skidded parallel turn keeps the skis flatter and brushing. Purely cosmetic; none
   // of this touches the physics.
-  if (!isInAir && userData && userData.leftSki && userData.rightSki) {
+  const turning = technique === 'carve' || technique === 'parallel';
+  const grip = turning ? (userData.carveCharge ?? 0) : 0;
+  if (userData.leftSki && userData.rightSki) {
     const ls = userData.leftSki, rs = userData.rightSki;
-    const lerp = Math.min(1, delta * 10);
+    const lerp = 1 - Math.exp(-12 * delta);
     // Wedge depth tracks how hard the player is braking (plowCharge, set in physics):
     // a light wedge for a quick speed check that opens into a deep "pizza" for a full
     // stop, so the snowplow's stop-vs-slow-down intent reads on the skis (issue #54).
@@ -112,23 +115,18 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     // snowplow). The opposite signs would splay the tips out (a reverse wedge).
     ls.rotation.y += ((wedge) - ls.rotation.y) * lerp;
     rs.rotation.y += ((-wedge) - rs.rotation.y) * lerp;
-    // Make the two steered turns read clearly differently on the snowman:
-    //   - CARVE: skis rolled hard onto their edges into the turn and drawn tight
-    //     together (angulation) — paired below with a deep body inclination. The
-    //     signature "on a rail" carve look.
-    //   - PARALLEL (skidded): skis stay flatter and at roughly neutral width, brushing
-    //     across the snow rather than knifing in.
-    // Purely cosmetic; none of this touches the physics.
-    let edge = 0.0, draw = 0.0;
-    if (technique === 'carve') { edge = steering * 0.5; draw = 0.4; }
-    else if (technique === 'parallel') { edge = steering * 0.1; draw = 0.05; }
-    // TUCK: skis stay flat (edge 0) but draw parallel and slightly narrow under the
-    // body for a clean aerodynamic stance — paired with the forward fold + crouch below.
-    else if (technique === 'tuck') { draw = 0.22; }
+    // Roll progressively as the trajectory bends. The turning load passes
+    // through zero on a reversal, even with a button held throughout.
+    const edge = turning ? turnLoad * (0.27 + 0.25 * grip) : 0;
+    const draw = turning ? 0.08 + 0.30 * grip : technique === 'tuck' ? 0.22 : 0;
     const lbx = (userData.leftSkiBaseX ?? -1) + draw;
     const rbx = (userData.rightSkiBaseX ?? 1) - draw;
     ls.rotation.z += (edge - ls.rotation.z) * lerp;
     rs.rotation.z += (edge - rs.rotation.z) * lerp;
+    // Pivot about the loaded edge near the waist. Rolling around the
+    // centerline alone would drive the lower edge through the snow.
+    if (ls.position.y !== undefined) ls.position.y = SKI_ROOT_Y + 0.15 * Math.abs(Math.sin(ls.rotation.z));
+    if (rs.position.y !== undefined) rs.position.y = SKI_ROOT_Y + 0.15 * Math.abs(Math.sin(rs.rotation.z));
     ls.position.x += (lbx - ls.position.x) * lerp;
     rs.position.x += (rbx - rs.position.x) * lerp;
     userData.technique = technique;
@@ -137,31 +135,19 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
   // Update snowman position and rotation
   snowman.position.set(pos.x, pos.y, pos.z);
   
-  // More sophisticated rotation handling with smoothing
-  const movementDir = { x: velocity.x, z: velocity.z };
-  
-  // Add persistent rotation value for smoother transitions
+  // At rest the direction is undefined. Keep the last travel heading.
   if (userData.targetRotationY === undefined) {
     userData.targetRotationY = Math.PI; // Default facing downhill
     userData.currentRotX = 0;
     userData.currentRotZ = 0;
   }
   
-  if (currentSpeed > 0.5) { // Only rotate if moving with significant speed
-    // Calculate target rotation - keep existing if below threshold
-    userData.targetRotationY = Math.atan2(movementDir.x, movementDir.z);
+  if (velocity.x * velocity.x + velocity.z * velocity.z > 0.25) {
+    userData.targetRotationY = Math.atan2(velocity.x, velocity.z);
   }
-  
-  // Freestyle spin (#32): while a trick air phase carries yaw (userData.trickSpin,
-  // degrees, + = clockwise from above — physics accumulates it only on the Expert
-  // tier during a manual jump), the spin drives the heading directly and the smoothed
-  // velocity-facing interpolation below pauses (it would fight the spin at its capped
-  // ~180°/s). Incremental application against `trickSpinApplied` so each physics
-  // degree turns the model exactly once; when the phase settles (trickSpin reset to 0
-  // on landing) the tracker clears WITHOUT unwinding — a completed rotation is a
-  // multiple of 180° so the smoothing only has to recover the residual, which is the
-  // ride-away-switch / crossed-up look the landing grade just charged for. Cosmetic
-  // only; with no trick state this whole branch is the unchanged smoothing path.
+
+  // During a freestyle spin the camera stays on the travel line while
+  // the rider rotates independently. Apply each spin increment only once.
   const trickSpin = userData.trickSpin || 0;
   if (isInAir && trickSpin !== 0) {
     const spinApplied = userData.trickSpinApplied || 0;
@@ -181,44 +167,19 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     userData.trickSpinApplied = 0;
     userData.trickSpinRate = 0;
 
-    // Ease any leftover camera correction out instead of dropping it (codex on
-    // PR #275, round 2): at touchdown the physics clears trickSpin while the root
-    // rotation.y still carries the spun residual (a switch landing is ~180° off the
-    // travel line), so zeroing the correction here would snap the follow camera to
-    // the spun side for the ~1 s the heading smoothing below needs to recover.
-    // Instead: drop whole turns (a completed 360 needs no correction), then decay
-    // the residual with the SAME smoothing factor + max rate the heading recovery
-    // uses — the two motions cancel per-frame, so `rotation.y + trickCameraYaw`
-    // (the camera's heading) holds the travel line while the body swings back.
-    // Guarded on a non-zero value, so every non-trick frame is untouched.
-    let camYaw = userData.trickCameraYaw || 0;
-    if (camYaw !== 0) {
-      camYaw = camYaw % (Math.PI * 2);
-      if (camYaw > Math.PI) camYaw -= Math.PI * 2;
-      if (camYaw < -Math.PI) camYaw += Math.PI * 2;
-      const camSmoothing = Math.min(1, Math.max(0.05, delta * 2.5));
-      const camMaxRate = delta * 3;
-      camYaw -= Math.max(-camMaxRate, Math.min(camMaxRate, camYaw * camSmoothing));
-      if (Math.abs(camYaw) < 1e-3) camYaw = 0;
-      userData.trickCameraYaw = camYaw;
-    }
-
-    // Apply rotation with smoothing - more stability at higher speeds
-    const rotationSmoothingY = Math.min(1, Math.max(0.05, delta * 2.5));
-
-    // Interpolate toward target rotation - never rotate more than 15 degrees at once
-    const currentRotY = snowman.rotation.y;
-    const targetRotY = userData.targetRotationY;
-
-    // Determine the shortest rotation direction (handle wrapping at 2pi)
-    let deltaRotation = targetRotY - currentRotY;
-    if (deltaRotation > Math.PI) deltaRotation -= Math.PI * 2;
-    if (deltaRotation < -Math.PI) deltaRotation += Math.PI * 2;
-
-    // Apply smoothed rotation with a max rate to prevent spinning
-    const maxRotationRate = delta * 3; // Max ~180deg per second
-    const appliedDelta = Math.max(-maxRotationRate, Math.min(maxRotationRate, deltaRotation * rotationSmoothingY));
-    snowman.rotation.y += appliedDelta;
+    // Steer from the unspun heading. Ease a switch landing separately so
+    // quick edge changes never whip the camera around a residual half-turn.
+    const correction = userData.trickCameraYaw || 0;
+    const heading = snowman.rotation.y + correction;
+    const error = userData.targetRotationY - heading;
+    const deltaYaw = Math.atan2(Math.sin(error), Math.cos(error));
+    const follow = 1 - Math.exp(-22 * delta);
+    const applied = THREE.MathUtils.clamp(deltaYaw * follow, -4 * delta, 4 * delta);
+    let residual = Math.atan2(Math.sin(correction), Math.cos(correction));
+    residual -= THREE.MathUtils.clamp(residual * (1 - Math.exp(-3 * delta)), -3 * delta, 3 * delta);
+    if (Math.abs(residual) < 1e-3) residual = 0;
+    userData.trickCameraYaw = residual;
+    snowman.rotation.y = heading + applied - residual;
   }
 
   // Normalize rotation to 0-2pi range
@@ -268,37 +229,18 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     }
   }
 
-  // Add more controlled turning tilt with speed-based scaling
-  const turnTiltFactor = Math.min(0.3, currentSpeed / 25); // Less tilt at lower speeds
-  // A committed carve inclines the whole body hard into the turn (angulation/
-  // inclination) — the signature carve look, and the strongest cue separating it
-  // from a flatter, upright skidded parallel turn. Amplify the lean and raise the
-  // clamp during a carve; every other technique keeps the original gentle lean.
-  const isCarve = technique === 'carve';
+  // Inclination responds to the acceleration across the skis. A diagonal
+  // traverse has zero lateral load regardless of its velocity along world X.
   const isTuck = technique === 'tuck';
-  const turnTilt = velocity.x * turnTiltFactor * (isCarve ? 2.0 : 1.0);
-  // A TUCK folds the body forward into the fall line (nose-down = +rotation.x, the
-  // same sign as the descent jump lean) on top of the terrain pitch — the "going
-  // fast" cue that pairs with the crouch + drawn-in skis above. No-steer technique,
-  // so the roll axis stays ~0 here.
-  const tuckLean = isTuck ? 0.28 : 0.0; // ~16° forward fold over the terrain pitch
-
-  // Limit maximum tilt angles to prevent unrealistic leaning. Pitch (rotation.x) and
-  // roll (rotation.z) are clamped separately so a technique only relaxes the axis it
-  // needs: a carve inclines the body hard into the turn (roll), a tuck folds it
-  // forward (pitch). Carve/jump/coast pitch+roll are unchanged at 0.25 (0.42 carve).
-  const maxPitchAngle = isTuck ? 0.5 : (isCarve ? 0.42 : 0.25); // ~29° tuck fold, else as before
-  const maxRollAngle = isCarve ? 0.42 : 0.25;                   // ~24° into a carve, ~14° otherwise
-
-  // Apply smoothing and clamping to rotation values
+  const tuckLean = isTuck ? 0.28 : 0;
+  const maxPitchAngle = isTuck ? 0.5 : 0.42;
+  const maxRollAngle = 0.42;
   const targetRotX = (isInAir ? jumpTilt : (skiFrame?.rotation.x ?? 0) * 0.6) + tuckLean;
-  // The skier's +X points toward world -X when facing downhill. Positive
-  // local roll puts the head to world +X on a right turn, like the ski edges.
-  const targetRotZ = (skiFrame?.rotation.z ?? 0) * 0.6 + turnTilt;
-  
-  // Significantly improve tilt smoothing
-  const tiltSmoothing = isInAir ? 0.05 : 0.08; // Lower values for smoother transitions
-  
+  // Downhill, positive local Z roll leans the head toward world +X.
+  // Only a small share of the ski frame's cross-slope cant reaches the torso.
+  const targetRotZ = (skiFrame?.rotation.z ?? 0) * 0.24 + turnLoad * (0.19 + 0.17 * grip);
+  const tiltSmoothing = 1 - Math.exp(-(isInAir ? 6 : 10) * delta);
+
   // Use lerp for smooth rotation
   userData.currentRotX = userData.currentRotX || 0;
   userData.currentRotZ = userData.currentRotZ || 0;

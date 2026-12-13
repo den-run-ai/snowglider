@@ -52,11 +52,11 @@ remaining **classic** (non-module) scripts. They branch on protocol:
   Auth imports and publishes one scoring instance. The game falls back to
   `local-auth.js` if Firebase takes too long to load.
 
-The production v5 shell loads its boot scripts and their relative imports from
-`scores-v5/`. A returning player may still have the v4 HTML and game bundle
-while the browser fetches fresh scoring scripts. The unversioned
-`src/boot/local-auth.js` tag identifies that older shell. In this case only,
-the copied scoring graph uses v4 for validation, records and leaderboards.
+The production v6 shell loads its boot scripts and their relative imports from
+`scores-v6/`. A returning player can still have an older game bundle while
+the browser fetches fresh scoring scripts. Cached v5 pages load `scores-v5/`
+and cached v4 pages use the original `src/boot/local-auth.js` tag. Each shell
+keeps its own version for validation, records and leaderboards.
 The standalone auth page and development server use the current version.
 Keep the previous URLs available across physics releases. Verify the transition
 with `node tests/run-node-suite.js cached-score-shell` after building.
@@ -471,7 +471,7 @@ On sign-in and reconnect, `auth.ts` restores validated account bests from the us
 document without overwriting device bests. Views refresh through
 `snowglider:account-bests-changed` while preserving the level being browsed.
 
-Active v5 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
+Active v6 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
 **10s**, with a **600s** maximum. These conservative plausibility bounds match
 client validation, local fallback, the analytics report and Firestore rules.
 `npm run test:floor` samples 60 seeds × three jump policies × four tiers;

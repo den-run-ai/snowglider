@@ -63,8 +63,11 @@ export type CosmeticStreamName = 'snowParticles' | 'avalanchePowder' | 'cameraEf
  *
  *  v5: Expert kickers respond to crossing the lip and touch jumps use the
  *  fixed-step input queue. A single version covers all tiers, daily links,
- *  ghost metadata and both local and account records. */
-export const PHYSICS_VERSION = 5;
+ *  ghost metadata and both local and account records.
+ *
+ *  v6: progressive steering, momentum through jumps and terrain-relative
+ *  landings change finish times even on the same course. */
+export const PHYSICS_VERSION = 6;
 
 /** Small, fast, well-distributed deterministic PRNG (same family the test
  *  fixtures use). Never global: each stream owns one instance. */

@@ -221,6 +221,37 @@ async function main() {
     delete window.firebaseModules;
   }
 
+  // A landing on the first of several physics ticks must reach the same
+  // render once. The timer, normal impact speed and sound gain have different
+  // units. Repainting before the next tick must not re-trigger absorption.
+  {
+    const h = makeLoop({ state: { avalancheTriggered: false } });
+    const saved = { flex: Flex.update, sound: Sfx.land, toast: CourseModule.flashAir };
+    const hits = [], sounds = [], times = [];
+    try {
+      Flex.update = (_rider, _dt, motion) => { if (motion.justLanded) hits.push(motion.landingForce); };
+      Sfx.land = impact => { sounds.push(impact); };
+      CourseModule.flashAir = (_quality, seconds) => { times.push(seconds); };
+      h.loop.resetLoopState();
+      h.player.pos.y += 0.02;
+      h.player.isInAir = true;
+      h.player.airTime = 1.25;
+      h.player.verticalVelocity = -16;
+      h.player.velocity.x = 0;
+      h.player.velocity.z = -5;
+      h.snowman.userData.playerJump = true;
+      h.loop.animate(51);
+      h.loop.animate(54);
+      check('substep touchdown drives one normal-speed impulse', hits.length === 1 && hits[0] > 5);
+      check('air toast reports actual flight time', times.length === 1 && times[0] > 1.25 && times[0] < 1.27);
+      check('audio receives one scaled impact', sounds.length === 1 && sounds[0] === hits[0] / 12);
+    } finally {
+      Flex.update = saved.flex;
+      Sfx.land = saved.sound;
+      CourseModule.flashAir = saved.toast;
+    }
+  }
+
   // Multiple paints between physics ticks must not leave the visible grooves
   // on the leading physics pose or feed a rendered pose back into simulation.
   {

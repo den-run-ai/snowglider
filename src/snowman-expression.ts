@@ -27,11 +27,8 @@
 import type * as THREE from 'three';
 import { MOUTH_Y, MOUTH_HALF_WIDTH, surfaceZ, layoutMouthLine } from './snowman/mouth-line.js';
 
-/** The per-frame motion the expression layer reads. `technique` is the SkiTechnique
- *  string; `turnRate` is the caller's ZERO-SPEED-GUARDED steering signal (the same one
- *  flex reads), so a 0/0 first frame can never feed a NaN into the transforms. Event
- *  signals (landing grade, tricks, avalanche) arrive in a later PR as OPTIONAL fields,
- *  so every field here is a steady-state technique/motion cue. */
+/** Per-frame motion. Flex and Expression share the normalized signed turn
+ *  signal, positive for a right-hand bend (towards local -X). */
 export interface ExpressionMotion {
   speed: number;
   technique: string;
@@ -313,12 +310,12 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   const tgt = react ? react.face : techniqueTarget(m, speedN);
 
   // Ease the face target + look toward the turn.
-  const k = clamp(dt * EASE, 0, 1);
+  const k = -Math.expm1(-dt * EASE);
   es.curve += (tgt.curve - es.curve) * k;
   es.open += (tgt.open - es.open) * k;
   es.brow += (tgt.brow - es.brow) * k;
   es.eye += (tgt.eye - es.eye) * k;
-  es.look += (turn - es.look) * k;
+  es.look += (-turn - es.look) * k;
   es.curve = finite(es.curve); es.open = finite(es.open);
   es.brow = finite(es.brow); es.eye = finite(es.eye); es.look = finite(es.look);
 
@@ -390,12 +387,14 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   const air = !!m.isInAir;
   // A reaction OVERRIDES the technique arm targets while active (arms up for a
   // celebration, windmill for a wince/panic), else the technique poses drive.
-  const spreadTgt = react ? react.spread : air ? 0.9 : m.technique === 'snowplow' ? 0.7 : m.technique === 'hop' ? 0.5 : 0;
+  // Reach through the turn from initial edge engagement. Even while the
+  // skis still travel diagonally the arms return to neutral as the arc ends.
+  const balance = air || m.technique === 'tuck' ? 0 : turn * (m.technique === 'carve' ? 1 : 0.62);
+  const spreadTgt = react ? react.spread : air ? 0.9 : m.technique === 'snowplow' ? 0.7
+    : m.technique === 'hop' ? 0.5 : 0.85 * Math.abs(balance);
   const backTgt = react ? react.back : (!air && m.technique === 'tuck' ? ARM_TUCK_BACK : 0);
-  const asymTgt = react ? react.asym : (!air && m.technique === 'carve' ? turn : 0);
-  // Hat leans INTO the turn (dropped flat in tuck). The into-turn direction on rotation.z is
-  // `-turn`, matching the flex head-cluster lean (targetLean = -turn * LEAN_TARGET in
-  // snowman-flex.ts); +turn would tip the hat the opposite way from the body's lean.
+  const asymTgt = react ? react.asym : balance;
+  // Follow the head's counter-roll (dropped flat in tuck).
   const tiltTgt = !air && m.technique === 'tuck' ? 0 : -turn;
   es.armSpread += (spreadTgt - es.armSpread) * k;
   es.armBack += (backTgt - es.armBack) * k;
@@ -455,7 +454,9 @@ function writeArm(p: THREE.Object3D | undefined, b: BaseTransform | undefined, e
   // reason (up-and-slightly-back), and the carve asym counter-rotates the pair.
   const rotX = clamp(-es.armSpread * ARM_RAISE - es.armBack * ARM_BACK - sign * es.armAsym * ARM_ASYM, -1.4, 1.4);
   const rotZ = clamp(-sign * es.armSpread * ARM_SPREAD, -1.2, 1.2);
-  p.rotation.set(b.rotation.x + rotX, b.rotation.y, b.rotation.z + rotZ);
+  // As the arms splay, pitch alone has less leverage. Sweep the inside
+  // hand forward and the outside hand back around the shoulder as well.
+  p.rotation.set(b.rotation.x + rotX, b.rotation.y + 0.42 * es.armAsym, b.rotation.z + rotZ);
 }
 
 /** Lean the hat into the turn (rotation.z), bounce it on a landing (the hatBounce spring),

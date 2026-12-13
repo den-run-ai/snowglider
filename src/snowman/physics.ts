@@ -23,6 +23,14 @@ import type {
 // Up, and airborne motion immediately use their existing drag models.
 export const TUCK_DRAG_FACTOR = 0.75;
 
+// Air drag is a rate per SECOND, independent of the ground friction model.
+// Integrate dv/dt = −kv analytically, retaining ~95% of momentum after 1 s.
+// expm1 keeps the displacement accurate even for a sliver of a crest crossing.
+export const AIR_DRAG = 0.05;
+const airTravel = (dt: number) => -Math.expm1(-AIR_DRAG * dt) / AIR_DRAG;
+const AIR_TURN_LIMIT = 0.45; // rad/s, trim the line without powered sideways flight
+const MANUAL_POP_LIMIT = 14.5; // relative to the slope, enough to clear the 5u tree plane
+
 // --- Manual-jump landing grade (meaningful jumps #47, §3.2/§3.3) -------------
 // Tunables, mirrored in PHYSICS.md §10. A *manual* jump's landing is graded by
 // `alignment`, the cosine between the horizontal heading and the fall line at
@@ -42,17 +50,9 @@ const AIR_SCORE_CLEAN_BONUS = 50;   // extra points for sticking a CLEAN landing
 // Real landing harshness is the velocity component INTO the landing surface, not
 // just how the skis are aimed: touching down on a downslope transition is soft
 // (the surface falls away with you) while flatting out from big air is harsh, even
-// perfectly aligned. `vImpact = |v³ · n|` — the 3D velocity (vx, verticalVelocity,
-// vz) against the surface normal n = normalize(-∇x, 1, -∇z) at the landing point.
-// Gated on playerJump provenance like the rest of the grade, so auto-jump / hop /
-// coasting landings never compute it. Thresholds are calibrated to MEASURED
-// touchdown impacts (probe over speeds 8–25 on the harness hill + constant
-// 9°/18°/30° slopes): a plain full-power straight jump lands at vImpact ≈ 15–28,
-// so the soft line sits above the everyday band's bulk (ordinary stomps keep the
-// #186 CLEAN boost), harsh starts past anything a plain downhill jump reaches
-// (flat-outs and kicker-scale air get there), and wipeout is the extreme tail.
-// Locked by the harness's landing-monotonicity + wipeout-gate checks; mirrored in
-// PHYSICS.md §4.2/§10.
+// perfectly aligned. The normal closing speed max(0, −v³ · n) drives absorption
+// for every touchdown. The grade and its thresholds apply only to a manual pop
+// or a freestyle kicker, as before.
 export const LAND_SOFT_NORMAL = 24;    // m/s into the surface; CLEAN additionally requires < this
 export const LAND_HARSH_NORMAL = 30;   // above this the landing is forced SKETCHY (deeper scrub)
 export const LAND_WIPEOUT_NORMAL = 34; // above this (tuning.wipeouts only) the landing is a crash
@@ -224,6 +224,7 @@ export function resetSnowman(
     userData.currentRotZ = 0;
     // Clear edge-engagement state so a new run starts with no locked carve.
     userData.carveCharge = 0;
+    userData.edgePressure = 0;
     userData.lastSteerDir = 0;
     // Clear the snowplow wedge depth so a new run starts with no charged brake.
     userData.plowCharge = 0;
@@ -289,6 +290,19 @@ export function resetSnowman(
   return getTerrainHeight(0, -15); // Return the terrain height for lastTerrainHeight
 }
 
+/** Signed centripetal acceleration expressed as a fraction of a 40° bank.
+ * Use the actual fixed-step change of heading, including terrain deflection.
+ * Cross/dot keeps the sign through the +/-pi seam. At a stop the tangent is
+ * undefined, and a change in speed alone (even on a traverse) carries no load. */
+export function signedTurnLoad(vx: number, vz: number, next: PlanarVelocity, dt: number): number {
+  const speed = Math.hypot(vx, vz);
+  const endSpeed = Math.hypot(next.x, next.z);
+  if (dt <= 0 || Math.min(speed, endSpeed) < 0.5) return 0;
+  const angle = Math.atan2(vx * next.z - vz * next.x, vx * next.x + vz * next.z);
+  const acceleration = (speed + endSpeed) * 0.5 * angle / dt;
+  return THREE.MathUtils.clamp(Math.atan2(acceleration, 9.81) / 0.70, -1, 1);
+}
+
 export function stepSnowmanPhysics(
   snowman: THREE.Object3D,
   delta: number,
@@ -313,6 +327,8 @@ export function stepSnowmanPhysics(
   tuning: SnowmanPhysicsTuning = BLUE_PHYSICS_TUNING
 ): SnowmanPhysicsStepOutput {
   const userData = getSnowmanUserData(snowman);
+  const previousX = velocity.x, previousZ = velocity.z;
+  const wasAirborne = isInAir;
   // --- Frame-rate-independent drag (issue: "floor it forward and blow past the
   // obstacles") ----------------------------------------------------------------
   // The coasting/cruising drag below is a *per-frame* multiplier (velocity *= 1-k).
@@ -343,20 +359,22 @@ export function stepSnowmanPhysics(
   let technique: SkiTechnique = isInAir ? 'air' : 'glide';
   let justLanded = false;
   let landingForce = 0;
+  let landingAirTime = 0;
   // Meaningful jumps (#47): graded only when a *manual* jump lands this frame.
   let landingQuality: LandingQuality | null = null;
   let airScoreDelta = 0;
   // Freestyle (#32): non-null only when a manual jump lands with a completed trick.
   let trickName: string | null = null;
   
-  // Get current terrain height at position
-  const terrainHeightAtPosition = getTerrainHeight(pos.x, pos.z);
-  
-  // Check for landing
-  if (isInAir && pos.y <= terrainHeightAtPosition) {
+  let terrainHeightAtPosition = getTerrainHeight(pos.x, pos.z);
+
+  // Use the actual contact point for both scoring and the visible response.
+  // This also handles a rider already below the surface on step entry.
+  function settleLanding(): void {
     isInAir = false;
-    pos.y = terrainHeightAtPosition;
+    technique = 'glide';
     justLanded = true;
+    landingAirTime = airTime;
 
     // Consume the takeoff provenance: read who launched this air phase, then clear
     // it so the grounded / between-jumps state reads as non-rewarding (#47, §3.1).
@@ -372,31 +390,20 @@ export function stepSnowmanPhysics(
       userData.freestyleAir = false;
     }
 
-    // Landing impact based on air time and height (the original always-on scrub).
-    const landingImpact = Math.min(0.5, airTime * 0.15);
-    landingForce = airTime; // seconds aloft; used for camera shake on touchdown
+    const landGrad = getTerrainGradient(pos.x, pos.z);
+    const nLen = Math.sqrt(1 + landGrad.x * landGrad.x + landGrad.z * landGrad.z);
+    const vImpact = Math.max(0,
+      (velocity.x * landGrad.x + velocity.z * landGrad.z - verticalVelocity) / nLen);
+    landingForce = vImpact;
+    const landingImpact = Math.min(0.5, vImpact * 0.015);
 
     if (wasPlayerJump || wasFreestyleAir) {
-      // Grade a jump's landing from how well the horizontal heading lines up with the
-      // fall line at the landing point — skis pointing the way you're travelling = a
-      // clean stomp (§3.2). Entered by a deliberate jump (any tier) OR an Expert kicker
-      // (freestyleAir), so a NON-freestyle auto-jump / hop / coasting landing (below)
-      // stays byte-identical to today and the no-input invariant holds (§5).
+      // A deliberate pop or a freestyle kicker additionally grades alignment.
       const landSpeed = Math.sqrt(velocity.x*velocity.x + velocity.z*velocity.z);
       const landDir = getDownhillDirection(pos.x, pos.z); // unit downhill
       const alignment = landSpeed > 1e-3
         ? (velocity.x*landDir.x + velocity.z*landDir.z) / landSpeed
         : 1;
-
-      // Impact against the landing surface (JP-4, §4.2): the normal component of
-      // the full 3D touchdown velocity. verticalVelocity still holds the fall speed
-      // here (it is zeroed below), so a downslope landing (surface falling away
-      // along the travel direction) reads soft and a flat-out from big air harsh.
-      const landGrad = getTerrainGradient(pos.x, pos.z);
-      const nInvLen = 1 / Math.sqrt(landGrad.x*landGrad.x + 1 + landGrad.z*landGrad.z);
-      const vImpact = Math.abs(
-        (-velocity.x*landGrad.x + verticalVelocity - velocity.z*landGrad.z) * nInvLen
-      );
 
       // Freestyle (#32): settle this air phase's tricks. On a non-freestyle tier the
       // accumulators were never written, so the grade is the zero grade (no name, no
@@ -419,8 +426,7 @@ export function stepSnowmanPhysics(
       if (tuning.wipeouts
           && (vImpact > LAND_WIPEOUT_NORMAL || flipResidual > WIPEOUT_FLIP_RESIDUAL_DEG)) {
         landingQuality = 'wipeout';
-        // No reward on a crash landing (airScoreDelta stays 0); heavier camera hit.
-        landingForce = airTime * 1.5;
+        // A crash banks no reward.
         velocity.x *= (1 - landingImpact);
         velocity.z *= (1 - landingImpact);
       } else if (alignment > LANDING_CLEAN_ALIGN && !trick.underRotated
@@ -445,8 +451,7 @@ export function stepSnowmanPhysics(
         const harsh = vImpact > LAND_HARSH_NORMAL;
         const scrub = harsh
           ? Math.min(0.5, landingImpact * HARSH_SCRUB_FACTOR)
-          : landingImpact;
-        if (harsh) landingForce = airTime * 1.5; // stronger touchdown shake
+          : Math.max(0.08, landingImpact); // even a soft, crossed-up landing scrubs
         velocity.x *= (1 - scrub);
         velocity.z *= (1 - scrub);
       }
@@ -474,10 +479,7 @@ export function stepSnowmanPhysics(
         ud.clearedObstacles = {};
       }
     } else {
-      // NON-freestyle auto-jump (terrain lip) or hop-turn landing: unchanged from today.
-      // This is the no-input / coasting path the physics-invariant harness pins, so the
-      // scrub must stay exactly Math.min(0.5, airTime*0.15). (An Expert kicker is
-      // freestyleAir, so it takes the graded branch above, not this one.)
+      // Ungraded hops and natural landings shed speed in proportion to impact.
       velocity.x *= (1 - landingImpact);
       velocity.z *= (1 - landingImpact);
     }
@@ -488,6 +490,13 @@ export function stepSnowmanPhysics(
     jumpCooldown = 0.3; // Short cooldown after landing
   }
   
+  // Equality may be a takeoff at the very end of a step. Let the next
+  // trajectory decide whether the ski is separating or has actually landed.
+  if (isInAir && pos.y < terrainHeightAtPosition) {
+    pos.y = terrainHeightAtPosition;
+    settleLanding();
+  }
+
   // Calculate the downhill direction
   const dir = getDownhillDirection(pos.x, pos.z);
   
@@ -510,7 +519,8 @@ export function stepSnowmanPhysics(
   // Per-tier availability (workstream A): `tuning.autoJump` is TRUE on the Blue
   // default, so this extra term is also a no-op for the frozen baseline; Bunny sets
   // it false so lips never loft and the grounded `pos.y = terrain` glues the run.
-  if (!isInAir && tuning.autoJump && !controls.jump && heightDifference < -0.8 && movingFast && jumpCooldown <= 0) {
+  const crossedDrop = heightDifference < -0.8 && movingFast;
+  if (!isInAir && tuning.autoJump && !controls.jump && crossedDrop && jumpCooldown <= 0) {
     if (tuning.lipLaunch && currentSpeed > 1e-3) {
       // Lip-consistent launch (JP-6): derive v_y from the convexity of the lip the
       // player actually rode off — the approach-ramp pitch minus the slope ahead,
@@ -553,6 +563,12 @@ export function stepSnowmanPhysics(
   // existing caller is unchanged; false on Bunny, where Space/touch does nothing).
   if (tuning.manualJump && controls.jump && !isInAir && jumpCooldown <= 0) {
     const hopSteer = (controls.left ? -1 : 0) + (controls.right ? 1 : 0);
+    // A grounded step carries the previous sample's Y. Launch from the current
+    // snow surface, except at a sharp drop where the skis just left the high side.
+    pos.y = crossedDrop ? Math.max(pos.y, terrainHeightAtPosition) : terrainHeightAtPosition;
+    // Inherit the ramp's vertical motion along actual travel. Limit spikes at
+    // triangle seams and cliff faces. Horizontal velocity is already in XZ.
+    const tangent = THREE.MathUtils.clamp(gradient.x * velocity.x + gradient.z * velocity.z, -10, 6);
     if (hopSteer !== 0) {
       const HOP_PIVOT_ANGLE = 0.4; // rad (~23°) the velocity heading snaps per hop
       const HOP_SPEED_KEEP = 0.82; // a hop turn scrubs ~18% of horizontal speed
@@ -565,7 +581,7 @@ export function stepSnowmanPhysics(
       const nvz = velocity.x * s + velocity.z * c;
       velocity.x = nvx * HOP_SPEED_KEEP;
       velocity.z = nvz * HOP_SPEED_KEEP;
-      verticalVelocity = HOP_POP;
+      verticalVelocity = tangent + HOP_POP;
       isInAir = true;
       jumpCooldown = HOP_COOLDOWN;
       // Land on a fresh edge committed to the new direction.
@@ -579,7 +595,10 @@ export function stepSnowmanPhysics(
       }
       technique = 'hop';
     } else {
-      verticalVelocity = 10 + (currentSpeed * 0.5);
+      const pop = Math.min(MANUAL_POP_LIMIT, 10 + currentSpeed * 0.4);
+      // On a simultaneous drop the button must still beat the passive pop.
+      const lipPop = crossedDrop ? 7 + currentSpeed * 0.3 : 0;
+      verticalVelocity = Math.min(LIP_MAX, Math.max(lipPop, tangent + pop));
       isInAir = true;
       jumpCooldown = 0.5; // Prevent jump spam
       // Deliberate straight jump: mark this air phase player-initiated so the landing
@@ -627,59 +646,7 @@ export function stepSnowmanPhysics(
       : Math.max(0, charge - delta * PLOW_RELEASE_RATE);
   }
 
-  // Update vertical position and velocity when in air
-  if (isInAir) {
-    // Track time in air
-    airTime += delta;
-    
-    // Apply gravity to vertical velocity
-    verticalVelocity -= tuning.airGravity * delta;
-
-    // Update vertical position
-    pos.y += verticalVelocity * delta;
-
-    // Air control
-    if (controls.left) {
-      velocity.x -= tuning.airControl * delta;
-    }
-    if (controls.right) {
-      velocity.x += tuning.airControl * delta;
-    }
-
-    // Freestyle tricks (#32): spin / flip / grab accumulate in ANY freestyleAir phase on
-    // a freestyle tier (◆◆ Expert) — a manual pop OR an Expert kicker, both of which set
-    // freestyleAir. (Gating on freestyleAir, NOT playerJump, is what keeps a passive
-    // kicker out of the deliberate-jump-only avalanche-dodge/clear policies — Codex on
-    // #333.) Left/Right yaw the body (on top of the unchanged airControl drift above),
-    // Up/Down somersault it, and re-pressing Jump — it must be RELEASED after the takeoff
-    // press first — holds a grab. Pure userData accumulator writes: pos/velocity are never
-    // touched here, so the coasting baseline and every non-freestyle tier stay
-    // byte-identical; the rotation itself is applied cosmetically in pose.ts, and the
-    // landing branch settles the consequences.
-    if (tuning.freestyleTricks && userData && userData.freestyleAir) {
-      const ud = userData;
-      // Keep steering drift above, but don't turn a held tuck, brake or carve
-      // into a trick on a passive launch. A release clears only its own bit.
-      const held = directionButtons(controls);
-      ud.heldAtTakeoff = (ud.heldAtTakeoff ?? 0) & held;
-      const tricks = held & ~ud.heldAtTakeoff;
-      const spinDir = (tricks & RIGHT ? 1 : 0) - (tricks & LEFT ? 1 : 0); // + = clockwise from above
-      if (spinDir !== 0) ud.trickSpin = (ud.trickSpin || 0) + spinDir * SPIN_RATE_DEG * delta;
-      const flipDir = (tricks & UP ? 1 : 0) - (tricks & DOWN ? 1 : 0); // + = frontflip
-      if (flipDir !== 0) ud.trickFlip = (ud.trickFlip || 0) + flipDir * FLIP_RATE_DEG * delta;
-      if (!controls.jump) {
-        ud.trickGrabArmed = true; // takeoff press released — a new press now grabs
-        ud.trickGrabbing = false;
-      } else if (ud.trickGrabArmed) {
-        ud.trickGrabTime = (ud.trickGrabTime || 0) + delta;
-        ud.trickGrabbing = true;  // pose cue: tuck into the grab while held
-      }
-    }
-
-    // Less friction in air (frame-rate-independent; see dragFactor above)
-    velocity.x *= dragFactor(0.01);
-    velocity.z *= dragFactor(0.01);
-  } else {
+  if (!isInAir) {
     // Update velocity based on gravity, gradient, and an improved friction model
     const gravity = tuning.gravity;
 
@@ -693,86 +660,70 @@ export function stepSnowmanPhysics(
     velocity.x += dir.x * steepness * gravity * delta;
     velocity.z += dir.z * steepness * gravity * delta;
     
-    // --- Ski technique model -------------------------------------------------
-    // Layered on top of the original arcade handling. Crucially, when the player
-    // gives NO steering or brake input the behaviour below is identical to the
-    // original (turnForce/accel unchanged, skidScrub == 0), so coasting physics
-    // and the existing test expectations are preserved. Skill only emerges once
-    // the player actually works the edges:
-    //   - Snowplow (brake / Down): sheds real speed but grants tight, planted
-    //     turns ("pizza" stop) - slow and controllable.
-    //   - Carving (Left/Right): smooth, anticipatory turns hold speed; sharp
-    //     direction changes at speed wash the edges out and scrub speed (skid).
-    //   - Tuck / straight-line (Up, no steer): least friction, most speed, least
-    //     room to react - the risk/reward line.
+    // Edge forces only act while setting, holding or releasing a turn. An
+    // untouched coast still follows the original gravity, wander and drag.
     const steering = (controls.left ? -1 : 0) + (controls.right ? 1 : 0);
     const snowplow = !!controls.down && !isInAir;
 
     // Terrain-dependent grip: a touch more bite on moderate pitches, looser when flat.
     const terrainGrip = tuning.gripBase + Math.min(0.4, steepness * 0.5);
 
-    // --- Edge engagement: carve vs skidded parallel (issues #48 / #54) -------
-    // `carveCharge` (0..1) tracks how committed/locked-in the current edge is: it
-    // builds while the player holds ONE steering direction and collapses to 0 the
-    // instant they reverse or first set an edge from straight. It is the single
-    // axis that splits a turn into a tight, speed-scrubbing *skidded parallel* turn
-    // (low charge) versus a wide, speed-holding *carve* (high charge) — driving the
-    // turn radius, the speed scrub, and the pose together so the two read clearly
-    // differently. The state lives on userData so it persists across frames
-    // and resetSnowman clears it. It is read/written every frame but only *used*
-    // under steering input, so the no-input coasting path stays byte-identical to the
-    // frozen baseline.
-    const CARVE_BUILD_RATE = tuning.carveBuild;    // ~0.4s (Blue) of a held turn to lock a carve in (> CARVE_LOCK)
-    const CARVE_RELEASE_RATE = tuning.carveRelease; // edge releases ~2x faster than it engages
-    const CARVE_LOCK = tuning.carveLock;            // carveCharge past this reads + behaves as a carve
-
+    // A signed load moves continuously through neutral on reversal. This is
+    // distinct from edge commitment: the old carve loses its grip immediately,
+    // but a full opposite input cannot whip the skis across in one frame.
     const ud = userData;
-    let carveCharge = ud.carveCharge || 0;
-    let lastSteerDir = ud.lastSteerDir || 0;
-    if (steering !== 0) {
-      // Same direction as last frame => the edge keeps engaging; a reversal or a
-      // fresh edge out of a straight line breaks it and restarts the carve.
-      carveCharge = steering === lastSteerDir
-        ? Math.min(1, carveCharge + delta * CARVE_BUILD_RATE)
+    const pressure = THREE.MathUtils.clamp(ud.edgePressure || 0, -1, 1);
+    const response = steering === 0 ? 30 : 17; // per second, faster on release
+    const filtered = steering + (pressure - steering) * Math.exp(-response * delta);
+    const edge = Math.abs(filtered) < 1e-4 ? 0 : filtered;
+    ud.edgePressure = edge;
+    const CARVE_LOCK = tuning.carveLock;
+    const previousCharge = ud.carveCharge || 0;
+    const carveCharge = steering === 0
+      ? Math.max(0, previousCharge - delta * tuning.carveRelease)
+      : steering === ud.lastSteerDir
+        ? Math.min(1, previousCharge + delta * tuning.carveBuild)
         : 0;
-      lastSteerDir = steering;
-    } else {
-      carveCharge = Math.max(0, carveCharge - delta * CARVE_RELEASE_RATE);
-      lastSteerDir = 0;
-    }
     ud.carveCharge = carveCharge;
-    ud.lastSteerDir = lastSteerDir;
-    // Snowplow wedge depth was already advanced this frame (before the air/ground
-    // split, so it tracks Brake through a jump); read it back for the brake + pose.
+    ud.lastSteerDir = steering;
     const plowCharge = ud.plowCharge || 0;
-
-    // Steering authority sets the turn RADIUS, and it is the inverse of commitment:
-    //   - a skidded PARALLEL turn pivots tight (high authority) but scrubs speed;
-    //   - a committed CARVE draws a wide, clean arc (low authority) but holds speed.
-    // Blending by carveCharge makes the two turns *feel* different to drive, not just
-    // post different numbers. Snowplow stays the tightest, most planted turn.
-    const PARALLEL_TURN_FORCE = tuning.parallelTurnForce;  // skidded parallel: tight, pivoty
-    const CARVE_TURN_FORCE = tuning.carveTurnForce;        // carved: wide, drawn-out arc
-    let turnForce = snowplow
-      ? 24.0                           // planted wedge = sharpest steering
-      : PARALLEL_TURN_FORCE + (CARVE_TURN_FORCE - PARALLEL_TURN_FORCE) * carveCharge;
-    if (!snowplow && currentSpeed > 18) turnForce *= 0.85; // harder to wrench at speed
-
-    if (controls.left) {
-      velocity.x -= turnForce * delta;
-    }
-    if (controls.right) {
-      velocity.x += turnForce * delta;
-    }
 
     // Forward input / straight-line tuck. Brake overrides accelerate: Up and Down are
     // independent key states, and the accelerate impulse (10) is stronger than even a
     // full wedge's brake cap (5.68), so without this gate holding W+S would accelerate
     // downhill instead of braking. A wedge and a forward push are mutually exclusive
     // anyway, so the snowplow simply ignores Up.
-    const accelerationForce = tuning.tuckAccel;
     if (controls.up && !snowplow) {
-      velocity.z -= accelerationForce * delta;
+      // On edge, direct part of the push down the skis. Keeping a downhill
+      // component lets a tuck bring the line back around after release.
+      const impulse = tuning.tuckAccel * delta;
+      const along = 0.45 * Math.abs(edge);
+      const scale = impulse * along / Math.max(1, Math.hypot(velocity.x, velocity.z));
+      velocity.x += scale * velocity.x;
+      velocity.z += scale * velocity.z - impulse * (1 - along);
+    }
+
+    // Rotate the velocity so the edge force acts perpendicular to travel,
+    // preserving speed even when the other edge is set mid-traverse.
+    // R = (v² + v0²) / |a| gives wide fast arcs, finite slow turns, and
+    // angular velocity v/R -> 0 at a standstill. Ease off near a traverse so a
+    // held direction cannot steer uphill. Gravity and braking stay independent.
+    if (edge !== 0) {
+      const speed = Math.hypot(velocity.x, velocity.z);
+      const grip = 0.8 + 0.4 * terrainGrip;
+      const pivot = steering * edge > 0 ? 1 - carveCharge : 0;
+      const authority = snowplow ? 24 : grip * (tuning.carveTurnForce
+        + (tuning.parallelTurnForce - tuning.carveTurnForce) * pivot);
+      const heading = Math.atan2(velocity.x, -velocity.z);
+      const room = Math.max(0, 1.2 - Math.sign(edge) * heading); // radians to the traverse limit
+      const lowSpeed = 3; // m/s where the angular response peaks
+      const rate = authority * speed / (speed * speed + lowSpeed * lowSpeed);
+      const turn = Math.abs(edge) * rate * delta * Math.min(1, room / 0.5);
+      const theta = Math.sign(edge) * Math.min(room, turn);
+      const c = Math.cos(theta), s = Math.sin(theta);
+      const vx = velocity.x, vz = velocity.z;
+      velocity.x = vx * c - vz * s;
+      velocity.z = vx * s + vz * c;
     }
 
     // Snowplow braking: decelerate along the actual direction of travel so it bleeds
@@ -883,15 +834,14 @@ export function stepSnowmanPhysics(
       velocity.x += Math.sin(turnPhase * 0.3) * (turnAmplitude * 0.7) * delta * turnIntensity * currentTurnDirection;
     }
     
-    // Tucking used to retain the full speed-ramped coast drag despite promising
-    // a low-drag stance: Up quickly plateaued after its initial acceleration.
-    // Give only a straight, unbraked tuck its bounded drag relief. The force is
-    // unchanged, so steering still trades speed for control and brake always wins.
-    // The no-input path uses the exact original arithmetic (not even a ×1).
-    const tuckFriction = controls.up && !snowplow && steering === 0
-      ? friction * TUCK_DRAG_FACTOR
-      : friction;
-    const totalFriction = tuckFriction + skidScrub;
+    // A clean running edge carries momentum without adding energy. As the
+    // player accelerates, keep drag at least as high as the straight tuck.
+    const carry = controls.up ? 1 - TUCK_DRAG_FACTOR : 0.45;
+    const dragScale = snowplow ? 1 : steering !== 0 ? 1 - carry * Math.abs(edge)
+      : controls.up ? TUCK_DRAG_FACTOR : 1;
+    // A sliding edge loses most speed as it crosses neutral. Continuous
+    // pressure reduces that loss, while chattering still pays the full tax.
+    const totalFriction = friction * dragScale + skidScrub * (1 - 0.85 * Math.abs(edge));
     const totalDrag = dragFactor(totalFriction);
     velocity.x *= totalDrag;
     velocity.z *= totalDrag;
@@ -900,6 +850,7 @@ export function stepSnowmanPhysics(
     pos.y = terrainHeightAtPosition;
   }
   
+  let airborneStep = delta;
   // Designed lips are crossed by the *actual* grounded displacement, after drag
   // and steering. A manual jump/hop or a natural launch has already taken priority.
   // Use speed normal to the crest so a fast sideways skid cannot trigger a jump.
@@ -912,17 +863,109 @@ export function stepSnowmanPhysics(
       beginTerrainJump(userData, tuning.freestyleTricks, controls);
       // The pre-lip fraction was grounded. Start on the rendered surface at the
       // crest and integrate gravity only over the remainder of this fixed step.
-      airTime = Math.max(0, delta - (lip.z - pos.z) / velocity.z);
-      const lift = Math.min(LIP_MAX, Math.max(LIP_MIN, -velocity.z * lip.pitch * LIP_K));
-      verticalVelocity = lift - tuning.airGravity * airTime;
-      pos.y = getTerrainHeight(lip.x, lip.z) + verticalVelocity * airTime;
+      airborneStep = Math.max(0, delta - (lip.z - pos.z) / velocity.z);
+      verticalVelocity = Math.min(LIP_MAX, Math.max(LIP_MIN, -velocity.z * lip.pitch * LIP_K));
+      pos.x = lip.x;
+      pos.z = lip.z;
+      pos.y = getTerrainHeight(lip.x, lip.z);
     }
   }
 
-  // Apply velocity to position
-  pos.x += velocity.x * delta;
-  pos.z += velocity.z * delta;
-  
+  if (isInAir) {
+    let flightTime = airborneStep;
+    if (technique !== 'hop') technique = 'air';
+    userData.carveCharge = 0;
+    userData.edgePressure = 0;
+    // Rotate momentum for a small course correction. A held spin input
+    // cannot accelerate the rider, reverse the descent or overcome drag.
+    const steer = Number(controls.right) - Number(controls.left);
+    if (steer && wasAirborne) {
+      const room = Math.max(0, 1.2 - steer * Math.atan2(velocity.x, -velocity.z));
+      const rate = Math.min(AIR_TURN_LIMIT, tuning.airControl / Math.max(1, currentSpeed));
+      const angle = steer * Math.min(room, rate * delta);
+      const sin = Math.sin(angle), cos = Math.cos(angle), vx = velocity.x;
+      velocity.x = vx * cos - velocity.z * sin;
+      velocity.z = vx * sin + velocity.z * cos;
+    }
+
+    // Exact ballistic height. Test the new XZ against the actual rendered
+    // surface this step, so even a hard landing never spends a frame buried.
+    const gravity = tuning.airGravity;
+    const travel = airTravel(flightTime);
+    const height = pos.y + (verticalVelocity - 0.5 * gravity * flightTime) * flightTime;
+    const surface = getTerrainHeight(pos.x + velocity.x * travel, pos.z + velocity.z * travel);
+    const contacts = flightTime > 0 && (height < surface
+      || (height === surface && verticalVelocity <= gravity * flightTime));
+    if (contacts) {
+      // Only a landing pays for this search. Resolve airtime, trick inputs
+      // and surface normal at impact rather than at the far side of the step.
+      let lo = 0, hi = flightTime;
+      for (let i = 0; i < 10; i++) {
+        const t = (lo + hi) / 2;
+        const d = airTravel(t);
+        const ground = getTerrainHeight(pos.x + velocity.x * d, pos.z + velocity.z * d);
+        if (pos.y + (verticalVelocity - 0.5 * gravity * t) * t > ground) lo = t;
+        else hi = t;
+      }
+      flightTime = hi;
+    }
+    const displacement = contacts ? airTravel(flightTime) : travel;
+    pos.x += velocity.x * displacement;
+    pos.z += velocity.z * displacement;
+    pos.y = height;
+    verticalVelocity -= gravity * flightTime;
+    const drag = Math.exp(-AIR_DRAG * flightTime);
+    velocity.x *= drag;
+    velocity.z *= drag;
+    airTime += flightTime;
+
+    // Freestyle tricks (#32): spin / flip / grab accumulate in ANY freestyleAir phase on
+    // a freestyle tier (◆◆ Expert) — a manual pop OR an Expert kicker, both of which set
+    // freestyleAir. (Gating on freestyleAir, NOT playerJump, is what keeps a passive
+    // kicker out of the deliberate-jump-only avalanche-dodge/clear policies — Codex on
+    // #333.) Left/Right yaw the body (on top of the airborne trim above),
+    // Up/Down somersault it, and re-pressing Jump — it must be RELEASED after the takeoff
+    // press first — holds a grab. Pure userData accumulator writes: pos/velocity are never
+    // touched here, so the coasting baseline and every non-freestyle tier stay
+    // byte-identical; the rotation itself is applied cosmetically in pose.ts, and the
+    // landing branch settles the consequences.
+    if (tuning.freestyleTricks && userData && userData.freestyleAir) {
+      const ud = userData;
+      // Keep steering drift above, but don't turn a held tuck, brake or carve
+      // into a trick on a passive launch. A release clears only its own bit.
+      const held = directionButtons(controls);
+      ud.heldAtTakeoff = (ud.heldAtTakeoff ?? 0) & held;
+      const tricks = held & ~ud.heldAtTakeoff;
+      const spinDir = (tricks & RIGHT ? 1 : 0) - (tricks & LEFT ? 1 : 0); // + = clockwise from above
+      if (spinDir !== 0) ud.trickSpin = (ud.trickSpin || 0) + spinDir * SPIN_RATE_DEG * flightTime;
+      const flipDir = (tricks & UP ? 1 : 0) - (tricks & DOWN ? 1 : 0); // + = frontflip
+      if (flipDir !== 0) ud.trickFlip = (ud.trickFlip || 0) + flipDir * FLIP_RATE_DEG * flightTime;
+      if (!controls.jump) {
+        ud.trickGrabArmed = true; // takeoff press released — a new press now grabs
+        ud.trickGrabbing = false;
+      } else if (ud.trickGrabArmed) {
+        ud.trickGrabTime = (ud.trickGrabTime || 0) + flightTime;
+        ud.trickGrabbing = true;  // pose cue: tuck into the grab while held
+      }
+    }
+
+    if (contacts) {
+      settleLanding();
+      const remaining = airborneStep - flightTime;
+      pos.x += velocity.x * remaining;
+      pos.z += velocity.z * remaining;
+    } else terrainHeightAtPosition = surface;
+  } else {
+    pos.x += velocity.x * delta;
+    pos.z += velocity.z * delta;
+  }
+  if (justLanded) {
+    // Seat the rider at the final collision coordinates, including any
+    // post-contact travel and a penetration corrected on step entry.
+    terrainHeightAtPosition = getTerrainHeight(pos.x, pos.z);
+    pos.y = terrainHeightAtPosition;
+  }
+
   // Store current terrain height for next frame
   lastTerrainHeight = terrainHeightAtPosition;
   
@@ -940,7 +983,9 @@ export function stepSnowmanPhysics(
       currentSpeed,
       technique,
       justLanded,
+      turnLoad: isInAir || wasAirborne ? 0 : signedTurnLoad(previousX, previousZ, velocity, delta),
       landingForce,
+      landingAirTime,
       landingQuality,
       airScoreDelta,
       trickName,

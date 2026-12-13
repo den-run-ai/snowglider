@@ -22,10 +22,11 @@ async function main() {
   assert.strictEqual(getSnowmanUserData(rig), state, 'subsequent frames reuse the same state');
 
   for (const bad of [
-    { plowCharge: '0.5' }, { currentRotX: NaN }, { trickSpin: Infinity },
+    { plowCharge: '0.5' }, { currentRotX: NaN }, { trickSpin: Infinity }, { edgePressure: NaN },
     { heldAtTakeoff: 16 }, { heldAtTakeoff: -1 }, { heldAtTakeoff: 0.5 },
     { playerJump: 'false' }, { technique: 'teleport' },
     { leftSki: { position: { x: 0 }, rotation: { y: 'zero', z: 0 } } },
+    { rightSki: { position: { x: 1, y: NaN }, rotation: { y: 0, z: 0 } } },
     { clearedObstacles: { 'tree:1': 'yes' } }, { parts: { bottom: {} } },
     { partBaseTransforms: { bottom: { position: {}, rotation: {}, scale: {} } } },
     { flipPivot: {} }, { skiFrame: {} }, { bodyPose: {} }, { shatterRoots: [{}] }

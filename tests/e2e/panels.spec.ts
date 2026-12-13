@@ -427,7 +427,7 @@ test('slope feedback starts in the correct band and resets with the existing sce
       const result: import('../../src/snowman.js').UpdateResult = {
         isInAir: false, verticalVelocity: 0, lastTerrainHeight: 20, airTime: 0,
         jumpCooldown: 0, turnPhase: 0, currentTurnDirection: 0, turnChangeCooldown: 0,
-        currentSpeed: 12, technique: 'snowplow', justLanded: false, landingForce: 0,
+        currentSpeed: 12, technique: 'snowplow', justLanded: false, landingForce: 0, landingAirTime: 0, turnLoad: 0,
         landingQuality: null, airScoreDelta: 0, trickName: null, obstacleCleared: null,
         obstaclesClearedCount: 0,
       };

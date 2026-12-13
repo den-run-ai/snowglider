@@ -34,8 +34,11 @@ import {
  */
 export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
-/** localStorage key holding the map of per-tier scores awaiting a global-leaderboard sync. */
-export const PENDING_SYNC_KEY = 'snowgliderPendingSync';
+// Cached v4 and v5 pages still use the original queue. A queue rewrite drops
+// foreign-version entries, so from v6 each scorer needs its own storage key.
+export const PENDING_SYNC_KEY = PHYSICS_VERSION < 6
+  ? 'snowgliderPendingSync'
+  : `snowgliderPendingSync_v${PHYSICS_VERSION}`;
 
 /**
  * A score earned while offline / signed-out that should sync to the global

@@ -112,7 +112,12 @@ export interface UpdateResult {
   currentSpeed: number;
   technique: SkiTechnique;
   justLanded: boolean;
+  /** Signed lateral load from the change in travel heading. Positive turns toward +X. */
+  turnLoad: number;
+  /** Closing speed normal to the landing surface, in world units per second. */
   landingForce: number;
+  /** Completed flight time in seconds, reported once on contact. */
+  landingAirTime: number;
   // Meaningful jumps (#47): set only on the frame a *manual* (player-initiated)
   // jump lands. `landingQuality` is null on every other frame; `airScoreDelta` is
   // the air-score points earned this frame (0 unless a manual jump just landed).
@@ -171,11 +176,8 @@ function updateSnowman(snowman: THREE.Object3D, delta: number, pos: PlayerPos, v
     velocity,
     isInAir: result.isInAir,
     verticalVelocity: result.verticalVelocity,
-    currentSpeed: result.currentSpeed,
     technique: result.technique,
-    // Steering sign for parallel ski angulation — recomputed from `controls`
-    // (in scope here) so the cosmetic pose matches #146.
-    steering: (controls.left ? -1 : 0) + (controls.right ? 1 : 0),
+    turnLoad: result.turnLoad,
     getTerrainHeight
   });
 

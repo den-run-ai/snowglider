@@ -1,5 +1,5 @@
 /**
- * Active leaderboard score-time bounds (physics v5).
+ * Active leaderboard score-time bounds (physics v6).
  *
  * `npm run test:floor` measures 60 seeds × three jump policies for each tier.
  * Fastest v4 reference finishes: Bunny 33.18s, Blue 21.87s, Black 21.73s, Expert 20.38s.

@@ -29,6 +29,7 @@ export const SKI_TOP_SHEET: Record<Difficulty, number> = {
 // these in absolute z, so their shared waist cross-section matches exactly (no seam).
 const SKI_Z_TAIL = -2.9;
 const SKI_Z_TIP = 3.3;
+export const SKI_ROOT_Y = 0.10;
 const SKI_Z_WAIST = -0.1;       // pivot / binding location
 const SKI_SEAM_OVERLAP = 0.28;  // how far each arm runs past the waist to hide the bend seam
 
@@ -165,7 +166,7 @@ export function createSkis(parent: THREE.Group, skiTopSheet?: number): { left: S
   // Build one ski (root group + tip/tail arms + binding). Mirrored by `side`.
   function createShapedSki(side: number): ShapedSki {
     const root = new THREE.Group();
-    root.position.set(side, 0.1, 1);
+    root.position.set(side, SKI_ROOT_Y, 1);
 
     // Two arms share the SAME longitudinal profile sampled in absolute ski-z, so their
     // cross-sections are identical at the waist seam; each is built in arm-local space

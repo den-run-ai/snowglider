@@ -148,13 +148,16 @@ async function main() {
       check(`${tier}: canonical tree and rock positions, sizes and tops match production`,
         JSON.stringify(layout) === JSON.stringify(canonicalLayouts[tier]), JSON.stringify(layout));
 
-      // Predict the line 0.85 s downhill and steer using ordinary inputs.
-      // Ease off Up in the tighter Black turns and in the air on Expert.
+      // Anticipate the edge transfer using the rider's actual momentum.
+      // Stay closer to Black's tight bends and set up earlier for Expert's
+      // kickers, where the player has little steering authority after launch.
       const black = tier === 'black';
+      const lead = black ? 0.75 : tier === 'expert' ? 0.95 : 0.85;
+      const margin = black ? 1 : tier === 'expert' ? 0.5 : 0.25;
+      const pace = black ? 6.5 : tier === 'expert' ? 9 : 7.5;
       const steer = ({ pos, velocity, line, isInAir }) => {
-        const err = pos.x + (black ? 0.4 : 0.5) * velocity.x - line.laneX(pos.z + velocity.z * 0.85);
-        const margin = black ? 1 : 0.25;
-        return { left: err > margin, right: err < -margin, up: !isInAir && -velocity.z < (black ? 6 : 7.5),
+        const err = pos.x + 0.5 * velocity.x - line.laneX(pos.z + velocity.z * lead);
+        return { left: err > margin, right: err < -margin, up: !isInAir && -velocity.z < pace,
           down: false, jump: false };
       };
       const runs = HISTORICAL_SEEDS.map(nonce => {

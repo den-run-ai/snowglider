@@ -18,15 +18,19 @@ For each `PHYSICS_VERSION` bump:
    limits, add a separate validator; do not change historical score validation.
 3. Add the new tier collections with the intended authenticated-read and
    ranked/unranked write policies. Keep every historical collection's policy.
-4. Run `node --import ./tests/loaders/register-ts-resolve.mjs
+4. Update the classic fallback in `src/boot/local-auth.js`, the score script
+   version in `vite.config.js`, and the Daily Mountain link fixtures. Keep the
+   earlier scoring graphs available for cached shells. After building, run
+   `node tests/run-node-suite.js cached-score-shell` to exercise both paths.
+5. Run `node --import ./tests/loaders/register-ts-resolve.mjs
    tests/remote-version-sync-tests.js` and `npm run test:firebase`. Both consume
    the complete schema history. The emulator verifies historical profile updates,
    bounds, monotonic scores, independent versions, and collection permissions.
-5. Deploy the additive Firestore rules before serving the new client. The existing
+6. Deploy the additive Firestore rules before serving the new client. The existing
    CI `deploy-rules` job uses the Rules REST API and runs before the Pages build;
    it requires the repository service-account secret, not a Firebase app or CLI.
    Keep that gate: a failed rules deployment must prevent the new client shipping.
-6. Tell players that comparable personal bests and boards start fresh under the
+7. Tell players that comparable personal bests and boards start fresh under the
    new physics version; existing historical data is retained.
 
 The fast gate replaces the active schema with its successor: complete new-version
@@ -34,10 +38,17 @@ rules still fail compatibility checks if the edit drops a previously shipped
 version. The Firebase mock accepts only the exact legacy and numeric-version tier
 naming shapes; typos fail immediately.
 
+Physics v6 separates times set with the new steering and jump dynamics from
+v5 times. Both versions rank all four levels independently using the same
+15 / 15 / 10 / 10 second floors for Bunny / Blue / Black / Expert and a
+600-second cap. Daily invitations carry the physics version alongside their
+date and tier. Old links are unavailable under new rules.
+
 Physics v4 separates the corrected tuck acceleration from v3 scores. The additive
 rules retain unversioned and v3 fields/boards; personal bests and ranked Blue times
-start fresh in v4. Bunny, Black and Expert remain unranked. Historical records are
-retained and are never copied into the v4 leaderboard.
+start fresh in v4. Bunny, Black and Expert were initially unranked and later
+gained separate v4 boards. Historical records are retained and are never copied
+into the v4 leaderboard.
 
 v4 uses a 15 s active Blue plausibility floor; legacy/v3 keep 18 s. The sampled
 fastest clean run was 21.87 s. Course length divided by the observed peak speed

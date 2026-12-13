@@ -174,7 +174,7 @@ export function avalancheGainForDistance(active: boolean, distance: number): num
   return t * AVAL_MAX_GAIN;
 }
 
-/** Landing-thump peak gain (0..~0.7) from airTime (seconds aloft). Returns 0 for
+/** Landing-thump peak gain (0..~0.7) from normalized impact speed. Returns 0 for
  *  trivial touchdowns so micro-bumps stay silent. */
 export function landGainForForce(force: number): number {
   const f = Number.isFinite(force) ? force : 0;
@@ -517,7 +517,7 @@ export const Sfx = (function() {
     },
 
     // One-shot: snowman touches down. A low thump + snow-compression puff scaled by
-    // how long it was airborne (force). Trivial touchdowns are silent.
+    // normalized impact speed (force). Trivial touchdowns are silent.
     // `quality` (JP-5, optional — absent/null keeps the legacy thump byte-identical,
     // which is what auto-jump/hop landings pass): a graded manual-jump landing layers
     // a grade cue on top — CLEAN gets a crisp rising stomp ping, SKETCHY a longer

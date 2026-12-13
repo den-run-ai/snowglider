@@ -99,6 +99,7 @@ interface FrameEvents {
   tookOff: boolean;                    // ground->air edge seen within the frame's substeps
   landingQuality: LandingQuality | null;
   landingForce: number;
+  landingAirTime: number;
   trickName: string | null;            // freestyle (#32): completed-trick label, Expert only
   obstacleCleared: 'tree' | 'rock' | null; // scored clear (JP-2): last cleared type this frame
 }
@@ -161,7 +162,7 @@ export function createMainLoop(deps: MainLoopDeps) {
   const interpCur = { x: 0, y: 0, z: 0 };
 
   function newFrameEvents(): FrameEvents {
-    return { justLanded: false, tookOff: false, landingQuality: null, landingForce: 0, trickName: null, obstacleCleared: null };
+    return { justLanded: false, tookOff: false, landingQuality: null, landingForce: 0, landingAirTime: 0, trickName: null, obstacleCleared: null };
   }
 
   // Reduce one substep's result into the frame's aggregated events (§5). Also advances
@@ -172,6 +173,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     if (result.justLanded) {
       ev.justLanded = true;
       ev.landingForce = result.landingForce;
+      ev.landingAirTime = result.landingAirTime;
       ev.landingQuality = result.landingQuality; // null for auto-jumps; non-null only on a manual jump
       ev.trickName = result.trickName;           // freestyle (#32): null outside an Expert trick landing
     }
@@ -370,9 +372,11 @@ export function createMainLoop(deps: MainLoopDeps) {
     // only touches the DOM when the tier actually changes).
     updateLevelHud(state.difficulty);
 
-    // Camera shake on a meaningful landing (scales with time spent aloft).
-    if (ev.justLanded && ev.landingForce > 0.25 && EffectsModule) {
-      EffectsModule.addShake(Math.min(1.2, ev.landingForce * 0.6));
+    // A typical jump closes at ~12 units/s. Keep shake and sound in their
+    // existing range while the rig receives the full surface-relative speed.
+    const impact = ev.landingForce / 12;
+    if (ev.justLanded && impact > 0.25 && EffectsModule) {
+      EffectsModule.addShake(Math.min(1.2, impact * 0.6));
     }
 
     // Meaningful jumps (#47): on a graded *manual*-jump landing, toast the air time +
@@ -394,7 +398,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     // advanced by this landing (aggregateEvents), so the label shows the chain the
     // landing just built (empty at ×1).
     if (ev.justLanded && ev.landingQuality && ev.landingQuality !== 'wipeout' && CourseModule) {
-      CourseModule.flashAir(ev.landingQuality, ev.landingForce, ev.trickName, comboLabel(comboStep));
+      CourseModule.flashAir(ev.landingQuality, ev.landingAirTime, ev.trickName, comboLabel(comboStep));
     }
 
     // Apparent wind for the scarf (#253): the wind a moving snowman feels is
@@ -416,7 +420,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     Flex.update(snowman, frameDelta, {
       speed: flexSpeed,
       technique: result.technique,
-      turnRate: flexSpeed > 1e-3 ? velocity.x / flexSpeed : 0, // zero-speed guard (no 0/0 NaN)
+      turnRate: result.turnLoad,
       justLanded: ev.justLanded,
       landingForce: ev.landingForce,
       isInAir: player.isInAir,
@@ -444,7 +448,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     Expression.update(snowman, frameDelta, {
       speed: flexSpeed,
       technique: result.technique,
-      turnRate: flexSpeed > 1e-3 ? velocity.x / flexSpeed : 0, // zero-speed guard (no 0/0 NaN)
+      turnRate: result.turnLoad,
       isInAir: player.isInAir,
       justLanded: ev.justLanded,
       landingQuality: ev.landingQuality,
@@ -458,7 +462,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     if (ev.tookOff) Sfx.jump();
     // Grade-keyed touchdown (JP-5): a graded manual-jump landing colors the thump
     // (CLEAN ping / SKETCHY skid-wash); null (auto-jump/hop) keeps the plain thump.
-    if (ev.justLanded) Sfx.land(ev.landingForce, ev.landingQuality);
+    if (ev.justLanded) Sfx.land(impact, ev.landingQuality);
   }
 
   const audioRight = new THREE.Vector3();
