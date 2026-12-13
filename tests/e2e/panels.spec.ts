@@ -147,6 +147,22 @@ async function expectHudLayout(page: Page): Promise<void> {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
+async function expectSceneSize(page: Page, { width, height }: { width: number; height: number }) {
+  const size = await page.locator('#gameCanvas canvas').evaluate((element: HTMLCanvasElement) => {
+    const { camera, renderer } = window as unknown as {
+      camera: { aspect: number }; renderer: { getPixelRatio(): number };
+    };
+    return {
+      css: [element.clientWidth, element.clientHeight],
+      buffer: [element.width, element.height],
+      ratio: renderer.getPixelRatio(), aspect: camera.aspect,
+    };
+  });
+  expect(size.css).toEqual([width, height]);
+  expect(size.buffer).toEqual([Math.floor(width * size.ratio), Math.floor(height * size.ratio)]);
+  expect(size.aspect).toBeCloseTo(width / height, 6);
+}
+
 test('replay keeps the touch pads clear of the HUD when browser bars return', async ({ page, hasTouch }, testInfo) => {
   test.skip(!hasTouch, 'Mobile controls only');
   test.setTimeout(120_000);
@@ -155,6 +171,7 @@ test('replay keeps the touch pads clear of the HUD when browser bars return', as
   const visible = { width: full.width, height: landscape ? 267 : 757 };
   await page.setViewportSize(full);
   await openPausedGame(page, true);
+  await setExpanded(page, '#toggleCamera', true, true);
   await page.evaluate(() => window.showGameOver?.('Tree Collision'));
   await expect(page.locator('#gameOverOverlay')).toBeVisible();
 
@@ -185,6 +202,9 @@ test('replay keeps the touch pads clear of the HUD when browser bars return', as
     return started;
   })).toBe(true);
   await expect(page.locator('#gameOverOverlay')).toBeHidden();
+  await expectSceneSize(page, visible);
+  await expect(page.locator('#toggleCamera')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#cameraControls .panel-pin')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.touch-jump')).toBeHidden();
   await expect(page.locator('.touch-control:visible')).toHaveCount(4);
   await testInfo.attach('replay-controls', { body: await page.screenshot(), contentType: 'image/png' });
@@ -211,6 +231,49 @@ test('replay keeps the touch pads clear of the HUD when browser bars return', as
     await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
   }
   expect(await presses.jsonValue()).toEqual(expected);
+
+  // When bars retract again, the old, smaller drawing buffer must not leave
+  // a blank strip. Dispatch just the visualViewport event, without Replay.
+  await page.evaluate(() => window.addEventListener('resize', (event) => event.stopImmediatePropagation(),
+    { capture: true }));
+  await resizeAndSettle(page, full);
+  await expectSceneSize(page, full);
+  // Folding for Replay keeps the preference and the pin remains operable.
+  await page.locator('#toggleCamera').tap();
+  const pin = page.locator('#cameraControls .panel-pin');
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+  await pin.tap();
+  await expect(pin).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('expanding and closing guest sign-in keeps Right reachable during a run', async ({ page, hasTouch, baseURL }, testInfo) => {
+  test.skip(!hasTouch || page.viewportSize()!.height > page.viewportSize()!.width, 'Short landscape controls');
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 844, height: 267 });
+  await mockFirebase(page, baseURL);
+  await openPausedGame(page, true);
+  await page.waitForFunction(() => window.AuthModule?.isFirebaseAvailable?.().auth === true);
+  await page.evaluate(async () => {
+    const path = '/tests/mocks/firebase.mjs';
+    const fb = await import(/* @vite-ignore */ path) as { emitAuthState(user: { uid: string; isAnonymous: boolean }): void };
+    fb.emitAuthState({ uid: 'guest', isAnonymous: true });
+  });
+  const chip = page.locator('#profileChip');
+  await expect(chip).toHaveAttribute('aria-expanded', 'false');
+  const hits = await page.evaluateHandle(() => {
+    const taps: boolean[] = [];
+    window.addEventListener('touchstart', () => taps.push(!!(window as GameWindow).getControls?.().right));
+    return taps;
+  });
+  for (const expanded of [true, false]) {
+    await chip.tap();
+    await expect(chip).toHaveAttribute('aria-expanded', String(expanded));
+    await expect(async () => expectNoOverlap(page, '.touch-right', '#gameStatsContainer')).toPass({ timeout: 3000 });
+    const pad = (await page.locator('.touch-right').boundingBox())!;
+    await page.touchscreen.tap(pad.x + pad.width / 2, pad.y + pad.height / 2);
+    expect((await hits.jsonValue()).at(-1)).toBe(true);
+    if (expanded) await testInfo.attach('guest-expanded', { body: await page.screenshot(), contentType: 'image/png' });
+  }
 });
 
 test('responsive panel layout has one consistent disclosure and no HUD collisions', async ({ page, hasTouch }, testInfo) => {

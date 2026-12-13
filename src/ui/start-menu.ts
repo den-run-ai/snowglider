@@ -16,7 +16,7 @@ import { buildDifficultyPicker as buildDifficultyPickerUI, type DifficultyPicker
 import { isOnline, watchConnectivity } from '../offline/offline-state.js';
 import { ensureOfflineBadge, setOfflineBadgeVisible } from '../offline/offline-ui.js';
 import { initInstallPrompt, type InstallPromptController } from '../pwa/install-prompt.js';
-import { closeOverlayFocus, focusGameCanvas, openOverlayFocus } from './accessibility.js';
+import { closeOverlayFocus, focusGameCanvas, isOverlayCovered, openOverlayFocus } from './accessibility.js';
 import { getStartupStatus, showStartupError, subscribeStartupStatus, type StartupStatus } from '../boot/startup-status.js';
 import { parseDailyChallenge } from '../daily-challenge.js';
 import { readSharedRun } from '../shared-run.js';
@@ -169,6 +169,9 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
     // Click/touch compatibility events and retained callbacks must not reset an
     // already-starting run or create a second loop/intro.
     if (!startContainer || startContainer.style.display === 'none') return false;
+    // About and Feedback can open while a queued Start is warming the scene.
+    // Leave the request pending until the nested dialog releases focus.
+    if (isOverlayCovered(startContainer)) return false;
     if (showStartupError()) return false;
     // Unlock inside the original user gesture, even when scripts are still loading.
     // Audio readiness never blocks play; the browser still enforces autoplay policy.
@@ -212,10 +215,7 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
       return false;
     }
 
-    if (startGamePending) {
-      startGamePending = false;
-      return startGame();
-    }
+    if (startGamePending) return startGame();
 
     setStartButtonWaiting(false);
     return true;
@@ -352,7 +352,9 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
     }
     document.getElementById('aboutGameButton')?.setAttribute('aria-expanded', 'false');
     if (aboutPanel) closeOverlayFocus(aboutPanel);
-    document.getElementById('aboutGameButton')?.focus({ preventScroll: true });
+    if (document.getElementById('startGameContainer')?.style.display !== 'none') {
+      document.getElementById('aboutGameButton')?.focus({ preventScroll: true });
+    }
   }
 
   function initializeStartMenu() {
@@ -396,9 +398,10 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
       }, listenerOptions);
     });
     const account = document.getElementById('authContainer');
-    if (startContainer) openOverlayFocus(startContainer, {
+    if (startContainer && !isOverlayCovered(startContainer)) openOverlayFocus(startContainer, {
       initialFocus: document.getElementById('startGameButton'),
       allowed: account ? [account] : [], modal: false,
+      onResume: () => { if (startGamePending) startPendingGameIfReady(); },
     });
     // Surface the account/sign-in control above the start overlay while it's up.
     document.body.classList.add('start-screen-active');

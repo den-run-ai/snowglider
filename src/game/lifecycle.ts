@@ -41,6 +41,7 @@ export interface LifecycleDeps extends
   // button (the loop keeps running), so it must reseed here or the stale pre-reset position
   // leaks into the render lerp and the first diagnostics step.
   resetLoopState: () => void;
+  resizeScene?: () => void;
   // A level change hands off to another scene instead of resetting this one.
   maybeRebuildForRunTier?: () => boolean;
   // Optional AbortSignal tying the game-lifetime DOM listeners wired in initLifecycleUI
@@ -160,6 +161,16 @@ export function createLifecycle(deps: LifecycleDeps) {
     if (CourseModule) CourseModule.reset();
     if (EffectsModule) EffectsModule.reset();
     // A same-level replay reuses the document and may receive no resize event.
+    // Fold compact panels before measuring. A pin prevents idle folding but
+    // should never leave a new run's steering or Brake under a previous tray.
+    if (isCompactPanelViewport()) {
+      for (const id of ['controlsInfo', 'gameStatsContainer', 'cameraControls']) {
+        const panel = document.getElementById(id);
+        const toggle = panel?.querySelector<HTMLElement>('.panel-disclosure');
+        if (panel && toggle && !panel.classList.contains('collapsed')) setPanelCollapsed(panel, toggle, true);
+      }
+    }
+    deps.resizeScene?.();
     Controls.updateTouchRegions();
     announceGameStatus(`${getDifficultyConfig(state.difficulty).label} run started.`);
   }

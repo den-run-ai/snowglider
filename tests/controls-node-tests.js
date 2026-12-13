@@ -55,9 +55,10 @@ function keyup(key) {
 }
 // jsdom lacks TouchEvent; the handlers only read event.changedTouches, so a plain
 // Event carrying a changedTouches array exercises them exactly.
-function dispatchTouch(type, target, points) {
+function dispatchTouch(type, target, points, timeStamp) {
   const event = /** @type {any} */ (new window.Event(type, { bubbles: true, cancelable: true }));
   event.changedTouches = points;
+  if (timeStamp !== undefined) Object.defineProperty(event, 'timeStamp', { value: timeStamp });
   target.dispatchEvent(event);
   return event;
 }
@@ -237,6 +238,50 @@ async function main() {
   check('keyup does not clear a control a live touch still holds', controls.left === true);
   dispatchTouch('touchend', document, [{ identifier: 68, clientX: L[0], clientY: L[1] }]);
   check('lifting the touch after the keyup releases the control', controls.left === false);
+  Controls.resetControls();
+
+  console.log('\n--- partial touch cancellation across physics ticks ---');
+  const turn = { identifier: 80, clientX: L[0], clientY: L[1] };
+  const jump = { identifier: 81, clientX: W / 2, clientY: H / 2 };
+  const tick = 1000 / 60;
+  // The same gesture at 30 fps delivers all four events before the first
+  // fixed step. At 60 fps the first step runs before either finger lifts.
+  for (const fps of [30, 60]) {
+    Controls.resetControls();
+    dispatchTouch('touchstart', document, [turn], 1);
+    dispatchTouch('touchstart', document, [jump], 5);
+    let takeoff = fps === 60 ? Controls.sampleControls(tick) : null;
+    dispatchTouch('touchend', document, [jump], 20);
+    dispatchTouch('touchcancel', document, [turn], 28);
+    takeoff ??= Controls.sampleControls(tick);
+    check(`${fps} fps: canceling steering preserves the completed jump and takeoff direction`,
+      takeoff.jump && takeoff.left);
+    check(`${fps} fps: the jump releases on the next step and steering clears`,
+      !Controls.sampleControls(2 * tick).jump && !Controls.sampleControls(3 * tick).left);
+  }
+
+  // Cancel the second press before a paint. Keep the first completed tap
+  // and the steering change made while the canceled finger was still down.
+  Controls.resetControls();
+  dispatchTouch('touchstart', document, [jump], 1);
+  dispatchTouch('touchend', document, [jump], 5);
+  dispatchTouch('touchstart', document, [jump], 8);
+  dispatchTouch('touchstart', document, [turn], 10);
+  dispatchTouch('touchcancel', document, [jump], 12);
+  check('canceling a second jump keeps the first tap', Controls.sampleControls(tick).jump);
+  check('the first jump releases', !Controls.sampleControls(2 * tick).jump);
+  const afterCancel = Controls.sampleControls(3 * tick);
+  check('canceling a queued jump prevents takeoff and preserves steering', !afterCancel.jump && afterCancel.left);
+  Controls.resetControls();
+
+  // Once sampled, an active hold ends at the cancellation time.
+  dispatchTouch('touchstart', document, [jump], 1);
+  Controls.sampleControls(tick);
+  dispatchTouch('touchstart', document, [turn], 20);
+  dispatchTouch('touchcancel', document, [jump], 40);
+  const beforeRelease = Controls.sampleControls(2 * tick);
+  check('canceling a sampled jump preserves its timing', beforeRelease.jump && beforeRelease.left
+    && !Controls.sampleControls(3 * tick).jump);
   Controls.resetControls();
 
   console.log('\n--- scrollable controls guide: touch passthrough (mobile) ---');

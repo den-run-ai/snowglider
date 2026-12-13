@@ -278,6 +278,23 @@ async function main() {
     launches === 1 && startContainer.style.display === 'none');
   startContainer.style.display = 'flex';
 
+  console.log('\n--- nested dialogs preserve deferred Start and restore the HUD ---');
+  setStartupStatus('warming');
+  SM.initializeStartMenu();
+  btn.click();
+  SM.showAbout();
+  SM.initializeStartMenu();
+  setStartupStatus('ready');
+  window.dispatchEvent(new window.Event('snowglider:game-scripts-ready'));
+  check('readiness and repeated callbacks cannot start behind About',
+    !SM.startPendingGameIfReady() && !SM.startGame() && launches === 1 && btn.disabled
+    && document.activeElement === aboutPanel && gameCanvas.inert);
+  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+  window.dispatchEvent(new window.Event('snowglider:game-scripts-ready'));
+  check('Escape resumes exactly one pending run and restores interactive canvas focus',
+    launches === 2 && !btn.disabled && !gameCanvas.inert && document.activeElement === gameCanvas);
+  startContainer.style.display = 'flex';
+
   console.log('\n--- successful start when ready ---');
   launches = 0;
   const started = SM.startGame();

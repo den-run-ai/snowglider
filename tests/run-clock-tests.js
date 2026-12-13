@@ -474,6 +474,17 @@ async function main() {
 
     loop.animate(t0 + 3300); // normal frame: physics moves again
     check('physics resumes normally after the live reseed', player.pos.z !== zAfterRun);
+    // Reset while hidden, then deliver a queued callback from before Reset.
+    // Neither the paused nor the resume branch may rewind the new run's clock.
+    t = 5000; doc.setVisibility('hidden');
+    loop.resetLoopState(false, t);
+    loop.animate(4400);
+    t = 5010; doc.setVisibility('visible');
+    loop.animate(4500);
+    loop.animate(5017);
+    check('a stale resume after reset preserves the new clock and ranked eligibility',
+      state.simElapsed === 1 / 60 && !state.timingCompromised);
+
     check('no frame threw into the fatal-error overlay',
       document.getElementById('fatalErrorOverlay') === null);
   }

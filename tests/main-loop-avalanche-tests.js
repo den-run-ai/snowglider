@@ -221,6 +221,51 @@ async function main() {
     delete window.firebaseModules;
   }
 
+  // The ended run can still own a queued rAF when Replay is pressed. Hold it
+  // through 500 ms of results, then deliver it one tick into the next run.
+  {
+    const { mock } = require('node:test');
+    let now = 1000;
+    const h = makeLoop();
+    const lifecycle = createLifecycle(/** @type {any} */ ({
+      state: h.state, player: h.player, snowman: h.snowman,
+      cameraManager: { initialize() {} },
+      gameOverOverlay: document.createElement('div'),
+      restartButton: document.createElement('button'),
+      startLoop: h.loop.startLoop, resetLoopState: h.loop.resetLoopState,
+    }));
+    try {
+      mock.method(performance, 'now', () => now);
+      mock.method(AudioModule, 'enableSound', () => {});
+      mock.method(Sfx, 'unlock', () => {});
+      h.loop.startLoop();
+      h.state.gameActive = false;
+      const queued = rafCalls;
+      now += 500;
+      lifecycle.restartGame();
+      check('early Replay reuses the pending frame', rafCalls === queued && h.state.animationRunning);
+      now += STEP_MS;
+      h.loop.animate(now);
+      check('recap delay neither advances nor disqualifies the new run',
+        h.state.simElapsed === 1 / 60 && !h.state.timingCompromised && rafCalls === queued + 1);
+
+      // A rAF timestamp can precede Reset even when delivered afterwards.
+      now += 500;
+      lifecycle.resetSnowman();
+      h.loop.animate(now - 100);
+      check('stale timestamp cannot advance the new run', h.state.simElapsed === 0);
+      now += STEP_MS;
+      h.loop.animate(now);
+      check('stale timestamp cannot rewind the frame clock', h.state.simElapsed === 1 / 60);
+      lifecycle.resetSnowman();
+      now += 500;
+      h.loop.animate(now);
+      check('a real 500 ms stall after Reset still disqualifies the run', h.state.timingCompromised);
+    } finally {
+      mock.restoreAll();
+    }
+  }
+
   // A landing on the first of several physics ticks must reach the same
   // render once. The timer, normal impact speed and sound gain have different
   // units. Repainting before the next tick must not re-trigger absorption.
@@ -232,7 +277,7 @@ async function main() {
       Flex.update = (_rider, _dt, motion) => { if (motion.justLanded) hits.push(motion.landingForce); };
       Sfx.land = impact => { sounds.push(impact); };
       CourseModule.flashAir = (_quality, seconds) => { times.push(seconds); };
-      h.loop.resetLoopState();
+      h.loop.resetLoopState(false, 0);
       h.player.pos.y += 0.02;
       h.player.isInAir = true;
       h.player.airTime = 1.25;
@@ -261,7 +306,7 @@ async function main() {
       state: { snowTrails: { update(_dt, rider) { grooveZ = rider.position.z; } } },
       renderer: { render() { renderedZ = h.snowman.position.z; }, setSize() {} },
     });
-    h.loop.resetLoopState();
+    h.loop.resetLoopState(false, 0);
     h.loop.animate(25);
     const firstZ = grooveZ;
     const physicsZ = h.player.pos.z;
@@ -419,7 +464,7 @@ async function main() {
       const flyoverGust = Wind.sample();
       check('flyover advances wind and snow without skiing or sound',
         operations.join(',') === 'wind,snow' && h.state.simElapsed === 0 && flyoverGust.gust !== initial.gust);
-      h.loop.resetLoopState(true);
+      h.loop.resetLoopState(true, 0);
       check('handoff preserves flyover weather', Wind.sample().gust === flyoverGust.gust);
       operations.length = samples.length = 0;
       h.loop.animate(17);

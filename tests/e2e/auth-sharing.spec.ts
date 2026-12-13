@@ -393,3 +393,33 @@ test('a shared time reaches a new player, survives retry and cannot leak into a 
   const reply = await page.evaluate(() => (window as Window & { copied?: string }).copied);
   expect(reply?.split('\n').pop()).toBe(`https://snowglider.ai/?play=blue&via=share&target=23500&runv=${PHYSICS_VERSION}`);
 });
+
+test('a shared run follows repeated level changes on replay and reload', async ({ page, hasTouch, baseURL }, testInfo) => {
+  test.skip(!['chromium', 'Mobile Safari'].includes(testInfo.project.name), 'One pointer and one touch browser.');
+  test.setTimeout(180_000); // Three WebGL scenes plus a reload on a software GPU.
+  await mockFirebase(page, baseURL);
+  await page.addInitScript(() => {
+    // The saved preference must not mask a stale address on reload.
+    Storage.prototype.getItem = () => { throw new DOMException('Storage blocked', 'SecurityError'); };
+    Storage.prototype.setItem = () => { throw new DOMException('Storage blocked', 'SecurityError'); };
+  });
+  await gotoGame(page, `?play=blue&via=share&target=24500&runv=${PHYSICS_VERSION}&intro=off#run`);
+  await expect(page.locator('#gameIntro')).toContainText('24.50s');
+  await startGame(page);
+  for (const [tier, label] of [['black', 'Black'], ['expert', 'Expert']] as const) {
+    await page.evaluate(() => window.showGameOver?.('Tree Collision'));
+    await activate(page.locator(`#finishDifficultyPicker [data-difficulty="${tier}"]`), hasTouch);
+    await activate(page.locator('#restartButton'), hasTouch);
+    await page.waitForFunction(() => (window as GameWindow).gameActive === true);
+    await expect(page.locator('#levelValue')).toContainText(label);
+    const url = new URL(page.url());
+    expect(url.searchParams.get('play')).toBe(tier);
+    for (const key of ['via', 'target', 'runv']) expect(url.searchParams.has(key)).toBe(false);
+    expect(url.searchParams.get('intro')).toBe('off');
+    expect(url.hash).toBe('#run');
+  }
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.locator('#difficultyPicker [data-difficulty="expert"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#gameIntro')).not.toContainText('24.50s');
+  expect(new URL(page.url()).searchParams.has('play')).toBe(false);
+});
