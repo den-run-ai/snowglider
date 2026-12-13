@@ -19,7 +19,7 @@
 import * as THREE from 'three';
 import { setupScene } from '../game/scene-setup.js';
 import { createRock } from '../mountains/rocks.js';
-import { getTerrainHeight, getTerrainGradient } from '../mountains/terrain.js';
+import { getTerrainHeight } from '../mountains/terrain.js';
 import { Sky } from '../sky.js';
 import { Trees } from '../trees.js';
 import { ROCK_GALLERY_SAMPLES } from './rock-gallery-samples.js';
@@ -88,6 +88,7 @@ export async function initRockGallery(): Promise<NonNullable<Window['__rockGalle
       rock = createRock(sample.size, {
         cliff: sample.kind !== 'boulder',
         seed: sample.seed,
+        ...(sample.maxHorizontalReach !== undefined ? { maxHorizontalReach: sample.maxHorizontalReach } : {}),
         ...(sample.maxHorizontalReach !== undefined
           ? { maxHorizontalReach: sample.maxHorizontalReach } : {}),
       });
@@ -95,16 +96,13 @@ export async function initRockGallery(): Promise<NonNullable<Window['__rockGalle
       Math.random = realRandom;
     }
 
-    // Same grounding transform addRocks applies: sink into the terrain and align to
-    // the local slope. Yaw comes from a per-sample seeded stream (addRocks draws it
+    // Same grounding transform addRocks applies: sink into the terrain and keep
+    // the snow shelves level. Yaw comes from a per-sample seeded stream (addRocks draws it
     // from global Math.random; the gallery must be reproducible frame-to-frame).
     const h = getTerrainHeight(x, z);
     const sink = sample.kind === 'boulder' ? 0.3 : 0.28;
     rock.position.set(x, h - sample.size * sink, z);
     rock.rotation.y = mulberry32(sample.seed ^ 0x51ab)() * Math.PI * 2;
-    const g = getTerrainGradient(x, z);
-    rock.rotation.x = Math.atan(g.z) * 0.8;
-    rock.rotation.z = -Math.atan(g.x) * 0.8;
     rock.userData.gallerySampleId = sample.id;
     galleryGroup.add(rock);
   }

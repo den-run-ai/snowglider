@@ -13,13 +13,14 @@
 // import — this is a plain one-way dependency (terrain-mesh -> trees -> terrain/noise).
 import * as THREE from 'three';
 import { Trees, type TreePosition } from './trees.js';
-import { heightMap, getTerrainHeightUncached } from './terrain.js';
+import { heightMap, getTerrainHeightUncached, hasActiveCorridor } from './terrain.js';
 import {
   createTerrainSnowTextures,
   applySnowVertexColors,
   applySmoothShadingNormals,
 } from './snow-surface.js';
 import { addRocks, type RockPosition } from './rocks.js';
+import { applyBankRock } from './bank-rock.js';
 import { addContactShadows } from './contact-shadows.js';
 import { getTerrainHeight as sampleTerrainHeight } from './terrain.js';
 import { withGameplayStream } from '../run-context.js';
@@ -81,7 +82,8 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   // One coherent height field supplies wind-shaped normals, cool hollow colour
   // and compressed-shoulder roughness. Grain remains subordinate to the larger
   // drifts, so the surface reads as shaped snow instead of uniform white noise.
-  const snow = createTerrainSnowTextures();
+  const banked = hasActiveCorridor();
+  const snow = createTerrainSnowTextures(banked);
   // Pass the 151x201 grid so the slope tint also bakes the cavity/AO term (hollows
   // read as shaded depressions, not flat white). Same grid as applySmoothShadingNormals.
   applySnowVertexColors(geometry, 151, 201);
@@ -96,6 +98,7 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
     vertexColors: true
   });
 
+  if (banked) applyBankRock(geometry, material);
   const terrain = new THREE.Mesh(geometry, material);
   terrain.receiveShadow = true;
   terrain.name = 'terrain'; // Add a name for easy identification

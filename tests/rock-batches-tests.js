@@ -103,6 +103,16 @@ async function main() {
     }
     assert.deepEqual(off.rendered.filter(r => r.size >= ROCK_COLLISION_MIN_SIZE),
       off.hazards.map(({ x, y, z, size }) => ({ x, y, z, size })), `${tier}: every large visible rock collides`);
+    // All four runs include tilted slopes. After sculpting, the snow-catching
+    // crown should still be at the v5 clearance height less the cosmetic sink.
+    const collidable = off.rocks.filter((_, i) => off.rendered[i].size >= ROCK_COLLISION_MIN_SIZE);
+    for (const [i, hazard] of off.hazards.entries()) {
+      const mesh = collidable[i];
+      const top = new THREE.Box3().setFromObject(mesh, true).max.y;
+      const gap = hazard.topY - top;
+      assert(gap >= -1e-5 && gap <= hazard.size * 0.08 + 1e-5,
+        `${tier}: visible rock and jump height disagree at ${hazard.z} (gap ${gap})`);
+    }
     assert.deepEqual(on.hazards, off.hazards, `${tier}: collision tops/positions unchanged`);
     assert.deepEqual(on.rendered, off.rendered, `${tier}: contact-shadow positions unchanged`);
     assert.equal(on.sentinel, off.sentinel, `${tier}: downstream RNG unchanged`);
