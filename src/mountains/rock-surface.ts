@@ -1,5 +1,5 @@
 // A weathered rock built as a closed sequence of cross-sections. Generate each
-// corner ONCE, then fan it out into flat-shaded triangles. Jittering those
+// corner ONCE, then fan it out into UV-mapped triangles. Jittering those
 // copies independently (as on the old non-indexed solid) leaves daylight between
 // adjacent faces, especially when seen against snow.
 import * as THREE from 'three';
@@ -37,7 +37,7 @@ function sections(cliff: boolean, ledge: number, split: number): Section[] {
 
 /** Replace the collision template's attributes in place, retaining its single
  * UUID draw and material/batch lifecycle. Angles advance towards +Z. */
-export function sculptRock(geometry: THREE.BufferGeometry, opts: SurfaceOptions): void {
+export function sculptRock(geometry: THREE.BufferGeometry, opts: SurfaceOptions): THREE.Vector3[] {
   const { size, cliff, seed, summit } = opts;
   const rng = makeSceneryRng(seed ^ 0xb6c981d);
   // Small loose stones need fewer facets than the large hazards.
@@ -95,6 +95,7 @@ export function sculptRock(geometry: THREE.BufferGeometry, opts: SurfaceOptions)
 
   const pos = new Float32Array(rows.length * sides * 2 * 9);
   const uv = new Float32Array(pos.length / 3 * 2);
+  const corners: THREE.Vector3[] = [];
   let cursor = 0;
   const u0 = rng(), v0 = rng();
   const normal = new THREE.Vector3(), edge = new THREE.Vector3();
@@ -106,6 +107,7 @@ export function sculptRock(geometry: THREE.BufferGeometry, opts: SurfaceOptions)
     for (const v of [a, b, c]) {
       uv[cursor / 3 * 2] = u0 + (nx > nz ? v.z : v.x) * 0.46;
       uv[cursor / 3 * 2 + 1] = v0 + (ny > Math.max(nx, nz) ? (nx > nz ? v.x : v.z) : v.y) * 0.46;
+      corners.push(v);
       v.toArray(pos, cursor);
       cursor += 3;
     }
@@ -131,4 +133,5 @@ export function sculptRock(geometry: THREE.BufferGeometry, opts: SurfaceOptions)
   geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geometry.deleteAttribute('normal');
   geometry.computeVertexNormals();
+  return corners;
 }

@@ -9,6 +9,7 @@
 // (Stage R-mountains, issue #34).
 import * as THREE from 'three';
 import { rectangularNoise } from './snow-texture.js';
+import { smoothRockCorners } from './rock-smoothing.js';
 import { sculptRock } from './rock-surface.js';
 import { batchStaticRocks } from './rock-batches.js';
 import {
@@ -107,6 +108,7 @@ function getRockNormalTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const SIZE = 128;
   const height = new Float32Array(SIZE * SIZE);
+  const tone = new Float32Array(SIZE * SIZE);
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const u = x / SIZE, v = y / SIZE;
@@ -114,6 +116,10 @@ function getRockNormalTexture(): THREE.CanvasTexture | null {
       // the patch tiles continuously without a repeating interference grid.
       const w = v + 0.06 * rectangularNoise(u, v, 4, 3, 0xa57);
       const vein = Math.abs(rectangularNoise(u, w, 5, 14, 0xc8f));
+      const mottling = rectangularNoise(u, w, 4, 6, 0x379);
+      tone[y * SIZE + x] = 0.56 + 0.54 * mottling - 0.37 * vein
+        + 0.39 * rectangularNoise(u, w, 28, 32, 0x8f6)
+        + 0.32 * rectangularNoise(u, v, 75, 64, 0x87a);
       height[y * SIZE + x] = 0.75 * vein + 0.35 * rectangularNoise(u, w, 21, 33, 0x73b)
         + 0.18 * rectangularNoise(u, v, 53, 58, 0x13e);
     }
@@ -139,7 +145,7 @@ function getRockNormalTexture(): THREE.CanvasTexture | null {
       const idx = (y * SIZE + x) * 4;
       data[idx] = (nx * 0.5 + 0.5) * 255;
       data[idx + 1] = (ny * 0.5 + 0.5) * 255;
-      data[idx + 2] = (nz / len * 0.5 + 0.5) * 255;
+      data[idx + 2] = tone[y * SIZE + x]! * 255;
       data[idx + 3] = 255;
     }
   }
@@ -170,11 +176,39 @@ function getRockMaterial(cliff: boolean): THREE.MeshStandardMaterial {
     color: 0xffffff,
     roughness: cliff ? 0.95 : 0.9,
     metalness: 0.0, // matte rock/snow, not the shiny grey crystal it read as before
-    flatShading: true,
+    flatShading: false,
     vertexColors: true,
     normalMap,
-    normalScale: new THREE.Vector2(cliff ? 0.6 : 0.4, cliff ? 0.6 : 0.4)
+    normalScale: new THREE.Vector2(cliff ? 0.34 : 0.24, cliff ? 0.34 : 0.24)
   }));
+  // Blend the same grain tile in three world planes. A hard switch of UV
+  // projection at a triangle boundary otherwise leaves a straight seam even
+  // after the normals match. RG stores the two relief slopes, B the mineral
+  // tone. World space works identically before and after static batching.
+  mat.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockTile;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vRockTile = (modelMatrix * vec4(position, 1.0)).xyz * 0.39;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockTile;')
+      .replace('#include <normal_fragment_maps>', `
+        #ifdef USE_NORMALMAP
+          vec3 worldNormal = inverseTransformDirection(normal, viewMatrix);
+          vec3 weights = worldNormal * worldNormal;
+          vec3 grainX = texture2D(normalMap, vRockTile.zy).rgb;
+          vec3 grainY = texture2D(normalMap, vRockTile.xz).rgb;
+          vec3 grainZ = texture2D(normalMap, vRockTile.xy).rgb;
+          vec3 relief = vec3(0., grainX.g * 2. - 1., grainX.r * 2. - 1.) * weights.x
+                      + vec3(grainY.r * 2. - 1., 0., grainY.g * 2. - 1.) * weights.y
+                      + vec3(grainZ.r * 2. - 1., grainZ.g * 2. - 1., 0.) * weights.z;
+          float tone = dot(weights, vec3(grainX.b, grainY.b, grainZ.b)) - 0.5;
+          float stone = 1.0 - smoothstep(0.58, 0.92, diffuseColor.g);
+          diffuseColor.rgb *= 1.0 + stone * 0.53 * tone;
+          normal = normalize(normal + mat3(viewMatrix) * relief * normalScale.x * mix(0.3, 1.0, stone));
+        #endif`);
+  };
+  mat.customProgramCacheKey = () => 'rock-grain-v1';
   if (cliff) cliffMaterial = mat; else boulderMaterial = mat;
   return mat;
 }
@@ -434,6 +468,18 @@ function faceHash01(seed: number, face: number): number {
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
   h = (h ^ (h >>> 16)) >>> 0;
   return h / 4294967296;
+}
+
+function restoreSnowCaps(geometry: THREE.BufferGeometry): void {
+  // Restore bright snow on contiguous upper shelves after blending. Use the
+  // interpolated corner, never a triangle-wide threshold at the snow line.
+  const color = geometry.getAttribute('color');
+  const normal = geometry.getAttribute('normal');
+  for (let i = 0; i < color.count; i++) {
+    const r = color.getX(i), g = color.getY(i), b = color.getZ(i);
+    const cap = smoothstep(0.58, 0.88, Math.min(r, g, b)) * smoothstep(0.48, 0.8, normal.getY(i));
+    color.setXYZ(i, r + (SNOW_WHITE.r - r) * cap, g + (SNOW_WHITE.g - g) * cap, b + (SNOW_WHITE.b - b) * cap);
+  }
 }
 
 /**
@@ -911,12 +957,14 @@ function buildRock(size: number, opts: RockOptions, placement?: { x: number; z: 
       Math.abs(x - activeLaneX(z)) - ROCK_COLLISION_PATH_HALF_WIDTH,
       Math.hypot(x - SNOWMAN_START_X, z - SNOWMAN_START_Z) - ROCK_COLLISION_START_CLEAR_RADIUS);
   }
-  sculptRock(geometry, {
+  const corners = sculptRock(geometry, {
     size, cliff, summit, seed: opts.warp === false && opts.scrape === false ? 0 : shapeSeed,
     maxReach,
     scraped: opts.scrape !== false,
   });
   applyRockSnowColors(geometry, rockColor, { cliff, seed: shapeSeed });
+  smoothRockCorners(geometry, corners, cliff);
+  restoreSnowCaps(geometry);
   rock.castShadow = true;
   rock.receiveShadow = true;
   // Tag every rock so addRocks' re-run de-dup sweep can find it by flag rather than
@@ -1150,9 +1198,8 @@ export function addRocks(
         }, { x: rx, z: pz });
         rock.position.set(rx, ry - PINCH_SIZE * 0.28, pz);
         scene.add(rock);
-        if (grounding) {
-          collarEntries.push({ x: rx, z: pz, size: PINCH_SIZE, seed: shapeSeed(rx, pz) });
-        }
+        // These sit against the bank itself. An extra snow dome intersects
+        // the steep wall in thin white wedges. Keep the contact shadow only.
         collisionRockPositions.push({
           x: rx, y: ry, z: pz, size: PINCH_SIZE,
           topY: ry - PINCH_SIZE * 0.28 + summit,

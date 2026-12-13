@@ -26,6 +26,7 @@ async function main() {
   testFootprints(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, { ...ctx, getTerrainHeight });
   testGrounded(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testSnowCap(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
+  testShading(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testMaterial(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testDeterminism(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testStreamNeutrality(buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
@@ -121,6 +122,30 @@ function testSnowCap(THREE, build, makeSceneryRng, budget, ctx) {
   check('steep faces remain exposed even high on the cliff', bareWalls > 30 && snowyWalls === 0);
   check('has a bright snow cap (max luminance high)', maxL > 0.85);
   check('has darker rock (a real gradient, not flat)', maxL - minL > 0.15);
+}
+
+function testShading(THREE, build, makeSceneryRng, budget, ctx) {
+  console.log('--- buildCliffBands: shading across triangulated ledges ---');
+  const mesh = cliffMesh(THREE, build(makeSceneryRng(6), budget, ctx));
+  check('the material uses the blended normals', mesh.material.flatShading === false);
+  const { position, normal } = mesh.geometry.attributes;
+  const raw = mesh.geometry.clone();
+  raw.computeVertexNormals();
+  const a = new THREE.Vector3(), b = new THREE.Vector3();
+  const gap = (attr, i, j) => a.fromBufferAttribute(attr, i).angleTo(b.fromBufferAttribute(attr, j));
+  let mild = 0, blended = 0, folds = 0, preserved = 0;
+  // Each slab quad is emitted as ABC, ACD. Compare the two copies of
+  // each diagonal endpoint with the actual angle between the triangles.
+  for (let i = 0; i < position.count; i += 6) {
+    if (position.getY(i) <= 0 || position.getY(i + 2) <= 0) continue;
+    const original = gap(raw.attributes.normal, i, i + 3);
+    const rendered = (gap(normal, i, i + 3) + gap(normal, i + 2, i + 4)) / 2;
+    if (original < Math.PI / 5) { mild += original; blended += rendered; }
+    if (original > Math.PI / 2) { folds += original; preserved += rendered; }
+  }
+  check('shallow diagonals shade smoothly', mild > 0 && blended < 0.5 * mild);
+  check('sharp changes in direction retain a crease', folds > 0 && preserved > 0.55 * folds);
+  raw.dispose();
 }
 
 function testMaterial(THREE, build, makeSceneryRng, budget, ctx) {

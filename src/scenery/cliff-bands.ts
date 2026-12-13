@@ -1,6 +1,7 @@
 // Flank cliffs (#320). One static, shadowless draw outside the playable |x| <= 120.
 // Nothing here enters the terrain, collision or course state.
 import * as THREE from 'three';
+import { smoothRockCorners } from '../mountains/rock-smoothing.js';
 import { makeSceneryRng, withPrivateThreeRandom } from './scenery-rng.js';
 import type { SceneryBudget } from './scenery-budget.js';
 import type { SceneryContext } from './scenery.js';
@@ -11,11 +12,12 @@ const DOWNHILL_END = -188;
 const FOOT = -14;
 const SLICES_PER_SPUR = 5;
 
-/** Sweep a broken ridge across the flank. Neighboring faces use the same
- * corner positions, but different normals and snow coverage. The toe and
+/** Sweep a broken ridge across the flank. Adjacent facets share corner
+ * references so light and snow blend across the face of each slab. The toe and
  * both ends continue below the snow surface so no skirt edge is visible. */
 function ridgeGeometry(rng: () => number, count: number): THREE.BufferGeometry {
   const positions: number[] = [];
+  const corners: THREE.Vector3[] = [];
   const colors: number[] = [];
   const normal = new THREE.Vector3();
 
@@ -25,6 +27,7 @@ function ridgeGeometry(rng: () => number, count: number): THREE.BufferGeometry {
     const snow = smoothstep(normal.y, 0.31, 0.78);
     for (const p of [a, b, c]) {
       const tone = shade * (0.85 + 0.15 * smoothstep(p.y, 0, 28));
+      corners.push(p);
       positions.push(p.x, p.y, p.z);
       colors.push(lerp(0.68 * tone, 0.93, snow), lerp(0.7 * tone, 0.96, snow), lerp(0.76 * tone, 1, snow));
     }
@@ -85,6 +88,7 @@ function ridgeGeometry(rng: () => number, count: number): THREE.BufferGeometry {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
+  smoothRockCorners(geometry, corners, true);
   return geometry;
 }
 
@@ -101,7 +105,7 @@ export function buildCliffBands(rng: () => number, budget: SceneryBudget, ctx: S
     const group = new THREE.Group();
     group.name = 'cliff-bands';
     const geo = ridgeGeometry(detail, count);
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, fog: true });
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, fog: true });
     const cliffs = new THREE.InstancedMesh(geo, mat, 2);
     cliffs.name = 'cliff-outcrops';
     for (let i = 0; i < 2; i++) {

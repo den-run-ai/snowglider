@@ -103,6 +103,42 @@ function mulberry32(seed) {
     }
   });
 
+  runTest('shared edges blend both lighting and stone colour on gently tilted faces', () => {
+    for (const sample of ROCK_GALLERY_SAMPLES) {
+      const rock = buildPinned(sample.size, {
+        seed: sample.seed, cliff: sample.kind !== 'boulder', maxHorizontalReach: sample.maxHorizontalReach,
+      });
+      const material = /** @type {import('three').MeshStandardMaterial} */ (rock.material);
+      assert(!material.flatShading, sample.id + ': material ignores vertex normals');
+      const { position: p, normal, color } = rock.geometry.attributes;
+      const raw = rock.geometry.clone();
+      raw.computeVertexNormals();
+      const face = raw.attributes.normal;
+      const key = i => [p.getX(i), p.getY(i), p.getZ(i)].join(',');
+      const gap = (attr, i, j) => Math.hypot(attr.getX(i) - attr.getX(j),
+        attr.getY(i) - attr.getY(j), attr.getZ(i) - attr.getZ(j));
+      const edges = new Map();
+      let before = 0, after = 0, tint = 0, samples = 0;
+      for (let i = 0; i < p.count; i++) {
+        const next = i % 3 === 2 ? i - 2 : i + 1;
+        const a = key(i), b = key(next);
+        const other = edges.get(b + '/' + a);
+        edges.set(a + '/' + b, [i, next]);
+        if (!other || p.getY(i) + p.getY(next) < 0) continue;
+        const delta = gap(face, i, other[0]);
+        if (delta > 0.6) continue; // exclude broken ledges over 35 degrees
+        before += delta;
+        after += 0.5 * (gap(normal, i, other[1]) + gap(normal, next, other[0]));
+        tint += 0.5 * (gap(color, i, other[1]) + gap(color, next, other[0]));
+        samples++;
+      }
+      assert(samples > 10 && after < before * 0.35, sample.id + ': faceted lighting');
+      assert(tint / samples < 0.04, sample.id + ': abrupt colour change');
+      raw.dispose();
+      rock.geometry.dispose();
+    }
+  });
+
   runTest('the scrape pass changes the shape vs scrape: false', () => {
     const a = positionsOf(buildPinned(2, { seed: 42 }));
     const b = positionsOf(buildPinned(2, { seed: 42, scrape: false }));
