@@ -66,6 +66,30 @@ async function main() {
       !usesOrbitControls('firstPerson') && !usesOrbitControls('cameraman') && !usesOrbitControls('drone'));
   }
 
+  console.log('\n--- twilight framing ---');
+  {
+    const day = newCamera(), dusk = newCamera();
+    const player = new THREE.Vector3(0, 50, -55);
+    const velocity = { x: 0, z: -6 };
+    for (const mode of CAMERA_MODES) {
+      for (const rig of [day, dusk]) {
+        rig.setMode(mode);
+        rig.initialize(player, downhill, velocity);
+      }
+      for (let i = 0; i < 80; i++) {
+        day.update(player, downhill, velocity, Mountains.getTerrainHeight);
+        dusk.update(player, downhill, velocity, Mountains.getTerrainHeight, { auroraStrength: 1 });
+        if (i === 0) check(mode + ' starts without a snap', dusk.camera.quaternion.angleTo(day.camera.quaternion) < 1e-6);
+      }
+      const tilt = day.camera.quaternion.angleTo(dusk.camera.quaternion);
+      check(mode + ' keeps the terrain-safe seat', day.camera.position.equals(dusk.camera.position));
+      check(mode + ' evening tilt stays bounded', approx(tilt, mode === 'auto' ? Math.PI / 20 : 0));
+      day.update(player, downhill, velocity, Mountains.getTerrainHeight);
+      dusk.update(player, downhill, velocity, Mountains.getTerrainHeight, { auroraStrength: 0 });
+      check(mode + ' returns to daylight without residual tilt', dusk.camera.quaternion.angleTo(day.camera.quaternion) < 1e-6);
+    }
+  }
+
   console.log('\n--- toggleCameraMode cycles all six modes ---');
   {
     const cam = newCamera();

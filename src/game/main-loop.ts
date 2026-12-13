@@ -556,6 +556,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       avalancheDistance = avalanche.getClosestDistance(snowman.position);
     }
     const cameraContext = {
+      auroraStrength: Sky.getAuroraStrength(),
       isInAir: player.isInAir, avalancheDistance, frameDt,
       treePositions: Trees.treeCollidersReady() ? treePositions : NO_TREE_COLLIDERS,
       rockPositions,

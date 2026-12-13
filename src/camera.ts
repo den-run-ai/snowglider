@@ -221,6 +221,8 @@ interface PlanarVelocity {
  * situational inputs (slope, turn rate, screen aspect) the camera derives itself.
  */
 export interface AutoFrameContext {
+  /** Evening blend, 0..1. Only Auto makes extra room above the ridge. */
+  auroraStrength?: number;
   /** True while the player is airborne (a jump): pull back + lift so the landing stays framed. */
   isInAir?: boolean;
   /** World-unit distance to the nearest active avalanche boulder; Infinity/omitted = safe. */
@@ -1048,6 +1050,13 @@ export class Camera {
       });
     }
     this.camera.lookAt(this.smoothingVectors.lookAtPosition);
+    // The downhill view crops most of the sky. Ease in after the intro or
+    // a restart. A local tilt after lookAt leaves the terrain-safe seat and
+    // orbit controls alone, and cannot accumulate across frames.
+    if (this.mode === 'auto' && context.auroraStrength) {
+      const entry = THREE.MathUtils.smoothstep(this.frameCount, 0, 60);
+      this.camera.rotateX(THREE.MathUtils.degToRad(9) * entry * context.auroraStrength);
+    }
     
     // Save current position for next frame
     this.smoothingVectors.lastPosition.copy(this.camera.position);

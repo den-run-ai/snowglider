@@ -32,6 +32,7 @@
 //   horizon colour so terrain and sky meet seamlessly.
 
 import * as THREE from 'three';
+import { AURORA_GLSL } from './sky-aurora.js';
 import { evalPreethamColor, VIEW_FORWARD_HORIZON } from './sky-preetham-eval.js';
 
 // Gradient endpoints. Colours are consumed under the project's legacy colour
@@ -147,6 +148,8 @@ const SKY_SHADER = {
     mieCoefficient: { value: SKY_MIE_COEFFICIENT },
     mieDirectionalG: { value: SKY_MIE_DIRECTIONAL_G },
     exposure: { value: SKY_EXPOSURE },
+    aurora: { value: 0 },
+    auroraTime: { value: 0 },
     sunPosition: { value: new THREE.Vector3() },
     up: { value: new THREE.Vector3(0, 1, 0) }
   },
@@ -222,6 +225,8 @@ const SKY_SHADER = {
     const float THREE_OVER_SIXTEENPI = 0.05968310365946075;
     const float ONE_OVER_FOURPI = 0.07957747154594767;
 
+    ${AURORA_GLSL}
+
     float rayleighPhase( float cosTheta ) {
       return THREE_OVER_SIXTEENPI * ( 1.0 + pow( cosTheta, 2.0 ) );
     }
@@ -260,7 +265,14 @@ const SKY_SHADER = {
       vec3 texColor = ( Lin + L0 ) * 0.04 + vec3( 0.0, 0.0003, 0.00075 );
       vec3 retColor = pow( texColor, vec3( 1.0 / ( 1.2 + ( 1.2 * vSunfade ) ) ) );
 
-      gl_FragColor = vec4( retColor * exposure, 1.0 );
+      vec3 color = retColor * exposure;
+      // Keep Preetham at the horizon, exactly matching the CPU fog evaluation.
+      // Clamp the HDR sun before blending so its disc fades with the daylight.
+      if (aurora > 0.0 && direction.y > 0.0) {
+        float dusk = aurora * smoothstep(0.0, 0.095, direction.y);
+        color = mix(min(color, vec3(1.0)), eveningSky(direction), dusk);
+      }
+      gl_FragColor = vec4( color, 1.0 );
 
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -292,8 +304,8 @@ function createAtmosphericSky(sunDirection: THREE.Vector3): THREE.Mesh {
 // (issues #17/#18 — see docs/SNOW_RENDERING.md). It is NOT a snow-readability
 // pass: it only sweeps the sun between the captured static midday and a low,
 // warm golden hour and back, so the light feels alive without re-balancing how
-// snow reads. Full night is intentionally skipped (it needs stars/moon + a dark
-// path, tracked under #300).
+// snow reads. At low sun, the sky blends into a starry evening with auroras.
+// Full night with below-horizon lighting remains separate (#300).
 //
 // What it drives, in lockstep: the directional light (position so shadows track
 // the sun, plus a warm→white colour and a dimmer-at-golden-hour intensity), the
@@ -306,6 +318,7 @@ function createAtmosphericSky(sunDirection: THREE.Vector3): THREE.Mesh {
 // and the `SUN_CYCLE_ENABLED` switch reproduce the approved static sky exactly.
 
 const SUN_CYCLE_ENABLED = true;
+const AURORA_SPEED = 0.18;            // radians per second
 const CYCLE_DURATION_S = 90;          // one full midday → golden → midday loop
 
 // Low-sun guard (NS2, completion-plan PR-V2). The periodic `sin(x*0.2)*cos(z*0.3)`
@@ -347,6 +360,7 @@ interface SunCycle {
   directionalLight: THREE.DirectionalLight;
   enabled: boolean;
   reducedMotion: boolean;
+  holdAurora: boolean;
   elapsed: number;
   // Golden-hour directional-sun colour endpoint, built under the same colour-management
   // regime as the captured midday colours below so lerpColors stays in one colour space.
@@ -370,12 +384,13 @@ interface SunCycle {
 // THREE types `ShaderMaterial.uniforms` as a loose `{ [name: string]: IUniform }`
 // bag whose `.value` is `any` — which both forces a non-null assertion on every
 // lookup (noUncheckedIndexedAccess) and trips the type-aware `no-unsafe-*` lint
-// rules on the `.value` calls below. Our sky material only ever carries these two
-// uniforms, so view the bag through a concrete shape: one documented cast here,
-// and every call site stays fully typed (no `!`, no `any`).
+// rules on the `.value` calls below. Give the animated uniforms a concrete
+// shape here so every call site stays fully typed (no `!`, no `any`).
 interface SkyUniforms {
   sunPosition: THREE.IUniform<THREE.Vector3>;
   exposure: THREE.IUniform<number>;
+  aurora: THREE.IUniform<number>;
+  auroraTime: THREE.IUniform<number>;
 }
 function skyUniforms(material: THREE.ShaderMaterial): SkyUniforms {
   return material.uniforms as unknown as SkyUniforms;
@@ -432,6 +447,8 @@ function applyMidday(c: SunCycle): void {
   const u = skyUniforms(c.material);
   u.sunPosition.value.copy(m.sunDir);
   u.exposure.value = m.exposure;
+  u.aurora.value = 0;
+  u.auroraTime.value = 0;
   c.directionalLight.position.copy(m.sunDir).multiplyScalar(m.distance);
   c.directionalLight.intensity = m.dirIntensity;
   c.directionalLight.color.copy(m.dirColor);
@@ -449,6 +466,10 @@ function applyProgress(c: SunCycle, p: number): void {
   const sunDir = sunDirAt(c, p);
   const u = skyUniforms(c.material);
   u.sunPosition.value.copy(sunDir);
+  // Fade in near the warm end of the cycle and drift through the low-sun
+  // turnaround. Use elapsed time, as driving motion from p would reverse it.
+  u.aurora.value = 1 - THREE.MathUtils.smoothstep(p, 0.055, 0.35);
+  u.auroraTime.value = u.aurora.value > 0 ? (c.elapsed - CYCLE_DURATION_S / 2) * AURORA_SPEED : 0;
   u.exposure.value = THREE.MathUtils.lerp(GOLDEN_EXPOSURE, m.exposure, p);
   c.directionalLight.position.copy(sunDir).multiplyScalar(m.distance);
   c.directionalLight.intensity = THREE.MathUtils.lerp(
@@ -467,10 +488,11 @@ function applyProgress(c: SunCycle, p: number): void {
   }
 }
 
-/** Options to force the freeze paths in headless tests; production passes none. */
+/** The default cycles from midday. An explicit evening view holds the low sun. */
 export interface AtmosphericSkyOptions {
   enabled?: boolean;
   reducedMotion?: boolean;
+  holdAurora?: boolean;
 }
 
 function detectReducedMotion(): boolean {
@@ -485,8 +507,8 @@ function detectReducedMotion(): boolean {
  * its current position/colour/intensity are captured as the bright *midday*
  * endpoint, and the cycle then drives it (and the sky/fog) so the visible sun and
  * the cast shadows stay in sync. Call `Sky.update(dt)` each frame to animate it;
- * it freezes at the captured midday under `prefers-reduced-motion` or when the
- * cycle is disabled, reproducing the static sky exactly. The HemisphereLight and
+ * reduced motion freezes the starting sky (midday unless evening was requested).
+ * Disabling the cycle always reproduces static midday. The HemisphereLight and
  * AmbientLight are deliberately not passed in — the cycle must not touch them.
  */
 function applyAtmosphericSky(
@@ -511,14 +533,17 @@ function applyAtmosphericSky(
   // midday sun (PR-V3), captured (not the old hand-tuned ATMOSPHERE_FOG_COLOR) so the
   // frozen/reduced-motion state reproduces the seam-free horizon exactly.
   const middayFog = preethamHorizonColor(middaySunDir, middayExposure);
+  const enabled = options.enabled ?? SUN_CYCLE_ENABLED;
+  const holdAurora = enabled && !!options.holdAurora;
   cycle = {
     material,
     fog,
     scene,
     directionalLight,
-    enabled: options.enabled ?? SUN_CYCLE_ENABLED,
+    enabled,
     reducedMotion: options.reducedMotion ?? detectReducedMotion(),
-    elapsed: 0,
+    holdAurora,
+    elapsed: holdAurora ? CYCLE_DURATION_S / 2 : 0,
     // Built here (after scene-setup's ColorManagement opt-out) so it shares the
     // captured midday colours' regime — see GOLDEN_DIR_COLOR_HEX.
     goldenDirColor: new THREE.Color(GOLDEN_DIR_COLOR_HEX),
@@ -535,14 +560,20 @@ function applyAtmosphericSky(
     }
   };
 
-  // First load is the captured static midday (a bit-for-bit copy).
-  applyMidday(cycle);
+  // An explicit evening view can also be enjoyed as a still under reduced motion.
+  if (cycle.holdAurora) applyProgress(cycle, 0);
+  else applyMidday(cycle);
 }
 
 /** Advance the sun cycle by `dt` seconds. No-op when frozen (reduced motion / disabled). */
 function update(dt: number): void {
   if (!cycle || !cycle.enabled || cycle.reducedMotion) return;
-  cycle.elapsed += dt;
+  if (cycle.holdAurora) {
+    // Keep the sky and lights at the evening endpoint. Only the curtains move.
+    skyUniforms(cycle.material).auroraTime.value += dt * AURORA_SPEED;
+    return;
+  }
+  cycle.elapsed = (cycle.elapsed + dt) % CYCLE_DURATION_S;
   applyProgress(cycle, cycleProgress(cycle.elapsed));
 }
 
@@ -579,6 +610,11 @@ function getMiddaySunElevationSin(): number {
   return cycle ? cycle.midday.sunDir.y : 1;
 }
 
+/** Current evening blend, shared with the clouds and Auto view. */
+function getAuroraStrength(): number {
+  return cycle ? skyUniforms(cycle.material).aurora.value : 0;
+}
+
 /** Drop the sun-cycle singleton (dispose-audit teardown / dev-HMR). The `cycle` captures
  *  the live scene + directionalLight + sky material/fog, so on an embed/HMR unmount it
  *  would keep the disposed scene graph reachable. applyAtmosphericSky rebuilds it on the
@@ -593,6 +629,7 @@ export const Sky = {
   update,
   teardown,
   getSunDirection,
+  getAuroraStrength,
   getSunDistance,
   getMiddaySunElevationSin,
   cycleProgress,

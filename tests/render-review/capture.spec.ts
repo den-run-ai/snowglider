@@ -1,3 +1,4 @@
+import type { SceneContext } from '../../src/game/scene-setup.js';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -55,6 +56,18 @@ test('capture prescribed player phases for an explicit revision', async ({ page 
     await fs.writeFile(path.join(output, image), await captureRenderCanvas(page));
     frames.push({ image, metrics: { phase: `snow-${phase}`, lit, shade } });
   }
+  // The snow probe looks at the ground. Keep its golden-hour clock frozen
+  // and frame the skyline as well, using the same view on both revisions.
+  await page.evaluate(() => {
+    const { camera, snowman } = window as unknown as Pick<SceneContext, 'camera' | 'snowman'>;
+    const { x, y, z } = snowman.position;
+    camera.position.set(x, y + 14, z + 28);
+    camera.lookAt(x, y + 11, z);
+    camera.updateMatrixWorld();
+  });
+  const evening = `${testInfo.project.name}-sky-evening.png`;
+  await fs.writeFile(path.join(output, evening), await captureRenderCanvas(page));
+  frames.push({ image: evening, metrics: { phase: 'sky-evening' } });
   expect(errors, 'capture failed due to uncaught page/shader errors').toEqual([]);
   expect(snowErrors, 'snow capture failed due to uncaught page/shader errors').toEqual([]);
   await fs.writeFile(path.join(output, `${testInfo.project.name}.json`), JSON.stringify({

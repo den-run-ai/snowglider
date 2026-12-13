@@ -25,6 +25,7 @@ SnowGlider is a Three.js-based skiing game featuring a snowman gliding down a pr
 - Tree and exposed-rock obstacle detection with collision physics
 - **Avalanche system** - triggered when player travels far enough downhill, with tumbling snow boulders that can bury the player (game over)
 - Snow particle effects that respond to speed and turning
+- Northern lights appear at dusk. [Ski under the aurora](https://snowglider.ai/?sky=aurora) to keep the evening sky for the entire run.
 - Cinematic intro fly-over of the mountain at game start (skippable)
 - Tracking camera that follows the snowman's movements
 - Background music: “Bad Cat [Master Version]” by Skullbeatz (see [third-party notices](THIRD_PARTY_NOTICES.md) and the audio history in [`CHANGELOG.md`](docs/CHANGELOG.md))
