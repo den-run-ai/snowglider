@@ -71,6 +71,8 @@ interface ExprState {
   armSpread: number;  // arms splay out/up (air / snowplow / hop), eased [0..1]
   armBack: number;    // arms swept back (tuck),                   eased [0..1]
   armAsym: number;    // carve counterbalance (inside fwd / outside back), eased [-1..1]
+  // Per-rider scratch for a grab. Ordinary skiing never needs these transforms.
+  grip?: THREE.Vector3; branch?: THREE.Vector3; reach?: THREE.Quaternion;
   hatTilt: number;    // hat lean into the turn + tuck push-down,  eased [-1..1]
   // Event reactions (issue #364 PR 4): short-lived timers (seconds remaining) + a hat
   // bounce spring kicked on landing. All zero at rest.
@@ -403,8 +405,14 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   es.armSpread = finite(es.armSpread); es.armBack = finite(es.armBack);
   es.armAsym = finite(es.armAsym); es.hatTilt = finite(es.hatTilt);
 
-  writeArm(parts.leftArmGroup, base.leftArmGroup, es, +1);
-  writeArm(parts.rightArmGroup, base.rightArmGroup, es, -1);
+  const grab = air && typeof ud.airGrab === 'number' ? clamp(finite(ud.airGrab), 0, 1) : 0;
+  const tuck = air && typeof ud.airTuck === 'number' ? clamp(finite(ud.airTuck), 0, 1) : 0;
+  const spin = typeof ud.spinLean === 'number' ? finite(ud.spinLean) : 0;
+  writeArm(parts.leftArmGroup, base.leftArmGroup, es, +1, tuck, spin);
+  writeArm(parts.rightArmGroup, base.rightArmGroup, es, -1, tuck, spin);
+  if (grab > 0 && (ud.airLead === 1 || ud.airLead === -1)) {
+    reachForTail(parts, es, ud.airLead, grab);
+  }
   writeHat(parts.hatBase, base.hatBase, es);
   writeHat(parts.hatTop, base.hatTop, es);
   // Deterministic carrot wobble: a tiny speed-scaled quiver plus a lean into the turn. The
@@ -440,8 +448,12 @@ function writeCheek(p: THREE.Object3D | undefined, b: BaseTransform | undefined,
  *  of the shoulder). `sign` is +1 for the left arm (+x shoulder), -1 for the right, so
  *  spread splays both arms symmetrically OUTWARD and the carve asymmetry counter-rotates
  *  them (inside arm forward, outside back). All offsets clamped so a pose never breaks. */
-function writeArm(p: THREE.Object3D | undefined, b: BaseTransform | undefined, es: ExprState, sign: number): void {
+function writeArm(p: THREE.Object3D | undefined, b: BaseTransform | undefined, es: ExprState,
+  sign: number, tuck: number, spin: number): void {
   if (!p || !b) return;
+  // Always begin at the resting shoulder, including the first frame after release.
+  p.position.set(b.position.x, b.position.y, b.position.z);
+  p.scale.set(b.scale.x, b.scale.y, b.scale.z);
   // rotZ splays the arms OUTWARD: the left arm (sign +1, +x shoulder) rotates -z so its tip
   // swings out to +x, the right arm mirrors it. (The earlier +sign rotation swung both arms
   // inward-and-up over the head, clipping the twigs into the r=1 head sphere in the spread
@@ -457,6 +469,52 @@ function writeArm(p: THREE.Object3D | undefined, b: BaseTransform | undefined, e
   // As the arms splay, pitch alone has less leverage. Sweep the inside
   // hand forward and the outside hand back around the shoulder as well.
   p.rotation.set(b.rotation.x + rotX, b.rotation.y + 0.42 * es.armAsym, b.rotation.z + rotZ);
+  // Draw both arms back toward the hips in a flip. Counter a spinning
+  // shoulder with the opposite arm, then open on the same beat as the skis.
+  if (tuck > 0) {
+    p.rotation.x += (-1.96 - sign * spin - p.rotation.x) * tuck;
+    p.rotation.y += (-0.12 * sign + 0.45 * spin - p.rotation.y) * tuck;
+    p.rotation.z += (-0.12 * sign - p.rotation.z) * tuck;
+  }
+}
+
+/** Aim the branch tip at the lifted tail after the torso and ski have flexed.
+ * The arm named "left" sits at +X, on the side of the ski named "right". */
+function reachForTail(parts: Record<string, THREE.Object3D>, es: ExprState, side: number, grab: number): void {
+  const arm = side > 0 ? parts.leftArmGroup : parts.rightArmGroup;
+  const freeArm = side > 0 ? parts.rightArmGroup : parts.leftArmGroup;
+  const tail = side > 0 ? parts.rightSkiTail : parts.leftSkiTail;
+  const stick = arm?.children?.[0];
+  if (!arm?.parent || !stick || !tail) return;
+
+  // The inside top edge just ahead of the upturned tail (ski.ts). Solve in
+  // shoulder space so the body's nonuniform tuck scale is accounted for too.
+  const grip = es.grip ??= arm.position.clone();
+  grip.set(-side * 0.17, 0.105, -2.36);
+  arm.parent.worldToLocal(tail.localToWorld(grip));
+
+  // Roll the shoulder back and down on the middle ball. Solve the vertical
+  // separation for the fixed-length twig, limiting travel during the windup.
+  const length = 2.5; // createBranchArm's main stick
+  arm.position.z -= 0.35 * grab;
+  grip.sub(arm.position);
+  const drop = Math.sqrt(Math.max(0, length * length - grip.x ** 2 - grip.z ** 2));
+  const shift = clamp(grip.y + drop, -0.92, 0) * grab;
+  arm.position.y += shift;
+  grip.y -= shift;
+
+  // The tuck shortens the entire body frame along Y. Compensate the
+  // remaining loss of reach only as the branch closes on the ski.
+  arm.scale.multiplyScalar(1 + grab * clamp(grip.length() / length - 1, 0, 0.16));
+  const branch = es.branch ??= arm.up.clone();
+  const reach = es.reach ??= arm.quaternion.clone();
+  branch.copy(arm.up).applyQuaternion(stick.quaternion).applyQuaternion(arm.quaternion);
+  reach.setFromUnitVectors(branch, grip.normalize()).multiply(arm.quaternion);
+  arm.quaternion.slerp(reach, grab);
+  if (freeArm) {
+    freeArm.rotation.x += 0.8 * grab;
+    freeArm.rotation.z += side * 0.4 * grab;
+  }
 }
 
 /** Lean the hat into the turn (rotation.z), bounce it on a landing (the hatBounce spring),

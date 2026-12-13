@@ -1,6 +1,9 @@
 // Snowman visual pose updates: ski wedge, heading, terrain tilt, jump tilt, and turn lean.
 import * as THREE from 'three';
 import { crossedKickerLip } from '../mountains/terrain.js';
+import { fitSkiFrame, BASE_CLEARANCE } from './ski-contact.js';
+import { flipPitch, poseAirSkis, resetAirPose } from './air-pose.js';
+import { landingTime, KICKER_MIN_FORWARD, KICKER_MIN_RISE } from './flight.js';
 import { SKI_ROOT_Y } from './ski.js';
 import { getSnowmanUserData } from './user-data.js';
 
@@ -12,64 +15,20 @@ interface SnowmanPoseState {
   velocity: PlanarVelocity;
   isInAir: boolean;
   verticalVelocity: number;
+  airTime?: number;
+  surfaceY?: number;
+  gravity?: number;
+  lipLaunch?: boolean;
   technique: SkiTechnique;
   turnLoad: number;
   getTerrainHeight: TerrainHeightFn;
 }
 
-// Four corners of the running surface, in the skier's yaw frame. The bindings
-// sit 0.9 units ahead of the foot origin. Fit inside the curved shovel and tail
-// so that their intentional rise doesn't enter the slope estimate.
-const REAR = -0.8;
-const FRONT = 2.4;
-const HALF_WIDTH = 0.85;
-const BASE_CLEARANCE = 0.07; // root height .10 + waist camber .04 - base thickness .07
-
-/** Rotate local +Z along the fall of the snow, then roll around that tangent.
- * The yaw stays on the parent. In particular, a positive local pitch lowers the
- * front of the skis even at the spawn yaw of PI. No physics position is changed. */
-function fitSkiFrame(frame: THREE.Object3D, pos: PlayerPos, yaw: number,
-  pivotY: number, height: TerrainHeightFn): void {
-  const sin = Math.sin(yaw), cos = Math.cos(yaw);
-  const dx = cos * HALF_WIDTH, dz = -sin * HALF_WIDTH;
-  const frontX = pos.x + FRONT * sin, frontZ = pos.z + FRONT * cos;
-  const rearX = pos.x + REAR * sin, rearZ = pos.z + REAR * cos;
-  // A shovel can overhang a kicker before the rider leaves it. The low
-  // landing side can't support the skis. Fit the last strip of ramp in the
-  // world's X/Z axes so even the downhill edge of a turned ski stays on
-  // the approach, then project that plane back into the rider's heading.
-  const lip = crossedKickerLip(pos.x, pos.z, pos.x, Math.min(frontZ, rearZ) - Math.abs(dz));
-  let forward: number, across: number, center: number;
-  if (lip) {
-    const left = pos.x - HALF_WIDTH, right = pos.x + HALF_WIDTH;
-    const back = pos.z - REAR;
-    const fl = height(left, lip.z), fr = height(right, lip.z);
-    const rl = height(left, back), rr = height(right, back);
-    const gx = (fr + rr - fl - rl) / (4 * HALF_WIDTH);
-    const gz = (rl + rr - fl - fr) / (2 * (back - lip.z));
-    forward = gx * sin + gz * cos;
-    across = gx * cos - gz * sin;
-    center = (rl + rr) / 2 + REAR * gz;
-  } else {
-    const fl = height(frontX - dx, frontZ - dz), fr = height(frontX + dx, frontZ + dz);
-    const rl = height(rearX - dx, rearZ - dz), rr = height(rearX + dx, rearZ + dz);
-    forward = (fl + fr - rl - rr) / (2 * (FRONT - REAR));
-    across = (fr + rr - fl - rl) / (4 * HALF_WIDTH);
-    center = (rl + rr) / 2 - REAR * forward;
-  }
-  const pitch = Math.atan(-forward);
-  frame.rotation.set(pitch, 0, Math.atan(across * Math.cos(pitch)));
-  // Correct the visual height at the foot, including the old-position Y from
-  // the fixed step. A bound keeps a sharp lip from pulling the rig off the rider.
-  // A local vertical gap measured along the normal maps to a larger vertical
-  // gap on a slope by 1 / normal.y. Keep the bases in contact at steep angles.
-  frame.position.y = -pivotY + THREE.MathUtils.clamp(center - pos.y, -0.5, 0.5)
-    - BASE_CLEARANCE * Math.sqrt(1 + forward * forward + across * across);
-}
-
 /** Seat the new run before its first render, even during a stationary intro. */
 export function resetGroundPose(snowman: THREE.Object3D, height: TerrainHeightFn): void {
-  const { bodyPose, skiFrame, flipPivot, leftSki, rightSki } = getSnowmanUserData(snowman);
+  const data = getSnowmanUserData(snowman);
+  resetAirPose(data);
+  const { bodyPose, skiFrame, flipPivot, leftSki, rightSki } = data;
   if (leftSki?.position.y !== undefined) leftSki.position.y = SKI_ROOT_Y;
   if (rightSki?.position.y !== undefined) rightSki.position.y = SKI_ROOT_Y;
   if (!bodyPose || !skiFrame || !flipPivot) return;
@@ -92,6 +51,15 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     getTerrainHeight
   } = state;
 
+  const { skiFrame, flipPivot } = userData;
+  const remaining = isInAir && skiFrame && state.gravity !== undefined
+    ? landingTime(pos, velocity, verticalVelocity, state.gravity, getTerrainHeight) : Infinity;
+  const landing = 1 - THREE.MathUtils.smoothstep(remaining, 0.035, 0.32);
+  if (!isInAir && (userData.technique === 'air' || userData.technique === 'hop')) {
+    // Even an abrupt impact on a rising face must start grounded and uncrossed.
+    resetAirPose(userData);
+  }
+
   // Show the current technique on the snowman: a snowplow forms a beginner ski
   // wedge ("pizza" — tips together, tails apart); a carve rolls the skis hard onto
   // their edges and draws them together (paired with a deep body lean below); a
@@ -101,7 +69,7 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
   const grip = turning ? (userData.carveCharge ?? 0) : 0;
   if (userData.leftSki && userData.rightSki) {
     const ls = userData.leftSki, rs = userData.rightSki;
-    const lerp = 1 - Math.exp(-12 * delta);
+    const lerp = 1 - Math.exp(-(isInAir ? 26 : 12) * delta);
     // Wedge depth tracks how hard the player is braking (plowCharge, set in physics):
     // a light wedge for a quick speed check that opens into a deep "pizza" for a full
     // stop, so the snowplow's stop-vs-slow-down intent reads on the skis (issue #54).
@@ -129,6 +97,7 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     if (rs.position.y !== undefined) rs.position.y = SKI_ROOT_Y + 0.15 * Math.abs(Math.sin(rs.rotation.z));
     ls.position.x += (lbx - ls.position.x) * lerp;
     rs.position.x += (rbx - rs.position.x) * lerp;
+    if (isInAir && state.airTime !== undefined) poseAirSkis(userData, delta, state.airTime, remaining);
     userData.technique = technique;
   }
 
@@ -149,14 +118,13 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
   // During a freestyle spin the camera stays on the travel line while
   // the rider rotates independently. Apply each spin increment only once.
   const trickSpin = userData.trickSpin || 0;
-  if (isInAir && trickSpin !== 0) {
+  if (isInAir && (trickSpin !== 0 || userData.trickSpinApplied)) {
     const spinApplied = userData.trickSpinApplied || 0;
     const spinDeltaRad = (trickSpin - spinApplied) * (Math.PI / 180);
     snowman.rotation.y -= spinDeltaRad;
     userData.trickSpinApplied = trickSpin;
-    // Stash this frame's spin RATE (signed radians) so the spin-lean flair below can
-    // bank the body proportionally to how fast it is whipping around (dynamic look).
-    userData.trickSpinRate = spinDeltaRad;
+    // Bank from angular speed, including the final increment back through zero.
+    userData.trickSpinRate = delta > 0 ? spinDeltaRad / delta : 0;
     // Camera-safe heading (#32, codex on PR #275): accumulate the same yaw so the
     // follow camera can add it back and stay behind the line of travel while the
     // model spins. Accumulated (not assigned) so a new spin launched while a prior
@@ -195,38 +163,51 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     if (!isInAir) {
       if (technique === 'tuck') crouchTarget = 0.86;                            // deep aero crouch
       else if (technique === 'snowplow') crouchTarget = 1.0 - 0.10 * plowCharge; // squat into the wedge
-    } else if (userData.trickGrabbing) {
-      crouchTarget = 0.80; // freestyle grab (#32): fold into the board-grab tuck mid-air
+      // Load on the approach to an actual launchable crest. A tap elsewhere
+      // still takes off immediately, and a slow roll-over stays planted.
+      if (state.lipLaunch && -velocity.z > KICKER_MIN_FORWARD && skiFrame) {
+        const lip = crossedKickerLip(pos.x, pos.z, pos.x + velocity.x * 0.32, pos.z + velocity.z * 0.32);
+        if (lip && lip.rise > KICKER_MIN_RISE) {
+          const eta = (lip.z - pos.z) / velocity.z;
+          crouchTarget -= 0.13 * (1 - THREE.MathUtils.smoothstep(eta, 0.07, 0.32));
+        }
+      }
+    } else {
+      crouchTarget -= 0.13 * (userData.airTuck ?? 0) + 0.07 * (userData.airGrab ?? 0);
     }
-    body.scale.y += (crouchTarget - body.scale.y) * Math.min(1, delta * 8);
+    body.scale.y += (crouchTarget - body.scale.y) * -Math.expm1(-(isInAir ? 15 : 8) * delta);
   }
 
-  // Add more dramatic jump rotation - lean forward during jumps
-  let jumpTilt = 0;
-  if (isInAir) {
-    // More dramatic tilt during jumps, especially on takeoff
-    if (verticalVelocity > 0) {
-      // Lean back on ascent
-      jumpTilt = -Math.min(0.4, verticalVelocity * 0.03);
-    } else {
-      // Lean forward on descent, more as you fall faster
-      jumpTilt = Math.min(0.5, -verticalVelocity * 0.025);
-    }
-  }
-  
-  const { skiFrame, flipPivot } = userData;
+  // Pitch with the flight, then reach for the actual slope with the skis
+  // before the body settles. Keep the first part of a launch tangent to
+  // its ramp, including a fractional step taken at the lip.
+  const jumpTilt = THREE.MathUtils.clamp(-verticalVelocity * 0.025, -0.4, 0.5);
   if (userData.bodyPose && skiFrame && flipPivot) {
+    const pivotY = flipPivot.position.y;
     if (isInAir) {
-      // Release the surface at takeoff. Following the gradient below a jump
-      // would tip the skis as the rider flies over a bump.
-      const ease = Math.min(1, delta * 8);
-      skiFrame.rotation.x += (jumpTilt - skiFrame.rotation.x) * ease;
-      skiFrame.rotation.z *= 1 - ease;
-      skiFrame.position.y = body.position.y = -flipPivot.position.y;
+      const ease = -Math.expm1(-8 * Math.min(delta, state.airTime ?? delta));
+      const pitch = THREE.MathUtils.lerp(skiFrame.rotation.x, jumpTilt, ease);
+      const roll = skiFrame.rotation.z * (1 - ease);
+      skiFrame.position.y = -pivotY - BASE_CLEARANCE;
+      if (landing > 0 && state.surfaceY !== undefined) {
+        // Evaluate the support plane at the footprint below the skier.
+        // Subtract only the ski clearance here, never the height of the jump.
+        const foot = { x: pos.x, y: state.surfaceY, z: pos.z };
+        const twist = skiFrame.rotation.y;
+        fitSkiFrame(skiFrame, foot, snowman.rotation.y, pivotY, getTerrainHeight);
+        skiFrame.rotation.y = twist;
+        skiFrame.rotation.x = THREE.MathUtils.lerp(pitch, skiFrame.rotation.x, landing);
+        skiFrame.rotation.z = THREE.MathUtils.lerp(roll, skiFrame.rotation.z, landing);
+        skiFrame.position.y = THREE.MathUtils.lerp(-pivotY - BASE_CLEARANCE, skiFrame.position.y, landing);
+      } else {
+        skiFrame.rotation.x = pitch;
+        skiFrame.rotation.z = roll;
+      }
     } else {
-      fitSkiFrame(skiFrame, pos, snowman.rotation.y, flipPivot.position.y, getTerrainHeight);
-      body.position.y = skiFrame.position.y + BASE_CLEARANCE;
+      fitSkiFrame(skiFrame, pos, snowman.rotation.y, pivotY, getTerrainHeight);
     }
+    body.position.y = skiFrame.position.y + BASE_CLEARANCE;
+    body.rotation.y = -0.17 * (userData.airLead ?? 0) * (userData.airTuck ?? 0);
   }
 
   // Inclination responds to the acceleration across the skis. A diagonal
@@ -235,7 +216,8 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
   const tuckLean = isTuck ? 0.28 : 0;
   const maxPitchAngle = isTuck ? 0.5 : 0.42;
   const maxRollAngle = 0.42;
-  const targetRotX = (isInAir ? jumpTilt : (skiFrame?.rotation.x ?? 0) * 0.6) + tuckLean;
+  const slopeTilt = (skiFrame?.rotation.x ?? 0) * 0.6;
+  const targetRotX = isInAir ? THREE.MathUtils.lerp(jumpTilt, slopeTilt, landing) : slopeTilt + tuckLean;
   // Downhill, positive local Z roll leans the head toward world +X.
   // Only a small share of the ski frame's cross-slope cant reaches the torso.
   const targetRotZ = (skiFrame?.rotation.z ?? 0) * 0.24 + turnLoad * (0.19 + 0.17 * grip);
@@ -253,51 +235,21 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
   body.rotation.x = Math.max(-maxPitchAngle, Math.min(maxPitchAngle, userData.currentRotX));
   body.rotation.z = Math.max(-maxRollAngle, Math.min(maxRollAngle, userData.currentRotZ));
 
-  // Freestyle flip (#32): the somersault angle (userData.trickFlip, degrees,
-  // + = frontflip/nose-down) rides ON TOP of the clamped jump/terrain tilt, so the
-  // body rotates through the full flip while the underlying smoothed tilt state stays
-  // sane for the landing. A completed flip is a multiple of 360° — visually identical
-  // to no offset — so when the physics settles the trick on touchdown (trickFlip back
-  // to 0) a stomped flip snaps seamlessly and only an under-rotated one visibly
-  // rights itself (the landing the grade just charged for). Zero-trick frames add
-  // nothing and are byte-identical to the clamped assignment above.
-  //
-  // JP-5 (§6.1): the rotation is applied at the model's COM pivot (userData.flipPivot,
-  // a child group at the mass-weighted center, y ≈ 3.1) so a somersault orbits the
-  // body's center of mass instead of the feet — and the ROOT keeps position/yaw,
-  // so the follow camera (which reads the root) stays steady through the flip. The
-  // legacy root-pitch fallback covers snowmen without the pivot (the headless test
-  // fakes and any externally-built model); yaw spins are unaffected either way (the
-  // body is stacked on the vertical axis, so base-yaw is already correct).
-  const trickFlip = userData.trickFlip || 0;
-  if (flipPivot) {
-    // Assign (not accumulate): trickFlip is the absolute somersault angle, and it is
-    // zeroed by the physics on landing, which also rights the pivot instantly.
-    flipPivot.rotation.x = isInAir && trickFlip !== 0 ? trickFlip * (Math.PI / 180) : 0;
-  } else if (isInAir && trickFlip !== 0) {
-    snowman.rotation.x += trickFlip * (Math.PI / 180);
-  }
+  // Rotate about the centre of mass. Cosmetic tuck timing and the final
+  // extension never change the input angle the landing judge will consume.
+  const pitch = isInAir ? flipPitch(userData.trickFlip || 0, landing) : 0;
+  if (flipPivot) flipPivot.rotation.x = pitch;
+  else if (isInAir) snowman.rotation.x += pitch;
 
-  // Freestyle spin flair (#32): a spinning skier BANKS off-vertical into the whip
-  // instead of turning like a stiff turntable — the cue that makes a big Expert spin
-  // read as athletic and dynamic. Purely cosmetic: a roll proportional to the current
-  // spin RATE (stashed above), smoothed so it eases in as the spin winds up and back to
-  // level as it stops / on landing. Applied as a roll on the COM flip pivot so it
-  // composes cleanly with any somersault AND leaves the ROOT — hence the follow camera,
-  // which reads the root — perfectly steady; folded onto the root for the pivot-less
-  // test fakes. Never touches physics, the trick grade, or rotation.y (the heading the
-  // camera correction tracks), so the spin/camera continuity invariant is untouched.
-  const SPIN_LEAN_MAX = 0.4;   // rad (~23°) of bank at a full-rate (360°/s) spin
-  const SPIN_LEAN_GAIN = 3.5;  // rad of bank per rad/frame of spin (≈ max at full rate)
-  const spinRate = userData.trickSpinRate || 0; // signed rad/frame
-  const leanTarget = Math.max(-SPIN_LEAN_MAX, Math.min(SPIN_LEAN_MAX, spinRate * SPIN_LEAN_GAIN));
+  const spinRate = userData.trickSpinRate || 0;
+  const leanTarget = THREE.MathUtils.clamp(spinRate / (2 * Math.PI), -1, 1) * 0.4;
   let spinLean = userData.spinLean || 0;
-  spinLean += (leanTarget - spinLean) * Math.min(1, delta * 8);
+  spinLean += (leanTarget - spinLean) * -Math.expm1(-8 * delta);
   if (Math.abs(spinLean) < 1e-4) spinLean = 0;
   userData.spinLean = spinLean;
-  // On touchdown let the body finish the bank without taking the skis with it.
+  // Move the last of the spin bank into the torso as the skis level out.
   if (flipPivot) {
-    flipPivot.rotation.z = isInAir ? spinLean : 0;
-    if (!isInAir && userData.bodyPose) body.rotation.z += spinLean;
+    flipPivot.rotation.z = isInAir ? spinLean * (1 - landing) : 0;
+    if (userData.bodyPose) body.rotation.z += spinLean * (isInAir ? landing : 1);
   } else if (isInAir) snowman.rotation.z += spinLean;
 }

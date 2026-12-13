@@ -2,6 +2,9 @@
 import * as THREE from 'three';
 import { getSnowmanUserData, type SnowmanUserData } from './user-data.js';
 import { crossedKickerLip } from '../mountains/terrain.js';
+import {
+  AIR_DRAG, airTravel, KICKER_MIN_FORWARD, KICKER_MIN_RISE, FLIP_LAND_TOL_DEG, WIPEOUT_FLIP_RESIDUAL_DEG
+} from './flight.js';
 import { resetGroundPose } from './pose.js';
 
 import { BLUE_PHYSICS_TUNING, type SnowmanPhysicsTuning } from '../difficulty.js';
@@ -23,11 +26,7 @@ import type {
 // Up, and airborne motion immediately use their existing drag models.
 export const TUCK_DRAG_FACTOR = 0.75;
 
-// Air drag is a rate per SECOND, independent of the ground friction model.
-// Integrate dv/dt = −kv analytically, retaining ~95% of momentum after 1 s.
-// expm1 keeps the displacement accurate even for a sliver of a crest crossing.
-export const AIR_DRAG = 0.05;
-const airTravel = (dt: number) => -Math.expm1(-AIR_DRAG * dt) / AIR_DRAG;
+export { AIR_DRAG, KICKER_MIN_FORWARD, KICKER_MIN_RISE, FLIP_LAND_TOL_DEG, WIPEOUT_FLIP_RESIDUAL_DEG };
 const AIR_TURN_LIMIT = 0.45; // rad/s, trim the line without powered sideways flight
 const MANUAL_POP_LIMIT = 14.5; // relative to the slope, enough to clear the 5u tree plane
 
@@ -56,7 +55,6 @@ const AIR_SCORE_CLEAN_BONUS = 50;   // extra points for sticking a CLEAN landing
 export const LAND_SOFT_NORMAL = 24;    // m/s into the surface; CLEAN additionally requires < this
 export const LAND_HARSH_NORMAL = 30;   // above this the landing is forced SKETCHY (deeper scrub)
 export const LAND_WIPEOUT_NORMAL = 34; // above this (tuning.wipeouts only) the landing is a crash
-export const WIPEOUT_FLIP_RESIDUAL_DEG = 120; // landing this far into a somersault (tuning.wipeouts) crashes
 const HARSH_SCRUB_FACTOR = 1.5;        // a harsh (forced-SKETCHY) landing scrubs 1.5× the base impact
 
 // --- Lip-consistent launch (jump-system completion JP-6, `tuning.lipLaunch`) --
@@ -73,12 +71,6 @@ export const LIP_SAMPLE_DIST = 2.0; // u along travel the behind/ahead slopes sa
 export const LIP_K = 1.0;           // v_y per (speed × slope-change)
 export const LIP_MIN = 4;           // m/s floor — a barely-convex lip still pops a little
 export const LIP_MAX = 16;          // m/s ceiling — no super-launches off cliff edges
-
-// The winding approaches scrub speed. A line rider crosses the lips at ~5–10
-// m/s downhill. A committed run clears 7, while a paced line can roll over them.
-// Ignore the low, smoothly tapered shoulders even at speed.
-export const KICKER_MIN_FORWARD = 7;
-export const KICKER_MIN_RISE = 0.8;
 
 // Latch each approach button independently. Changing direction can start
 // a trick immediately, even if the old button has yet to be released.
@@ -141,7 +133,6 @@ export const FLIP_SCORE_PER_360 = 120;   // air-score points per completed somer
 export const GRAB_SCORE_PER_SEC = 60;    // air-score points per second of held grab
 export const GRAB_MIN_HOLD = 0.25;       // s a grab must be held before it counts
 export const SPIN_LAND_TOL_DEG = 60;     // residual yaw to the nearest 180° that still rides away
-export const FLIP_LAND_TOL_DEG = 75;     // residual pitch to the nearest 360° that still rides away
 const TRICK_UNDER_ROTATED_FACTOR = 0.5;  // an under-rotated trick pays half score
 
 /** The settled outcome of one air phase's tricks, computed at touchdown. */

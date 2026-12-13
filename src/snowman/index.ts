@@ -17,7 +17,7 @@
 // confirms coasting stays bit-identical to the frozen baseline.
 import * as THREE from 'three';
 import { getSnowmanUserData } from './user-data.js';
-import type { SnowmanPhysicsTuning } from '../difficulty.js';
+import { BLUE_PHYSICS_TUNING, type SnowmanPhysicsTuning } from '../difficulty.js';
 import { detectCollisionsAndFinish, type ObstacleClear } from './collision.js';
 import { createSnowman } from './model.js';
 import { CLEAR_MAX_PER_AIR, CLEAR_SCORE, resetSnowman, stepSnowmanPhysics } from './physics.js';
@@ -176,6 +176,10 @@ function updateSnowman(snowman: THREE.Object3D, delta: number, pos: PlayerPos, v
     velocity,
     isInAir: result.isInAir,
     verticalVelocity: result.verticalVelocity,
+    airTime: result.airTime,
+    surfaceY: terrainHeightAtPosition,
+    gravity: (tuning ?? BLUE_PHYSICS_TUNING).airGravity,
+    lipLaunch: !!tuning?.lipLaunch && tuning.autoJump && result.jumpCooldown <= 0,
     technique: result.technique,
     turnLoad: result.turnLoad,
     getTerrainHeight
