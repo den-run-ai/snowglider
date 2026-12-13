@@ -112,7 +112,9 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
   }
   
   if (velocity.x * velocity.x + velocity.z * velocity.z > 0.25) {
-    userData.targetRotationY = Math.atan2(velocity.x, velocity.z);
+    // The practice trial steers the skis relative to -Z. The model faces +Z.
+    userData.targetRotationY = userData.skiHeading === undefined
+      ? Math.atan2(velocity.x, velocity.z) : Math.PI - userData.skiHeading;
   }
 
   // During a freestyle spin the camera stays on the travel line while
@@ -141,7 +143,7 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     const heading = snowman.rotation.y + correction;
     const error = userData.targetRotationY - heading;
     const deltaYaw = Math.atan2(Math.sin(error), Math.cos(error));
-    const follow = 1 - Math.exp(-22 * delta);
+    const follow = userData.skiHeading === undefined ? 1 - Math.exp(-22 * delta) : 1;
     const applied = THREE.MathUtils.clamp(deltaYaw * follow, -4 * delta, 4 * delta);
     let residual = Math.atan2(Math.sin(correction), Math.cos(correction));
     residual -= THREE.MathUtils.clamp(residual * (1 - Math.exp(-3 * delta)), -3 * delta, 3 * delta);

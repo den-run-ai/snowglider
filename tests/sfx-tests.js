@@ -20,7 +20,7 @@ const approx = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
 
 async function main() {
   const Sfx = await import('../src/sfx.js');
-  const { windGainForSpeed, windGainForField, carveGainForTechnique, avalancheGainForDistance,
+  const { windGainForSpeed, windGainForField, carveGainForTechnique, edgeAudioForTechnique, avalancheGainForDistance,
     landGainForForce, howlGainForWind, howlFreqForGust,
     rustleGainForForest, rustleFreqForGust, shedGainForDistance } = Sfx;
 
@@ -51,6 +51,27 @@ async function main() {
   check('carve: tapers to silence when nearly stopped', carveGainForTechnique('skid', 0) === 0);
   check('carve: louder fast than slow (same technique)', carveGainForTechnique('carve', 12) > carveGainForTechnique('carve', 3));
   check('carve: speed taper saturates (clamped)', approx(carveGainForTechnique('skid', 50), carveGainForTechnique('skid', 12)));
+
+  // Hold speed fixed so the change in texture comes from grip alone.
+  const turn = (grip, technique = 'parallel') => edgeAudioForTechnique(technique, 16, { carveCharge: grip });
+  const brake = depth => edgeAudioForTechnique('snowplow', 16, { plowCharge: depth });
+  const start = turn(0), setting = turn(0.4), locked = turn(0.4, 'carve'), full = turn(1, 'carve');
+  check('edge: a sustained turn progressively thins the scrape before and after lock',
+    start.gain > setting.gain && locked.gain > full.gain &&
+    start.frequency < setting.frequency && locked.frequency < full.frequency);
+  check('edge: the reported lock still has a distinct cue at equal charge',
+    locked.gain < setting.gain && locked.frequency > setting.frequency);
+  check('edge: light, medium and full braking grow deeper and louder',
+    brake(0).frequency > brake(0.5).frequency && brake(0.5).frequency > brake(1).frequency &&
+    brake(0).gain < brake(0.5).gain && brake(0.5).gain < brake(1).gain);
+  check('edge: malformed charge and extreme inputs respect the original gain and bandwidth limits',
+    [NaN, Infinity, -Infinity, -1, 0, 0.5, 1, 2].every(value =>
+      ['snowplow', 'parallel', 'carve'].every(technique => {
+        const edge = edgeAudioForTechnique(technique, 16, { carveCharge: value, plowCharge: value });
+        return Object.values(edge).every(Number.isFinite) && edge.gain >= 0 &&
+          edge.gain <= carveGainForTechnique(technique, 16) && edge.frequency > 0 && edge.q > 0 &&
+          edge.frequency / edge.q <= start.frequency / start.q + 1e-6;
+      })));
 
   // --- avalanche rumble gain ---------------------------------------------------
   check('avalanche: silent when inactive', avalancheGainForDistance(false, 5) === 0);
@@ -154,7 +175,7 @@ async function main() {
 
     class FakeParam {
       constructor() { this.value = 0; }
-      setTargetAtTime(value) { this.value = value; }
+      setTargetAtTime(value, _time, tau) { this.value = value; this.tau = tau; }
       setValueAtTime(value) { this.value = value; }
       linearRampToValueAtTime(value) { this.value = value; }
       exponentialRampToValueAtTime(value) { this.value = value; }
@@ -180,14 +201,13 @@ async function main() {
       start() {}
       stop() {}
     }
+    const gains = [], filters = [];
     class FakeAudioContext {
       constructor() { this.currentTime = 0; this.sampleRate = 32; this.state = 'running'; this.destination = new FakeNode(); }
       createBuffer(_channels, len) { return { getChannelData: () => new Float32Array(len) }; }
       createBufferSource() { return new FakeBufferSource(); }
-      createBiquadFilter() {
-        return new FakeFilter();
-      }
-      createGain() { return new FakeGain(); }
+      createBiquadFilter() { const n = new FakeFilter(); filters.push(n); return n; }
+      createGain() { const n = new FakeGain(); gains.push(n); return n; }
       createOscillator() { return new FakeOscillator(); }
       resume() { return Promise.resolve(); }
       close() { return Promise.resolve(); }
@@ -197,6 +217,26 @@ async function main() {
     g.localStorage = { getItem: () => null, setItem() {} };
 
     engine.unlock();
+    const edgeGain = gains[2].gain, filter = filters[1]; // master, wind, edge
+    const tracks = target => edgeGain.value === target.gain &&
+      filter.frequency.value === target.frequency && filter.Q.value === target.q;
+    const both = { carveCharge: 1, plowCharge: 1 };
+    engine.updateSkiing(16, 'carve', false, 0, undefined, both);
+    check('engine: carve drives the existing bandpass, ignoring stale brake pressure', tracks(full));
+    engine.updateSkiing(16, 'carve', true, 0, undefined, both);
+    check('engine: takeoff quickly clears even a fully loaded edge',
+      tracks(edgeAudioForTechnique('air', 16)) && edgeGain.tau <= 0.02);
+    engine.updateSkiing(16, 'snowplow', false, 0, undefined, both);
+    check('engine: a held brake is audible on landing', tracks(brake(1)));
+    engine.updateSkiing(16, 'glide', false, 0, undefined, both);
+    check('engine: release clears the scrape despite residual charge', tracks(edgeAudioForTechnique('glide', 16)));
+    engine.updateSkiing(16, 'snowplow', false, 0, undefined, both);
+    engine.setMuted(true);
+    engine.endRun('crash');
+    engine.unlock();
+    engine.setMuted(false);
+    check('engine: restart clears brake coloration and reuses the five beds',
+      tracks(edgeAudioForTechnique('glide', 16)) && filters.length === 5);
     engine.land(0.8, 'clean');
     engine.land(0.8, 'sketchy');
     check('engine: clean landing layers the triangle stomp cue',

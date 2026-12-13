@@ -112,6 +112,7 @@ let runSeed: number | null = null;
  *  chosen seeds must never submit to the shared leaderboard or overwrite the
  *  canonical-world records (seed-shopping). */
 let practiceRun = false;
+let headingTrial = false;
 /** Per-run lane for the RUN-SCOPED gameplay streams (physics/avalanche): mixed
  *  into their derivation so canonical-world runs still vary run to run (fresh
  *  nonce each run start) while the WORLD streams (hazards/course) stay pinned
@@ -146,6 +147,7 @@ export function resetRunStreams(): void {
 export function setRunSeed(seed: number | null): void {
   runSeed = normalizeSeed(seed);
   practiceRun = false;
+  headingTrial = false;
   runStreamNonce = 0;
   resetRunStreams();
 }
@@ -156,9 +158,10 @@ export function setRunSeed(seed: number | null): void {
  *  the global-Math.random passthrough — SFX init or any other global consumer
  *  cannot perturb gameplay, and the default world is the same for every player
  *  and every load (leaderboard comparability + a stable ghost world id). */
-export function setWorldContext(worldSeed: number, practice: boolean): void {
+export function setWorldContext(worldSeed: number, practice: boolean, enableHeadingTrial = false): void {
   runSeed = normalizeSeed(worldSeed) ?? CANONICAL_WORLD_SEED;
   practiceRun = practice;
+  headingTrial = practice && enableHeadingTrial && Number.isFinite(worldSeed);
   runStreamNonce = 0;
   resetRunStreams();
 }
@@ -167,6 +170,11 @@ export function setWorldContext(worldSeed: number, practice: boolean): void {
  *  no leaderboard submit, no canonical-record writes). */
 export function isPracticeRun(): boolean {
   return practiceRun;
+}
+
+/** Independent ski steering (#244), opt-in on explicitly seeded practice only. */
+export function isHeadingTrial(): boolean {
+  return headingTrial;
 }
 
 /** Rewind the streams for a NEW RUN on the current world: world streams

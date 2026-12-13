@@ -9,7 +9,7 @@
 // Why a single InstancedMesh (perf). The forest is a few hundred obstacles; a per-object
 // decal mesh would blow the draw-call / geometry budget the perf-budget e2e guards
 // (tests/e2e/perf-budget.spec.ts), exactly the trap the instanced forest itself avoids.
-// So every blob is one instance of ONE shared horizontal quad with ONE shared material
+// So every blob is one instance of ONE shared quad with ONE shared material
 // and ONE shared radial-alpha texture — a single extra draw call, one geometry, one
 // texture. The blobs never cast or receive shadows (they ARE the shadow), so they add no
 // shadow-pass cost either.
@@ -23,7 +23,7 @@
 // snowtrails systems. Disposed by the generic scene sweep in game/teardown.ts (the mesh,
 // its material, and the texture hung off `material.map` are all collected there).
 import * as THREE from 'three';
-import type { TreePosition } from './trees.js';
+import { treeShoulderWeight, type TreePosition } from './trees.js';
 import type { RockPosition } from './rocks.js';
 
 /** Terrain height sampler injected by the caller (same shape the other scenery uses). */
@@ -73,12 +73,12 @@ function createContactShadowTexture(): THREE.CanvasTexture | null {
   return tex;
 }
 
-/** Per-obstacle blob descriptor (world centre + radius). */
-interface Blob { x: number; z: number; radius: number; }
+/** Only trees at the edge of the winding channel get a broader contact. */
+interface Blob { x: number; z: number; radius: number; fitSlope: boolean; }
 
 /**
  * Build the contact-shadow blobs for the given trees + rocks and add them to the scene
- * as one InstancedMesh. Each blob is a horizontal quad centred on the obstacle, sized to
+ * as one InstancedMesh. Each blob is a quad centred on the obstacle, sized to
  * its footprint, and lifted just above the terrain. Returns the mesh (named
  * `contactShadows` for the scene-cleanup sweep + tests), or null when there is nothing
  * to place. Reuses the positions the placement code already produced — no duplicated
@@ -92,10 +92,15 @@ export function addContactShadows(
 ): THREE.InstancedMesh | null {
   const blobs: Blob[] = [];
   for (const t of trees) {
-    blobs.push({ x: t.x, z: t.z, radius: Math.max(MIN_RADIUS, (t.scale || 1) * TREE_RADIUS_K) });
+    const shoulder = treeShoulderWeight(t.x, t.z);
+    // Small trees sit in a mound of snow. Extend the contact past its rim
+    // without increasing opacity or marking out a collision radius.
+    const base = Math.max(MIN_RADIUS, (t.scale || 1) * TREE_RADIUS_K);
+    const radius = base + Math.min(base, 0.85) * shoulder;
+    blobs.push({ x: t.x, z: t.z, radius, fitSlope: shoulder > 0 });
   }
   for (const r of rocks) {
-    blobs.push({ x: r.x, z: r.z, radius: Math.max(MIN_RADIUS, (r.size || 1) * ROCK_RADIUS_K) });
+    blobs.push({ x: r.x, z: r.z, radius: Math.max(MIN_RADIUS, (r.size || 1) * ROCK_RADIUS_K), fitSlope: false });
   }
   if (blobs.length === 0) return null;
 
@@ -122,11 +127,22 @@ export function addContactShadows(
   mesh.renderOrder = 1;        // draw over the terrain surface
 
   const dummy = new THREE.Object3D();
+  const up = new THREE.Vector3(0, 1, 0);
+  const normal = new THREE.Vector3();
   for (let i = 0; i < blobs.length; i++) {
     const b = blobs[i]!;
     dummy.position.set(b.x, getTerrainHeight(b.x, b.z) + SURFACE_LIFT, b.z);
     dummy.scale.set(b.radius * 2, 1, b.radius * 2); // quad spans diameter
-    dummy.rotation.set(0, 0, 0);
+    dummy.quaternion.identity();
+    if (b.fitSlope) {
+      // Fit the darker half of the decal to the local snow at build time.
+      // A level quad on a bank clips uphill and floats off the downhill side.
+      const d = b.radius * 0.5;
+      const riseX = getTerrainHeight(b.x + d, b.z) - getTerrainHeight(b.x - d, b.z);
+      const riseZ = getTerrainHeight(b.x, b.z + d) - getTerrainHeight(b.x, b.z - d);
+      normal.set(-riseX, 2 * d, -riseZ).normalize();
+      dummy.quaternion.setFromUnitVectors(up, normal);
+    }
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
   }

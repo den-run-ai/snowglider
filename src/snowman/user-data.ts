@@ -35,6 +35,8 @@ export interface SnowmanUserData {
   carveCharge?: number;
   /** Signed input load on the current edge, from -1 (left) to +1 (right). */
   edgePressure?: number;
+  /** Practice steering only. Radians from -Z toward +X, independent of travel. */
+  skiHeading?: number | undefined;
   lastSteerDir?: number;
   plowCharge?: number;
   playerJump?: boolean;
@@ -117,6 +119,7 @@ const fieldValidators = {
   currentRotZ: isNumber,
   carveCharge: isNumber,
   edgePressure: isNumber,
+  skiHeading: isNumber,
   lastSteerDir: isNumber,
   plowCharge: isNumber,
   playerJump: (value: unknown) => typeof value === 'boolean',
