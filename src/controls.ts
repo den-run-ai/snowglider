@@ -193,7 +193,7 @@ let jumpEnabled = true;
 // Setup controls (keyboard + touch).
 //
 // `signal` (optional): an AbortSignal tying EVERY listener registered here — keyboard,
-// touch, the resize handler, the button touch handlers, and the game-over MutationObserver
+// touch, the resize handlers and the button touch handlers
 // — to the game's teardown (disposeGame). Aborting it removes them all, so a dev-HMR
 // reload or an unmount/remount doesn't stack duplicate input handlers (e.g. `V` toggling
 // the camera once per stale keydown listener). Omitted by the internal re-init call in
@@ -398,74 +398,11 @@ function setupTouchControls(signal?: AbortSignal) {
     setupButtonTouchHandlers(signal);
   }
   
-  // Keep the familiar screen thirds, but extend the steering zones toward
-  // the thumbs. Leave the skier visible by drawing the jump pad below it.
-  // Reserve room for the collapsed camera and action buttons on small phones.
-  const padY: Record<ControlName, number> = { left: 0, right: 0, up: 0, down: 0, jump: 0 };
-  let padSize = 0;
-  const updateTouchRegions = () => {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    padSize = Math.max(44, Math.min(58, width / 6, height / 7));
-    const narrow = width < 480;
-    const aboveCamera = height - (height > 500 ? 142 : 120) - padSize / 2;
-    padY.left = padY.right = Math.min(height * 0.73, aboveCamera);
-    padY.up = Math.min(height / 3 - padSize / 2, narrow ? Math.max(165, height * 0.22) : height / 6);
-    padY.down = Math.min(height * 5 / 6, narrow ? aboveCamera : height - 6 - padSize / 2);
-    padY.jump = Math.min(height * 0.69, padY.down - padSize - 10);
-    const brakeStart = (padY.jump + padY.down) / 2;
-    
-    // Define regions for touch controls
-    touchState.controlRegions = {
-      // Left side of screen (left third)
-      left: {
-        x: 0,
-        y: height / 3,
-        width: width / 3,
-        height: height / 2
-      },
-      // Right side of screen (right third)
-      right: {
-        x: width * 2 / 3,
-        y: height / 3,
-        width: width / 3,
-        height: height / 2
-      },
-      // Upper middle of screen
-      up: {
-        x: width / 3,
-        y: 0,
-        width: width / 3,
-        height: height / 3
-      },
-      // Lower middle of screen
-      down: {
-        x: width / 3,
-        y: brakeStart,
-        width: width / 3,
-        height: height - brakeStart
-      },
-      // Center of screen (for jump)
-      jump: {
-        x: width / 3,
-        y: height / 3,
-        width: width / 3,
-        height: brakeStart - height / 3
-      }
-    };
-    
-    // Create or update visual indicators for touch regions if enabled
-    if (touchState.showVisualControls || touchState.showDebugTouchZones) {
-      createOrUpdateVisualControls();
-    }
-  };
-  
-  // Update regions initially
+  // Browser bars can change the visible area without a window resize.
   updateTouchRegions();
-  
-  // Update regions when window is resized
   window.addEventListener('resize', updateTouchRegions, opts);
-  
+  window.visualViewport?.addEventListener('resize', updateTouchRegions, opts);
+
   // Touches that begin inside a scrollable UI panel (the Controls / Ski Techniques
   // guides, Game Stats, onboarding, feedback, or the finish/game-over result overlay)
   // go to the browser so the panel can scroll natively. The document-level handlers
@@ -619,7 +556,54 @@ function setupTouchControls(signal?: AbortSignal) {
   document.addEventListener('touchmove', handleTouchMove, touchOpts);
   document.addEventListener('touchend', handleTouchEnd, touchOpts);
   document.addEventListener('touchcancel', handleTouchEnd, touchOpts);
-  
+}
+
+/** Measure the same fixed play surface as the HUD. Mobile browsers can keep
+ * reporting the fullscreen innerHeight after the toolbars return on replay.
+ * Use one set of CSS pixels for both hit testing and the visible pads. */
+function updateTouchRegions(): void {
+  const surface = document.getElementById('gameCanvas');
+  const viewport = window.visualViewport;
+  // Pinch zoom pans over the layout. Keep its client-coordinate system intact.
+  const visible = viewport?.scale === 1 ? viewport : null;
+  const width = Math.min(surface?.clientWidth || window.innerWidth, visible?.width || Infinity);
+  const height = Math.min(surface?.clientHeight || window.innerHeight, visible?.height || Infinity);
+  const padSize = Math.max(44, Math.min(58, width / 6, height / 7));
+  const half = padSize / 2;
+  const narrow = width < 480;
+
+  // The tray's fixed bottom includes the safe area. Reserve its collapsed
+  // header (44px plus borders) even when the player has opened the tray.
+  const cameraBottom = document.getElementById('cameraControls')?.getBoundingClientRect().bottom || height;
+  // Leave a small gap on either side of a 44px pad in the 49px strip
+  // between Controls and Camera on short, notched landscape screens.
+  const aboveCamera = Math.min(height - (height > 500 ? 142 : 120), cameraBottom - 46 - 3) - half;
+  const left = Math.min(height * 0.73, aboveCamera);
+  // On short landscape screens Stats and Camera leave no common row.
+  const statsBottom = document.getElementById('liveRunSummary')?.getBoundingClientRect().bottom || 0;
+  const right = Math.min(height * 0.73, Math.max(left, statsBottom + 6 + half));
+  const courseBottom = document.getElementById('courseHud')?.getBoundingClientRect().bottom || 0;
+  const up = Math.min(height / 3 - half, Math.max(courseBottom + 4 + half,
+    narrow ? Math.max(165, height * 0.22) : height / 6));
+  const nextView = document.getElementById('cameraToggleBtn')?.getBoundingClientRect();
+  const actionTop = nextView && nextView.right > width / 2 - half ? nextView.top : height;
+  const down = Math.min(height * 5 / 6, narrow ? aboveCamera : actionTop - 6 - half);
+  const jump = Math.min(height * 0.69, down - padSize - 10);
+  const padY = { left, right, up, down, jump };
+  const brakeStart = (jump + down) / 2;
+
+  touchState.controlRegions = {
+    left:  { x: 0, y: height / 3, width: width / 3, height: height / 2 },
+    right: { x: width * 2 / 3, y: height / 3, width: width / 3, height: height / 2 },
+    up:    { x: width / 3, y: 0, width: width / 3, height: height / 3 },
+    down:  { x: width / 3, y: brakeStart, width: width / 3, height: height - brakeStart },
+    jump:  { x: width / 3, y: height / 3, width: width / 3, height: brakeStart - height / 3 },
+  };
+
+  if (touchState.showVisualControls || touchState.showDebugTouchZones) {
+    createOrUpdateVisualControls();
+  }
+
   // Keep every marker inside its hit region, even in short landscape viewports.
   function markerFor(region: TouchRegion, name: ControlName): TouchRegion {
     return {
@@ -742,6 +726,7 @@ function resetControls(): ControlState {
 export const Controls = {
   setupControls,
   resetControls,
+  updateTouchRegions,
   getControls: () => gameControls,
   sampleControls,
   syncInputHistory,
@@ -788,13 +773,7 @@ export const Controls = {
           // Initialize control regions if they don't exist
           setupControls();
         } else {
-          // Just create the visuals if regions exist
-          const controlElements = document.querySelectorAll('.touch-control');
-          if (controlElements.length === 0) {
-            // The function is inside setupTouchControls, so we need to call it differently
-            const event = new Event('resize');
-            window.dispatchEvent(event); // This will trigger updateTouchRegions which calls createOrUpdateVisualControls
-          }
+          updateTouchRegions();
         }
       } else if (!show) {
         // Remove controls

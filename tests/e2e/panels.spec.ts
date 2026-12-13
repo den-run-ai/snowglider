@@ -147,6 +147,72 @@ async function expectHudLayout(page: Page): Promise<void> {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
+test('replay keeps the touch pads clear of the HUD when browser bars return', async ({ page, hasTouch }, testInfo) => {
+  test.skip(!hasTouch, 'Mobile controls only');
+  test.setTimeout(120_000);
+  const landscape = page.viewportSize()!.width > page.viewportSize()!.height;
+  const full = landscape ? { width: 844, height: 390 } : { width: 428, height: 926 };
+  const visible = { width: full.width, height: landscape ? 267 : 757 };
+  await page.setViewportSize(full);
+  await openPausedGame(page, true);
+  await page.evaluate(() => window.showGameOver?.('Tree Collision'));
+  await expect(page.locator('#gameOverOverlay')).toBeVisible();
+
+  // Model a mobile browser retaining the fullscreen innerHeight while the
+  // fixed HUD and visible play surface shrink. Suppress both resize events
+  // during the result screen so replay itself has to refresh the touch map.
+  await page.evaluate(({ height, landscape }) => {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    const suppress = (event: Event) => event.stopImmediatePropagation();
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    window.addEventListener('resize', suppress, options);
+    window.visualViewport?.addEventListener('resize', suppress, options);
+    document.getElementById('restartButton')!.addEventListener('click', () => controller.abort(), { once: true });
+    if (landscape) {
+      document.documentElement.style.setProperty('--hud-bottom', '21px');
+      document.documentElement.style.setProperty('--hud-left', '47px');
+      document.documentElement.style.setProperty('--hud-right', '47px');
+    }
+  }, { height: full.height, landscape });
+  await page.setViewportSize(visible);
+  await page.locator('#restartButton').tap();
+  // Freeze the run after the real replay so a collision can't interrupt taps.
+  expect(await page.evaluate(() => {
+    const game = window as GameWindow;
+    const started = game.gameActive;
+    game.gameActive = false;
+    return started;
+  })).toBe(true);
+  await expect(page.locator('#gameOverOverlay')).toBeHidden();
+  await expect(page.locator('.touch-jump')).toBeHidden();
+  await expect(page.locator('.touch-control:visible')).toHaveCount(4);
+  await testInfo.attach('replay-controls', { body: await page.screenshot(), contentType: 'image/png' });
+
+  // The pads ignore pointer events. Inspect real gameplay input after the
+  // document's touch handler has run, before each tap releases its action.
+  const presses = await page.evaluateHandle(() => {
+    const actions: string[] = [];
+    window.addEventListener('touchstart', () => {
+      for (const [name, held] of Object.entries((window as GameWindow).getControls?.() ?? {})) {
+        if (held) actions.push(name);
+      }
+    });
+    return actions;
+  });
+  const expected = ['left', 'right', 'down', 'up'];
+  for (const name of expected) {
+    const pad = `.touch-${name}`;
+    await expectInsideViewport(page, pad);
+    for (const panel of ['#controlsInfo', '#cameraControls', '#gameStatsContainer', '#cameraToggleBtn', '#resetBtn', '#audioControlBtn']) {
+      await expectNoOverlap(page, pad, panel);
+    }
+    const box = (await page.locator(pad).boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  }
+  expect(await presses.jsonValue()).toEqual(expected);
+});
+
 test('responsive panel layout has one consistent disclosure and no HUD collisions', async ({ page, hasTouch }, testInfo) => {
   test.setTimeout(120_000);
   await openPausedGame(page, true);
