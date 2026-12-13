@@ -761,33 +761,7 @@ export class Camera {
     // modes (matching update()'s first-frame snap); also reset at the end for parity.
     this.frameCount = 0;
     if (this.mode === "firstPerson") {
-      // First-person camera initialization
-      const angle = playerRotation.y;
-      
-      // Position camera significantly above and behind the head
-      const cameraOffset = new THREE.Vector3(
-        // Slightly to the right of center (0.2 units) to avoid the nose
-        -Math.sin(angle) * 2.5 + 0.2,
-        // Well above the head (head is at 7.5, camera at 10.0)
-        10.0,
-        // Further behind the head by 2.5 units
-        -Math.cos(angle) * 2.5
-      );
-      
-      // Position camera relative to player
-      const cameraPosition = new THREE.Vector3().copy(playerPosition).add(cameraOffset);
-      this.camera.position.copy(cameraPosition);
-      
-      // Match snowman's rotation
-      this.camera.rotation.set(playerRotation.x, playerRotation.y, playerRotation.z);
-      
-      // Look further ahead to compensate for the higher and more distant camera position
-      const lookTarget = new THREE.Vector3(
-        playerPosition.x + Math.sin(playerRotation.y) * 8,
-        playerPosition.y + 6.5, // Look more downward for better terrain visibility
-        playerPosition.z + Math.cos(playerRotation.y) * 8
-      );
-      this.smoothingVectors.lookAtPosition.copy(lookTarget);
+      this.frameHeadView(playerPosition, playerRotation.y, entrySpeed);
     } else {
       // Original third-person camera initialization
       // Auto/Follow start at the live-speed distance; other modes keep their original
@@ -1079,41 +1053,21 @@ export class Camera {
     this.smoothingVectors.lastPosition.copy(this.camera.position);
   }
   
-  // First-person camera update method
+  // Look over the crown instead of through it. A camera 2.5 units aft
+  // put the top hat across the centre of the course during a turn or jump.
+  // Use the binding centreline, independent of cosmetic head tilt and bounce.
+  private frameHeadView(player: THREE.Vector3, yaw: number, speed: number): void {
+    const height = 11.85;
+    // Preserve the old horizontal sightline length and four-unit drop.
+    const ahead = THREE.MathUtils.clamp(Number.isFinite(speed) ? 2.5 + speed * 0.5 : 8.5, 8.5, 12.5);
+    this.camera.position.set(player.x, player.y + height, player.z);
+    this.smoothingVectors.lookAtPosition.set(
+      player.x + Math.sin(yaw) * ahead, player.y + height - 4, player.z + Math.cos(yaw) * ahead
+    );
+  }
+
   updateFirstPerson(playerPosition: THREE.Vector3, playerRotation: THREE.Euler, velocity: PlanarVelocity) {
-    // Calculate a position slightly behind and above the snowman's head
-    // to prevent obstruction by the character model
-    const angle = playerRotation.y;
-    
-    // Position camera significantly above and behind the head
-    const cameraOffset = new THREE.Vector3(
-      // Slightly to the right of center (0.2 units) to avoid the nose
-      -Math.sin(angle) * 2.5 + 0.2,
-      // Well above the head (head is at 7.5, camera at 10.0)
-      10.0,
-      // Further behind the head by 2.5 units
-      -Math.cos(angle) * 2.5
-    );
-    
-    // Position camera relative to player
-    const cameraPosition = new THREE.Vector3().copy(playerPosition).add(cameraOffset);
-    this.camera.position.copy(cameraPosition);
-    
-    // Match camera rotation with snowman's rotation direction
-    this.camera.rotation.set(playerRotation.x, playerRotation.y, playerRotation.z);
-    
-    // Add a more significant forward-looking offset for better visibility
-    const speedMagnitude = Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
-    
-    // Calculate a point to look at ahead of the snowman, increased distance for better visibility
-    const lookAheadFactor = Math.min(10, Math.max(6, speedMagnitude * 0.5));
-    const lookTarget = new THREE.Vector3(
-      playerPosition.x + Math.sin(angle) * lookAheadFactor,
-      // Look more downward for better terrain visibility due to higher camera
-      playerPosition.y + 6.0, 
-      playerPosition.z + Math.cos(angle) * lookAheadFactor
-    );
-    this.smoothingVectors.lookAtPosition.copy(lookTarget);
+    this.frameHeadView(playerPosition, playerRotation.y, Math.hypot(velocity.x, velocity.z));
     seatCameraAboveTerrain(this.camera.position, this.smoothingVectors.lookAtPosition);
     this.camera.lookAt(this.smoothingVectors.lookAtPosition);
     this.smoothingVectors.lastPosition.copy(this.camera.position);
