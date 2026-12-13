@@ -116,6 +116,8 @@ test('Google, GitHub, guest upgrade and logout remain usable across menu and res
     (window as GameWindow).gameActive = false;
     window.showGameOver?.('You hit a tree!');
   });
+  await expect(page.locator('#gameOverOverlay #authContainer')).toBeHidden();
+  await activate(page.locator('#moreRunOptions'), hasTouch);
   await expect(page.locator('#gameOverOverlay #authContainer')).toBeVisible();
   await expectUsable(page, '#logoutBtn');
   await activate(page.locator('#logoutBtn'), hasTouch);
@@ -366,6 +368,8 @@ test('a shared time reaches a new player, survives retry and cannot leak into a 
   await activate(page.locator('#difficultyPicker [data-difficulty="blue"]'), hasTouch);
   await startGame(page);
   await page.evaluate(() => window.showGameOver?.('Tree Collision'));
+  await expect(page.locator('#crashShare')).toHaveCount(0);
+  await activate(page.locator('#moreRunOptions'), hasTouch);
   await expect(page.locator('#crashShare')).toBeVisible();
   await expect(page.locator('#courseResult')).toHaveCount(0);
   await expect(page.locator('#shareImageBtn')).toBeEnabled();

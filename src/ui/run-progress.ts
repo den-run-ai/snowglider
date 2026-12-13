@@ -8,8 +8,8 @@ import { CANONICAL_WORLD_SEED, getRunStamp } from '../run-context.js';
 function coachingTip(reason: string): string {
   if (/avalanche/i.test(reason)) return 'Tuck on clear stretches to stay ahead of the avalanche.';
   if (/landing|wipeout/i.test(reason)) return 'Slow down before the jump for a softer landing.';
-  if (/tree/i.test(reason)) return 'Aim for a gap between the trees and turn early.';
-  if (/rock/i.test(reason)) return 'Brake before the rock so you have room to steer around it.';
+  if (/tree/i.test(reason)) return 'Turn early to clear the trees.';
+  if (/rock/i.test(reason)) return 'Brake early to steer around rocks.';
   if (/off the mountain|terrain/i.test(reason)) return 'Turn back toward the gates before you reach the edge.';
   return 'Tap left or right for a quick turn toward the next gate.';
 }

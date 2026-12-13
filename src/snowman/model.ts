@@ -143,8 +143,7 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   // bob/lean the whole face + hat together instead of sliding the accessories off a
   // bare head mesh. Re-basing each child's y by NECK_Y keeps world positions
   // identical at rest, so this is purely structural — no visual or physics change.
-  // headGroup is a THREE.Group (no geometry/material), which the PR-B shatter loop
-  // handles via its isMesh branch (the whole head breaks off as one piece).
+  // The shatter animation detaches this whole cluster as one piece.
   const NECK_Y = 6.0; // top of the middle sphere / base of the head — a natural pivot
   const headGroup = new THREE.Group();
   headGroup.position.set(0, NECK_Y, 0);
@@ -225,14 +224,12 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
     leftCheek: face.leftCheek, rightCheek: face.rightCheek,
     leftPupil: face.leftPupil, rightPupil: face.rightPupil
   };
-  // SHATTER roots: the flat list of TOP-LEVEL rigid pieces the PR-B debris system
-  // flings, so accessories ride with their cluster instead of being double-spawned.
-  // headGroup + arms (+ scarfTail) are THREE.Groups; the shatter loop branches on
-  // `part.isMesh` (the scarf wrap is a Mesh).
+  // Disjoint rigid clusters for a wipeout. Buttons already belong to the two
+  // lower snowballs. The face and hat ride with the head, poles with the arms.
   const shatterRoots = [
     bottom, middle, headGroup,
     leftArmGroup, rightArmGroup,
-    button1, button2, button3,
+    leftSki, rightSki,
     scarf, scarfTail
   ];
   // --- Freestyle flip pivot (jump-system completion JP-5, plan §6.1) ----------

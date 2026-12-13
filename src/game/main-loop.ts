@@ -946,6 +946,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     if (renderSize.x === width && renderSize.y === height && camera.aspect === width / height) return;
     cameraManager.handleResize(width, height);
     renderer.setSize(width, height);
+    state.debris?.repaintStill();
   }
 
   return { updateSnowman, updateCamera, advanceWeather, animate, startLoop, resetLoopState, handleResize };

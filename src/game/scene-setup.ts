@@ -111,12 +111,8 @@ function resolveSnowDepthConfig(): { enabled: boolean; options: SnowDepthOptions
 
 /**
  * Build the scene, renderer, camera, DOM overlays, and every game subsystem once.
- *
- * @param signal optional AbortSignal that ties the game-lifetime DOM listeners
- *   created here (the restart button's hover handlers) to `disposeGame`'s teardown —
- *   aborting it removes them. Omitted by callers that never tear down (e.g. tests).
  */
-export function setupScene(signal?: AbortSignal, builtDifficulty: Difficulty = initialRunDifficulty()) {
+export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty()) {
   // Publish the test-mode flag FIRST: subsystems built during scene construction
   // gate on it (the EZ evergreen forest keeps the stylized trees for the `?test=`
   // browser suites — issue #282 PR 3), so assigning it after tree creation (its
@@ -142,9 +138,6 @@ export function setupScene(signal?: AbortSignal, builtDifficulty: Difficulty = i
   // this assignment), so publishing here covers every finish.
   window.__snowgliderGetRunStamp = getRunStamp;
 
-  // Listener options that wire game-lifetime handlers to the teardown AbortSignal
-  // when one is supplied (undefined => the listener simply lives for the page).
-  const listenerOpts: AddEventListenerOptions | undefined = signal ? { signal } : undefined;
   // --- Scene, Renderer and Camera ---
   // three.js enables color management (r152+) and physically-correct lights
   // (r155+ default) out of the box, both of which would shift SnowGlider's colors
@@ -206,24 +199,6 @@ export function setupScene(signal?: AbortSignal, builtDifficulty: Difficulty = i
   const restartButton = document.createElement('button');
   restartButton.id = 'restartButton';
   restartButton.textContent = 'RESTART';
-  restartButton.style.padding = '15px 30px';
-  restartButton.style.fontSize = '22px';
-  // Never let the flex column squeeze the primary "get out of here" control.
-  restartButton.style.flexShrink = '0';
-  restartButton.style.backgroundColor = '#ff4136';
-  restartButton.style.color = 'white';
-  restartButton.style.border = 'none';
-  restartButton.style.borderRadius = '8px';
-  restartButton.style.cursor = 'pointer';
-  restartButton.style.setProperty('-webkit-tap-highlight-color', 'rgba(255, 255, 255, 0.5)');
-  restartButton.style.touchAction = 'manipulation'; // Removes delay on mobile devices
-  restartButton.style.userSelect = 'none';
-  restartButton.addEventListener('mouseenter', () => {
-    restartButton.style.backgroundColor = '#ff725c';
-  }, listenerOpts);
-  restartButton.addEventListener('mouseleave', () => {
-    restartButton.style.backgroundColor = '#ff4136';
-  }, listenerOpts);
   gameOverOverlay.appendChild(restartButton);
 
   // Add to document

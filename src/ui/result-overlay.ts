@@ -32,6 +32,7 @@ import { buildRunProgress } from './run-progress.js';
 import { createDailyReturn } from './daily-return.js';
 import { buildResultShareData } from '../share.js';
 import { buildShareControls } from './share-menu.js';
+import { showCrashPreview } from './crash-preview.js';
 import type { CrashClip } from './crash-clip.js';
 import { buildDailyResultSummary, formatFriendComparison, regularMountainUrl } from './daily-mountain.js';
 
@@ -112,6 +113,12 @@ export interface ResultOverlayState {
   timingCompromised?: boolean;
 }
 
+interface CrashEffect {
+  clip?: CrashClip;
+  preview?: Promise<void>;
+  getCapture?: typeof CourseModule.getCaptureContext;
+}
+
 // Overlay DOM the result screen writes into. Owned by the coordinator for now.
 export interface ResultOverlayDeps {
   state: ResultOverlayState;
@@ -122,8 +129,8 @@ export interface ResultOverlayDeps {
   // Optional crash-only side effect (#53): fires the snowman-shatter wipeout on a
   // crash (any non-finish reason), built by the coordinator where the scene/snowman/
   // renderer are in scope. Kept as an injected hook so this UI module stays free of
-  // three.js. The overlay itself is unchanged (shown immediately, as before).
-  onCrash?: (reason: string, shareUrl: string) => CrashClip | void;
+  // three.js. Only a real, full-motion effect requests time before the recap.
+  onCrash?: (reason: string, shareUrl: string) => CrashEffect | void;
   /** Cancel pending run-only UI work before opening the result dialog. */
   onEndRun?: () => void;
   // The run's difficulty tier, so the score/best-time/leaderboard go to that tier.
@@ -163,6 +170,10 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     replayActions.appendChild(restartButton);
     gameOverOverlay.append(resultContent, replayActions);
   }
+  // A held jump or skip key must not activate the newly focused Restart.
+  gameOverOverlay.addEventListener('keydown', event => {
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+  });
   const content = resultContent;
   const actions = replayActions;
   let saveControls: ResultSaveControls | null = null;
@@ -231,10 +242,10 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       ...(daily ? { dailyChallenge: daily } : {}),
       ...(stamp.practice && !daily && stamp.seed !== null ? { practiceSeed: stamp.seed } : {}),
     } : null;
-    let clip: CrashClip | void = undefined;
+    let effect: CrashEffect | undefined;
     if (onCrash && crash) {
       try {
-        clip = onCrash(reason, buildResultShareData(0, false, undefined, crash).url);
+        effect = onCrash(reason, buildResultShareData(0, false, undefined, crash).url) || undefined;
       } catch (e) { console.warn("Crash effect failed:", (e as Error).message); }
     }
 
@@ -416,6 +427,24 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     }
 
     const finished = reason === FINISH_REASON;
+    const clip = effect?.clip;
+    const more = crash ? document.createElement('button') : null;
+    const extra = crash ? document.createElement('section') : content;
+    gameOverOverlay.classList.toggle('crash-result', !finished);
+    restartButton.textContent = finished ? 'RESTART' : 'Restart';
+    if (more) {
+      extra.id = 'crashOptions';
+      extra.hidden = true;
+      extra.setAttribute('aria-label', 'Run options');
+      content.appendChild(extra);
+      extra.appendChild(bestTimeDisplay);
+      more.type = 'button';
+      more.id = 'moreRunOptions';
+      more.textContent = 'Share & more';
+      more.setAttribute('aria-controls', extra.id);
+      more.setAttribute('aria-expanded', 'false');
+      actions.appendChild(more);
+    }
     content.querySelector('#runProgress')?.remove();
     const progress = buildRunProgress(tier, reason, finished,
       state.timingCompromised === true || (finished && !hasValidFinishTime), deps.getRunZ?.());
@@ -445,40 +474,52 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
           : `Your Time: ${finishTime.toFixed(2)}s${best === null ? '' : ` · Daily best: ${(best / 1000).toFixed(2)}s`}`
         : best === null ? 'Finish this daily mountain to set your first time.' : `Daily best on this device: ${(best / 1000).toFixed(2)}s`;
       const summary = buildDailyResultSummary(finishTime, dailyResult, reason === FINISH_REASON && hasValidFinishTime);
-      if (summary) content.appendChild(summary);
+      if (summary) extra.appendChild(summary);
       const regular = document.createElement('a');
       regular.id = 'leaveDailyRun';
       regular.textContent = 'Regular mountain';
       regular.href = regularMountainUrl(window.location.href, tier);
-      actions.appendChild(regular);
+      (crash ? extra : actions).appendChild(regular);
     }
 
-    // A wipeout invites a friend to finish the course. Never call onFinish,
-    // create a score or promote a failed attempt to a time-to-beat.
-    if (crash) {
-      try {
-        const controls = buildShareControls({ ...crash, getCapture: CourseModule.getCaptureContext });
-        controls.id = 'crashShare';
-        if (clip) controls.appendChild(clip.button);
-        dailyReturn.element.after(controls);
-      } catch (error) {
-        console.warn('Crash sharing unavailable', error);
-      }
-    }
-
-    // Mount the same four-level board used on the start screen. Signed-out and
-    // offline players see an explicit status without a denied Firestore request.
     const leaderboardElement = document.getElementById('leaderboard');
     const boardParent = leaderboardElement?.parentNode;
     const boardNext = leaderboardElement?.nextSibling;
-    if (leaderboardElement) {
-      if (tierRanked) {
-        content.appendChild(leaderboardElement);
-        leaderboardPanel = mountLeaderboardPanel(leaderboardElement, tier,
-          deps.onReplayDifficultyChange ? selectReplayDifficulty : undefined);
-      } else {
-        leaderboardElement.style.display = 'none';
-      }
+    // Move the board inside the dialog BEFORE focus isolation marks the
+    // rest of the page inert. Only fetch its rows when it becomes visible.
+    if (leaderboardElement && tierRanked) extra.appendChild(leaderboardElement);
+    function mountBoard(initialTier: Difficulty) {
+      if (!leaderboardElement || !tierRanked) return;
+      leaderboardPanel = mountLeaderboardPanel(leaderboardElement, initialTier,
+        deps.onReplayDifficultyChange ? selectReplayDifficulty : undefined);
+    }
+    if (leaderboardElement && !tierRanked) leaderboardElement.style.display = 'none';
+    if (crash && more) {
+      // Don't read the leaderboard or render a full-size PNG on the impact
+      // frame. Prepare native file sharing on expansion, before the Share tap.
+      const dailyCard = dailyReturn.element;
+      let prepared = false;
+      more.addEventListener('click', () => {
+        if (!more.isConnected) return;
+        extra.hidden = !extra.hidden;
+        more.setAttribute('aria-expanded', String(!extra.hidden));
+        more.textContent = extra.hidden ? 'Share & more' : 'Back to recap';
+        gameOverOverlay.classList.toggle('options-open', !extra.hidden);
+        content.scrollTop = 0;
+        if (prepared) return;
+        prepared = true;
+        try {
+          const controls = buildShareControls({ ...crash, getCapture: effect?.getCapture ?? CourseModule.getCaptureContext });
+          controls.id = 'crashShare';
+          if (clip) controls.appendChild(clip.button);
+          dailyCard.after(controls);
+        } catch (error) {
+          console.warn('Crash sharing unavailable', error);
+        }
+        mountBoard(finishPicker?.getSelected() ?? tier);
+      });
+    } else {
+      mountBoard(tier);
     }
 
     // Build the result screen (splits + medal) on a finish; otherwise just clear
@@ -517,6 +558,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       actions.insertBefore(finishDifficultyPicker, restartButton);
     }
 
+    document.body.classList.add('result-active');
+    const preview = effect?.preview ? showCrashPreview(gameOverOverlay, restartButton, effect.preview) : null;
     gameOverOverlay.style.display = 'flex';
     content.scrollTop = 0;
     gameOverOverlay.scrollTop = 0;
@@ -534,7 +577,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     const accountParent = account?.parentNode;
     const accountNext = account?.nextSibling ?? null;
     if (account) {
-      content.insertBefore(account, saveControls?.element.nextSibling ?? (leaderboardElement?.parentNode === content ? leaderboardElement : null));
+      extra.insertBefore(account, saveControls?.element.nextSibling ?? (leaderboardElement?.parentNode === extra ? leaderboardElement : null));
     }
     const refreshResultBoard = () => leaderboardPanel?.refresh();
     window.addEventListener('snowglider:auth-changed', refreshResultBoard);
@@ -542,10 +585,12 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     window.addEventListener('online', refreshResultBoard);
     window.addEventListener('offline', refreshResultBoard);
     openOverlayFocus(gameOverOverlay, {
-      initialFocus: restartButton,
+      get initialFocus() { return preview?.skip.isConnected ? preview.skip : restartButton; },
       onClose: () => {
-        if (clip) clip.dispose();
-        content.querySelector('#crashShare')?.remove();
+        preview?.dispose();
+        document.body.classList.remove('result-active');
+        gameOverOverlay.classList.remove('options-open');
+        clip?.dispose();
         content.querySelector('#friendRunResult')?.remove();
         saveControls?.dispose();
         leaderboardPanel?.dispose();
@@ -553,7 +598,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         dailyReturn = null;
         // The board belongs to the page. A tier change removes this entire
         // overlay, so put the shared node back before disposing the scene.
-        if (leaderboardElement && boardParent && leaderboardElement.parentNode === content) {
+        if (leaderboardElement && boardParent && leaderboardElement.parentNode === extra) {
           leaderboardElement.style.display = 'none';
           leaderboardElement.replaceChildren();
           boardParent.insertBefore(leaderboardElement, boardNext?.parentNode === boardParent ? boardNext : null);
@@ -564,6 +609,11 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         window.removeEventListener('offline', refreshResultBoard);
         if (account && accountParent) {
           accountParent.insertBefore(account, accountNext?.parentNode === accountParent ? accountNext : null);
+        }
+        if (more) {
+          gameOverDetail.after(bestTimeDisplay);
+          more.remove();
+          extra.remove();
         }
       },
     });

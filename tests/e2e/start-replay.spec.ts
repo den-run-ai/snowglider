@@ -175,6 +175,7 @@ test.describe('start and replay audio gestures', () => {
     expect(await page.evaluate(() => (window as GameWindow).gameActive)).toBe(true);
     expect(await page.evaluate(() => (window as TelemetryWindow).simElapsed ?? 0)).toBeGreaterThan(0);
     await showResult(page, 'blue');
+    await activate(page.locator('#moreRunOptions'), hasTouch);
 
     for (const tier of ['bunny', 'black', 'expert', 'blue']) {
       await activate(page.locator(`#leaderboard [data-leaderboard-tier="${tier}"]`), hasTouch);
@@ -199,6 +200,8 @@ test.describe('start and replay audio gestures', () => {
     await expect(page.locator('#levelValue')).toContainText('Blue');
     expect(navigations, 'returning to the current tier keeps replay in the same scene').toBe(1);
     await showResult(page, 'blue');
+    await expect(page.locator('#moreRunOptions')).toHaveAttribute('aria-expanded', 'false');
+    await activate(page.locator('#moreRunOptions'), hasTouch);
     await expect(page.locator('#leaderboard [data-leaderboard-tier="blue"]'))
       .toHaveAttribute('aria-pressed', 'true');
     expect(errors).toEqual([]);
@@ -340,4 +343,93 @@ test.describe('start and replay audio gestures', () => {
     expect(completions).toHaveLength(1);
     expect(completions[0]?.params).toMatchObject({ time: 30, run_attempt: 'first', funnel_version: 2 });
   });
+});
+
+test('a crash shows the breakup before the compact recap and can be skipped', async ({ page, hasTouch, baseURL }, testInfo) => {
+  test.skip(!['chromium', 'Mobile Safari', 'Android Chrome landscape'].includes(testInfo.project.name),
+    'Keyboard, phone portrait and phone landscape.');
+  test.setTimeout(120_000);
+  await mockFirebase(page, baseURL);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const capture = testInfo.project.name === 'chromium';
+  if (capture) await page.setViewportSize({ width: 375, height: 667 });
+  await page.clock.install();
+  await gotoGame(page, capture ? '?intro=off&eztrees=1' : '?intro=off');
+  if (capture) {
+    await page.waitForFunction(() => window.terrainMesh?.parent?.children.some(child => child.userData.forestPart === 'ezBranches'));
+  }
+  await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await activate(page.locator('#startGameButton'), hasTouch);
+  await page.clock.runFor(50);
+  await waitForRun(page);
+
+  // Use the real scene, private animation loop and focus boundary. Recording
+  // is optional, and the animation must work even when codecs are unavailable.
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'MediaRecorder', { configurable: true, value: undefined });
+    window.testHooks!.debrisEnabled = true;
+    window.showGameOver!('BANG!!! You hit a tree!');
+  });
+  const skip = page.locator('#skipCrash');
+  const restart = page.locator('#restartButton');
+  const more = page.locator('#moreRunOptions');
+  await expect(skip).toBeFocused();
+  await expect(restart).toBeHidden();
+  await expect(page.locator('#gameOverContent')).toBeHidden();
+  await expect(page.locator('#hudLeft')).toBeHidden();
+  await expect(page.locator('.touch-control:visible')).toHaveCount(0);
+  await page.clock.fastForward(100);
+  expect(await page.evaluate(() => window.testHooks!.isDebrisActive!())).toBe(true);
+  await expect(restart).toBeHidden();
+  if (hasTouch) await skip.tap();
+  else {
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter'); // auto-repeat cannot trigger Restart
+    await page.keyboard.up('Enter');
+  }
+  await expect(restart).toBeFocused();
+  await expect(restart).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#gameOverDetail')).toHaveText('You hit a tree!');
+  await expect(page.locator('#runProgress')).toBeVisible();
+  await expect(page.locator('#crashOptions')).toBeHidden();
+  await expect(page.locator('#crashShare')).toHaveCount(0);
+  await expect(page.locator('#gameOverOverlay #leaderboard')).toBeHidden();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await activate(more, hasTouch);
+  await expect(page.locator('#crashShare')).toBeVisible();
+  await expect(page.locator('#dailyReturn')).toBeVisible();
+  await expect(restart).toBeInViewport({ ratio: 1 });
+  await activate(more, hasTouch);
+  await expect(page.locator('#crashOptions')).toBeHidden();
+  await activate(restart, hasTouch);
+  await page.clock.runFor(50);
+  await waitForRun(page);
+  expect(await page.evaluate(() => window.testHooks!.isDebrisActive!())).toBe(false);
+  await expect(page.locator('#gameCanvas')).toBeFocused();
+
+  // Let the next impact play through. Step at a low frame rate so the render
+  // signal, not the 2 s stalled-frame fallback, must reveal the button.
+  await page.evaluate(() => window.showGameOver!('BANG!!! You hit a rock!'));
+  for (let i = 0; i < 8; i++) await page.clock.fastForward(100);
+  await expect(skip).toBeVisible();
+  await expect(restart).toBeHidden();
+  if (capture) await testInfo.attach('breakup', { body: await page.screenshot(), contentType: 'image/png' });
+  for (let i = 0; i < 6; i++) await page.clock.fastForward(100);
+  await expect(skip).toHaveCount(0);
+  await expect(restart).toBeFocused();
+  await expect(page.locator('#gameOverDetail')).toHaveText('You hit a rock!');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#crashShare')).toHaveCount(0);
+  if (capture) {
+    await testInfo.attach('crash-recap', { body: await page.screenshot(), contentType: 'image/png' });
+    await restart.click();
+    await page.clock.runFor(50);
+    await waitForRun(page);
+    await page.evaluate(() => window.showGameOver!('You hit a tree!'));
+    // Only one RAF fires over the whole interval. The fallback must still work.
+    await page.clock.fastForward(2100);
+    await expect(skip).toHaveCount(0);
+    await expect(restart).toBeFocused();
+  }
 });

@@ -135,7 +135,7 @@ Game modules import named exports from each other. The per-module
 | `AvalancheSystem` | `avalanche.ts` | `class` | Instanced snow-boulder physics & burial |
 | `SnowTrails` | `snowtracks.ts` | `class` | Two continuous, terrain-following grooves share one indexed mesh. They fade over four seconds and respect reduced motion. `SnowDepthField` keeps the longer-lasting packed snow (#246). Both are visual only. |
 | `SnowDepthField` | `mountains/snow-depth.ts` | `class` | Skis compact the snow and fresh snowfall refills it (#246). The terrain shader samples this grid. Height, friction and other gameplay state stay unchanged. |
-| `SnowmanDebris` | `debris.ts` | `class` | Crash-shatter wipeout: owned snow-ball fragments + puff, own settle loop, terrain-aware, disposable (#53) |
+| `SnowmanDebris` | `debris.ts` | `class` | Crash animation with detached copies of the posed skier and a terrain-aware render loop. Only the powder geometry is owned by the effect (#53). |
 | `EffectsModule` | `effects.ts` | IIFE | Avalanche warning UI + camera FOV/shake |
 | `IntroModule` | `intro.ts` | IIFE | Cinematic "fly over the mountain" intro at game start (issue #51) |
 | `CourseModule` | `course.ts` | IIFE | Gates, splits, stored trajectories and result screen. `GHOST_VISIBLE = false` hides the ghost and live delta. |

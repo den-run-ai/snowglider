@@ -573,6 +573,66 @@ async function main() {
     check('crash logs a game_over analytics event', analyticsEvents.some(e => e[0] === 'game_over'));
   }
 
+  // Both the animation and result share the dialog's lifetime. Closing it must
+  // cancel an unfinished preview even when the effect never resolves.
+  {
+    const first = makeDeps();
+    let reveal = () => {};
+    let disposed = 0;
+    let captured = 0;
+    const preview = new Promise(/** @param {(value: void) => void} resolve */ resolve => { reveal = () => resolve(undefined); });
+    const show = createShowGameOver({ ...first, onCrash: () => ({
+      preview,
+      clip: { button: document.createElement('button'), dispose() { disposed++; } },
+      getCapture() { captured++; return null; },
+    }) });
+    show('BANG!!! You hit a tree!');
+    const skip = document.getElementById('skipCrash');
+    await settle();
+    check('animation stops scoring immediately and gives Skip the focus',
+      !first.state.gameActive && !!skip && document.activeElement === skip);
+    check('no share capture or leaderboard setup competes with the first frame',
+      !captured && !document.getElementById('crashShare') && !document.querySelector('[data-leaderboard-tier]'));
+    reveal();
+    await settle();
+    check('the visible recap follows the motion and focuses Restart',
+      !document.getElementById('skipCrash') && document.activeElement === first.restartButton
+      && document.getElementById('crashOptions').hidden);
+    const more = document.getElementById('moreRunOptions');
+    more.click();
+    more.click();
+    more.click();
+    await settle();
+    check('reopening options reuses one image and one set of share controls',
+      captured === 1 && document.querySelectorAll('#crashShare').length === 1
+      && more.getAttribute('aria-expanded') === 'true');
+    closeResultFocus(first.gameOverOverlay, false);
+    check('closing disposes the clip, returns the board and restores the HUD',
+      disposed === 1 && document.getElementById('leaderboard').parentElement === document.body
+      && !document.body.classList.contains('result-active'));
+    more.click();
+    check('an old options control can no longer open the options', !first.gameOverOverlay.classList.contains('options-open'));
+  }
+  {
+    const deps = makeDeps();
+    let finishAnimation = () => {};
+    const pending = new Promise(/** @param {(value: void) => void} resolve */ resolve => { finishAnimation = () => resolve(undefined); });
+    const show = createShowGameOver({ ...deps, onCrash: () => ({ preview: pending }) });
+    show('You hit a rock!');
+    closeResultFocus(deps.gameOverOverlay, false);
+    const back = document.getElementById('toggleStats');
+    back.focus();
+    finishAnimation();
+    await settle();
+    check('late completion cannot steal focus back from the next run',
+      document.activeElement === back && !document.getElementById('skipCrash') && !document.getElementById('crashOptions'));
+
+    const reject = createShowGameOver({ ...deps, onCrash: () => ({ preview: Promise.reject(new Error('render failed')) }) });
+    reject('You hit a rock!');
+    await settle();
+    check('a failed animation still offers Restart', !document.getElementById('skipCrash') && document.activeElement === deps.restartButton);
+  }
+
   // --- onCrash hook throwing is swallowed; getSignedInUser error path is swallowed ---
   {
     window.AuthModule = { getCurrentUser: () => { throw new Error('auth read boom'); } };
