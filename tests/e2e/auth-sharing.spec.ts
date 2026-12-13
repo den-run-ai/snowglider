@@ -352,7 +352,7 @@ test('a shared time reaches a new player, survives retry and cannot leak into a 
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-      writeText: async (text: string) => { (window as Window & { copied?: string }).copied = text; },
+      writeText: (text: string) => { (window as Window & { copied?: string }).copied = text; return Promise.resolve(); },
     } });
   });
   await gotoGame(page, `?play=blue&via=share&target=24500&runv=${PHYSICS_VERSION}&intro=off&utm_source=instagram&eztrees=1`);
