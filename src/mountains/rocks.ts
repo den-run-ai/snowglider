@@ -8,9 +8,11 @@
 // analytic terrain samplers from terrain.js. Extracted from the mountains hub
 // (Stage R-mountains, issue #34).
 import * as THREE from 'three';
+import { rectangularNoise } from './snow-texture.js';
+import { sculptRock } from './rock-surface.js';
 import { batchStaticRocks } from './rock-batches.js';
 import {
-  getTerrainHeight, getTerrainGradient,
+  getTerrainHeight, getTerrainGradient, type TerrainVec2,
   // Cache-neutral samplers for the RENDER-ONLY grounding layer (#385 PR 4): the
   // cached samplers memoize every ad-hoc query into the shared heightMap that
   // later tree placement and live physics read, so the collar/chip vertex
@@ -37,10 +39,10 @@ export interface RenderedRockPosition {
 }
 
 /** A COLLIDABLE rock hazard (#348, #385 PR 5): extends the rendered shape with the
- *  world-space top of the actual placed mesh, so the in-game jump-clearance check
+ *  world-space summit at the canonical sink, so the in-game jump-clearance check
  *  can track what the player sees instead of the old flat `y + 0.7·size` model.
  *  `topY` is computed from the post-rotation bounding box over the CANONICAL sink
- *  depth (see hazardTopY) and is REQUIRED on every hazard addRocks returns. */
+ *  depth (see rotatedSummit) and is REQUIRED on every hazard addRocks returns. */
 export interface RockHazardPosition extends RenderedRockPosition {
   topY: number;
 }
@@ -108,12 +110,12 @@ function getRockNormalTexture(): THREE.CanvasTexture | null {
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const u = x / SIZE, v = y / SIZE;
-      // Chaotic high-frequency relief for a rough rock face (tileable).
-      let h = 0.5 * Math.sin(2 * Math.PI * (5 * u + 3 * v) + 0.4);
-      h += 0.4 * Math.sin(2 * Math.PI * (9 * u - 7 * v) + 1.1);
-      h += 0.3 * Math.sin(2 * Math.PI * (17 * u + 11 * v) + 2.3);
-      h += 0.2 * Math.sin(2 * Math.PI * 23 * u) * Math.sin(2 * Math.PI * 29 * v);
-      height[y * SIZE + x] = h;
+      // Mineral seams follow an uneven bedding plane. Wrap all octaves so
+      // the patch tiles continuously without a repeating interference grid.
+      const w = v + 0.06 * rectangularNoise(u, v, 4, 3, 0xa57);
+      const vein = Math.abs(rectangularNoise(u, w, 5, 14, 0xc8f));
+      height[y * SIZE + x] = 0.75 * vein + 0.35 * rectangularNoise(u, w, 21, 33, 0x73b)
+        + 0.18 * rectangularNoise(u, v, 53, 58, 0x13e);
     }
   }
   const canvas = document.createElement('canvas');
@@ -144,6 +146,7 @@ function getRockNormalTexture(): THREE.CanvasTexture | null {
   ctx.putImageData(image, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.flipY = false;
   tex.colorSpace = THREE.NoColorSpace;
   rockNormalTexture = tex;
   return tex;
@@ -447,7 +450,7 @@ function faceHash01(seed: number, face: number): number {
  *    snow line breaks naturally instead of following one clean iso-band;
  *  - LIGHT dusting (≤ ~0.22 blend — still clearly stone) on moderate side slopes;
  *  - broad cliff slabs below the cap stay rock even when tilted upward;
- *  - undersides and low crevices darken ~8–20% so grounded rocks shade into their
+ *  - undersides and low crevices darken so grounded rocks shade into their
  *    seat instead of glowing.
  *
  * Deterministic and RNG-stream-neutral: every per-face variation comes from
@@ -455,7 +458,7 @@ function faceHash01(seed: number, face: number): number {
  * budget is pinned by rock-material-tests.js). Same {seed, size, cliff} ⇒
  * byte-identical colour buffer (pinned by rock-snow-color-tests.js).
  *
- * The deformed dodecahedron is non-indexed (3 verts per face), so colours are
+ * The visible surface is non-indexed (3 verts per face), so colours are
  * written per face. Mutates `geometry` in place; call after computeVertexNormals().
  */
 function applyRockSnowColors(
@@ -495,6 +498,8 @@ function applyRockSnowColors(
   }
   const meanArea = areaSum / faceCount;
   const ySpan = maxY - minY || 1;
+  const exposure = faceHash01(opts.seed, -1) * Math.PI * 2;
+  const windX = Math.cos(exposure), windZ = Math.sin(exposure);
 
   // Pass 2: per-face snow amount + shading, written to all three face vertices.
   for (let f = 0; f < faceCount; f++) {
@@ -502,17 +507,17 @@ function applyRockSnowColors(
     const hy = clamp01((faceCy[f]! - minY) / ySpan);
     const u = faceHash01(opts.seed, f);
 
-    // Shelf band with a seeded, per-face broken edge: full snow needs a STRONGLY
-    // up-facing face (a rounded boulder's whole upper hemisphere sits above the old
-    // 0.55 threshold, which is exactly how rocks read as all-white domes from the
-    // player's high camera) — the band centre jitters so the snow line is ragged.
-    const shelf = smoothstep(0.66 + (u - 0.5) * 0.20, 0.88 + (u - 0.5) * 0.08, ny);
-    // ...and it must sit high on the rock to hold a shelf at all.
-    const heightBias = smoothstep(0.30, 0.70, hy);
-    let snow = shelf * heightBias;
-    // Wind-scoured breakup: about a quarter of would-be shelves stay mostly bare,
-    // so the cap is broken snow patches over visible stone, not one white lid.
-    if (u < 0.25) snow *= 0.25 + u;
+    // Snow on adjoining facets belongs to one wind-loaded patch. A ridge's
+    // lee side holds snow while the exposed side is scoured back to stone.
+    const i = f * 9;
+    const x = positions[i]! + positions[i + 3]! + positions[i + 6]!;
+    const z = positions[i + 2]! + positions[i + 5]! + positions[i + 8]!;
+    const lee = (windX * x + windZ * z) / (3 * ySpan);
+    const heightBias = smoothstep(0.42, 0.86, hy);
+    const shelf = opts.cliff ? smoothstep(0.74 + 0.08 * u, 0.95, ny)
+      : smoothstep(0.63 + 0.08 * u, 0.86, ny);
+    const shelter = smoothstep(-0.07, 0.12, lee + 0.5 * (hy - 0.9) + 0.05 * (u - 0.5));
+    let snow = shelf * heightBias * (0.38 + 0.62 * shelter);
     // Light dusting on moderate side slopes: visibly stone, never white.
     const dust = smoothstep(0.35, 0.65, ny) * 0.18 * heightBias;
     snow = Math.max(snow, dust);
@@ -526,7 +531,8 @@ function applyRockSnowColors(
     // Undersides and low crevices darken so the rock shades into its seat.
     const down = clamp01((0.05 - ny) / 0.65);
     const cavity = 1 - smoothstep(0.0, 0.35, hy);
-    const shade = 1 - 0.13 * down - 0.07 * cavity;
+    const strata = Math.sin(24 * hy + 2 * lee + exposure);
+    const shade = (1 - 0.25 * down - 0.13 * cavity) * (0.94 + u * 0.09 + 0.075 * strata);
 
     const r = rockColor.r * shade + (snowCol.r - rockColor.r * shade) * snow;
     const g = rockColor.g * shade + (snowCol.g - rockColor.g * shade) * snow;
@@ -559,8 +565,8 @@ interface RockStone { h: number; s: number; l: number; weight: number; }
 const ROCK_STONES: RockStone[] = [
   { h: 0.60, s: 0.05, l: 0.36, weight: 4 }, // cool granite grey
   { h: 0.62, s: 0.09, l: 0.24, weight: 3 }, // dark slate / charcoal
-  { h: 0.08, s: 0.20, l: 0.32, weight: 3 }, // warm brown / tan
-  { h: 0.04, s: 0.30, l: 0.27, weight: 2 }, // iron-stained reddish
+  { h: 0.08, s: 0.13, l: 0.32, weight: 3 }, // warm brown / tan
+  { h: 0.055, s: 0.17, l: 0.29, weight: 2 }, // iron-stained reddish
   { h: 0.22, s: 0.12, l: 0.34, weight: 1 }, // faint olive lichen
 ];
 const ROCK_STONE_WEIGHT = ROCK_STONES.reduce((s, e) => s + e.weight, 0);
@@ -576,7 +582,7 @@ function makeRockColor(darken = 0): THREE.Color {
   for (const e of ROCK_STONES) { stone = e; r -= e.weight; if (r <= 0) break; }
   const h = stone.h + (Math.random() - 0.5) * 0.03;
   const s = Math.min(0.45, Math.max(0, stone.s + (Math.random() - 0.5) * 0.06));
-  const l = Math.min(0.7, Math.max(0.14, stone.l + (Math.random() - 0.5) * 0.12 - darken * 0.13));
+  const l = Math.min(0.7, Math.max(0.14, stone.l + (Math.random() - 0.5) * 0.12 - darken * 0.075));
   return new THREE.Color().setHSL(h, s, l);
 }
 
@@ -819,11 +825,20 @@ function scrapeRock(
   }
 }
 
-// Create a rock with variable size
+/** Build an unplaced rock for previews and model tests. */
 export function createRock(size: number, opts: RockOptions = {}): THREE.Mesh {
+  return buildRock(size, opts).rock;
+}
+
+// The original deformed dodecahedron is the v5 collision template. The exact
+// order of its jitter, UUID, colour and rotation draws affects every subsequent
+// obstacle. Measure the rotated summit before replacing its split triangles.
+function buildRock(size: number, opts: RockOptions, placement?: { x: number; z: number; slope?: TerrainVec2 }): {
+  rock: THREE.Mesh; summit: number;
+} {
   const cliff = opts.cliff === true;
-  // Cliffs use detail 0 (sharper, blockier facets) and a stronger, vertically biased
-  // deformation so they read as craggy outcrops; ordinary rocks stay rounded boulders.
+  // Keep the template detail levels fixed. They determine the number of
+  // random draws and the exact candidates for the collision summit.
   const geometry = new THREE.DodecahedronGeometry(size, cliff ? 0 : 1);
 
   // Deform vertices for a more natural shape
@@ -857,10 +872,7 @@ export function createRock(size: number, opts: RockOptions = {}): THREE.Mesh {
     warpHorizontalBound = massWarpRock(positions, size, { cliff, seed: shapeSeed });
   }
 
-  // Seeded scrape pass: flatten a few random planes into the jittered hull so
-  // boulders read as faceted rock and cliffs as sheared crag faces instead of
-  // inflated dodecahedra. Runs BEFORE computeVertexNormals/applyRockSnowColors,
-  // so up-facing scrape planes pick up coherent snow shelves for free.
+  // These seeded plane cuts determine which summits are tall or sheared down.
   if (opts.scrape !== false) {
     const rng = mulberry32(shapeSeed);
     const count = opts.scrapeCount ?? (cliff ? 6 + Math.floor(rng() * 4) : 3 + Math.floor(rng() * 3));
@@ -875,17 +887,36 @@ export function createRock(size: number, opts: RockOptions = {}): THREE.Mesh {
   if (opts.maxHorizontalReach !== undefined) {
     clampHorizontal(positions, opts.maxHorizontalReach);
   }
-  geometry.computeVertexNormals();
-
-  // Snow gathers on the rock's high up-facing shelves (baked into vertex colours,
-  // face-aware — see applyRockSnowColors); the base stone colour rides in the same
-  // attribute, so the material colour stays white and is modulated per-vertex. A
-  // shared craggy normal map adds surface roughness without extra geometry.
-  // (issue #17 Stage 2; restrained-snow rework in #385 PR 2)
   const rockColor = makeRockColor(cliff ? 1 : 0);
-  applyRockSnowColors(geometry, rockColor, { cliff, seed: shapeSeed });
-
   const rock = new THREE.Mesh(geometry, getRockMaterial(cliff));
+  if (placement) {
+    rock.rotation.y = Math.random() * Math.PI * 2;
+    if (!cliff) rock.rotation.z = Math.random() * 0.3; // v5 scatter draw, overwritten below
+    if (placement.slope) {
+      const g = placement.slope;
+      rock.rotation.x = Math.atan(g.z) * 0.8;
+      rock.rotation.z = -Math.atan(g.x) * 0.8;
+    }
+  }
+  const summit = rotatedSummit(rock);
+  // Build the visible surface upright. The measured height already includes
+  // slope tilt, and snow must collect according to world up, even on steep runs.
+  rock.rotation.set(0, rock.rotation.y, 0);
+  let maxReach = Math.min(opts.maxHorizontalReach ?? Infinity, warpHorizontalBound);
+  if (placement && clearsSkiLaneAndSpawn(placement.x, placement.z, size)) {
+    // The size-based exclusion protects the collider centre. Also bound the
+    // visible shoulder by the available space beside the lane and start.
+    const { x, z } = placement;
+    maxReach = Math.min(maxReach,
+      Math.abs(x - activeLaneX(z)) - ROCK_COLLISION_PATH_HALF_WIDTH,
+      Math.hypot(x - SNOWMAN_START_X, z - SNOWMAN_START_Z) - ROCK_COLLISION_START_CLEAR_RADIUS);
+  }
+  sculptRock(geometry, {
+    size, cliff, summit, seed: opts.warp === false && opts.scrape === false ? 0 : shapeSeed,
+    maxReach,
+    scraped: opts.scrape !== false,
+  });
+  applyRockSnowColors(geometry, rockColor, { cliff, seed: shapeSeed });
   rock.castShadow = true;
   rock.receiveShadow = true;
   // Tag every rock so addRocks' re-run de-dup sweep can find it by flag rather than
@@ -893,30 +924,21 @@ export function createRock(size: number, opts: RockOptions = {}): THREE.Mesh {
   // rocks are dodecahedra; the flag is geometry-agnostic and survives a future change.
   rock.userData.isRock = true;
 
-  // The ranked production layout consumes 444 draws per boulder and 336 per
-  // cliff after texture warmup. The old four unused Math.random() calls here
+  // Before orientation the ranked production layout consumes 444 draws per
+  // boulder and 336 per cliff after texture warmup. The old four unused Math.random() calls here
   // were optimized away in dist, changing every subsequent hazard in dev/tests.
   // Keep the shipped sequence everywhere. The production course tests fingerprint
   // the full ordered collider lists as well as the source-side draw counts.
-  return rock;
+  return { rock, summit };
 }
 
-/**
- * World-space collision top for a placed rock mesh (#348): the rotated-local
- * bounding-box top over the CANONICAL sink depth (boulder 0.3·size, cliff
- * 0.28·size) — deliberately NOT the grounding layer's slope-aware deeper sink
- * (PR 4, render-only), so a cosmetic sink change can never move a collision top.
- * A deeper-sunk mesh only puts its visible top at-or-below the collision top,
- * which errs on the conservative side (hits register above the visible rock,
- * never through it). Box3 math draws no THREE UUIDs, so the seeded global
- * stream is untouched.
- */
-function hazardTopY(rock: THREE.Mesh, terrainHeight: number, size: number, cliff: boolean): number {
+/** The v5 local summit includes orientation but excludes the cosmetic sink. */
+function rotatedSummit(rock: THREE.Mesh): number {
   // Exact rotated-local top: rotate every vertex and take max y. Deliberately
   // position-INDEPENDENT (a Box3.setFromObject world box would bake position.y in,
   // and (top + y) − y is not float-exact — the render-only grounding sink would
   // then perturb hazard tops by ulps and break the grounding-neutrality contract).
-  // Also tighter than a rotated-AABB corner expansion. ~144 verts per rock — cheap.
+  // Also tighter than a rotated-AABB corner expansion.
   const posAttr = rock.geometry.attributes.position!;
   const m = new THREE.Matrix4().makeRotationFromEuler(rock.rotation);
   const v = new THREE.Vector3();
@@ -925,7 +947,7 @@ function hazardTopY(rock: THREE.Mesh, terrainHeight: number, size: number, cliff
     v.fromBufferAttribute(posAttr, i).applyMatrix4(m);
     if (v.y > top) top = v.y;
   }
-  return terrainHeight - size * (cliff ? 0.28 : 0.3) + top;
+  return top;
 }
 
 // Add rocks to create a more realistic mountain environment.
@@ -1007,23 +1029,16 @@ export function addRocks(
     // Get the exact terrain height from our height map or calculation
     const terrainHeight = getTerrainHeight(pos.x, pos.z);
 
-    const rock = createRock(pos.size, { seed: shapeSeed(pos.x, pos.z) });
+    const gradient = getTerrainGradient(pos.x, pos.z);
+    const { rock, summit } = buildRock(pos.size, { seed: shapeSeed(pos.x, pos.z) },
+      { x: pos.x, z: pos.z, slope: gradient });
 
     // Sink the rock into the terrain for anchoring — slightly deeper on steep
     // pitches when grounding is on (#385 PR 4; render-only, RockPosition.y keeps
     // its terrain-height semantics and the hazard list is untouched).
-    const gradient = getTerrainGradient(pos.x, pos.z);
     const steepness = Math.sqrt(gradient.x * gradient.x + gradient.z * gradient.z);
     const sink = grounding ? rockSinkDepth(pos.size, steepness, false) : pos.size * 0.3;
     rock.position.set(pos.x, terrainHeight - sink, pos.z);
-
-    // Random rotation for natural look
-    rock.rotation.y = Math.random() * Math.PI * 2;
-    rock.rotation.z = Math.random() * 0.3;
-
-    // Align rock to terrain slope for better anchoring
-    rock.rotation.x = Math.atan(gradient.z) * 0.8;
-    rock.rotation.z = -Math.atan(gradient.x) * 0.8;
 
     // The protected lane and spawn pocket must LOOK clear too. A large rock
     // whose collider was suppressed used to appear directly under the skis.
@@ -1044,7 +1059,7 @@ export function addRocks(
     if (pos.size >= ROCK_COLLISION_MIN_SIZE) {
       collisionRockPositions.push({
         x: pos.x, y: terrainHeight, z: pos.z, size: pos.size,
-        topY: hazardTopY(rock, terrainHeight, pos.size, false),
+        topY: terrainHeight - pos.size * 0.3 + summit,
       });
     }
   });
@@ -1081,12 +1096,9 @@ export function addRocks(
         const bSize = b === 0 ? baseSize : baseSize * (0.55 + Math.random() * 0.4);
         const bHeight = getTerrainHeight(bx, bz);
 
-        const rock = createRock(bSize, { cliff: true, seed: shapeSeed(bx, bz) });
+        const { rock, summit } = buildRock(bSize, { cliff: true, seed: shapeSeed(bx, bz) },
+          { x: bx, z: bz, slope: getTerrainGradient(bx, bz) });
         rock.position.set(bx, bHeight - bSize * 0.28, bz);
-        rock.rotation.y = Math.random() * Math.PI * 2;
-        const g = getTerrainGradient(bx, bz);
-        rock.rotation.x = Math.atan(g.z) * 0.8;
-        rock.rotation.z = -Math.atan(g.x) * 0.8;
         if (!clearsSkiLaneAndSpawn(bx, bz, bSize)) {
           rock.geometry.dispose();
           continue;
@@ -1104,7 +1116,7 @@ export function addRocks(
         if (bSize >= ROCK_COLLISION_MIN_SIZE) {
           collisionRockPositions.push({
             x: bx, y: bHeight, z: bz, size: bSize,
-            topY: hazardTopY(rock, bHeight, bSize, true),
+            topY: bHeight - bSize * 0.28 + summit,
           });
         }
       }
@@ -1131,27 +1143,19 @@ export function addRocks(
         // The gate's guaranteed clear margin: crag centres sit PINCH_EDGE off the
         // lane and the corridor is ROCK_COLLISION_PATH_HALF_WIDTH wide, so the
         // rendered rock may never reach farther than their difference (3u).
-        const rock = createRock(PINCH_SIZE, {
+        const { rock, summit } = buildRock(PINCH_SIZE, {
           cliff: true,
           seed: shapeSeed(rx, pz),
           maxHorizontalReach: PINCH_EDGE - ROCK_COLLISION_PATH_HALF_WIDTH,
-        });
+        }, { x: rx, z: pz });
         rock.position.set(rx, ry - PINCH_SIZE * 0.28, pz);
-        // Yaw only — NO slope-alignment pitch/roll for gate crags: a tilt projects
-        // tall local y into world x/z, which would defeat the maxHorizontalReach
-        // corridor contract enforced on the local buffer above (Codex on #389).
-        // Yaw preserves horizontal reach exactly, so local cap ⇒ world cap. The
-        // rotation.y draw MUST stay (global stream position); the gradient tilt
-        // consumed no draws, so dropping it is stream-neutral. Upright crags read
-        // fine — these are deliberate gate monuments, seated by their sink depth.
-        rock.rotation.y = Math.random() * Math.PI * 2;
         scene.add(rock);
         if (grounding) {
           collarEntries.push({ x: rx, z: pz, size: PINCH_SIZE, seed: shapeSeed(rx, pz) });
         }
         collisionRockPositions.push({
           x: rx, y: ry, z: pz, size: PINCH_SIZE,
-          topY: hazardTopY(rock, ry, PINCH_SIZE, true),
+          topY: ry - PINCH_SIZE * 0.28 + summit,
         });
         // Register with the rendered-rock list too (like the scatter + cliff rocks above), so
         // these collidable pinch hazards get the grounding contact-AO blob addContactShadows draws.

@@ -31,7 +31,8 @@ function periodicNoise(u: number, v: number, period: number, seed: number): numb
   return rectangularNoise(u, v, period, period, seed);
 }
 
-function rectangularNoise(u: number, v: number, periodX: number, periodY: number, seed: number): number {
+/** Shared tileable gradient noise for powder and weathered rock. */
+export function rectangularNoise(u: number, v: number, periodX: number, periodY: number, seed: number): number {
   const x = u * periodX, y = v * periodY;
   const ix = Math.floor(x), iy = Math.floor(y);
   const fx = x - ix, fy = y - iy;
