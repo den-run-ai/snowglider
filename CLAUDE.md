@@ -300,7 +300,7 @@ the risky one is still in review.
 
 ## Release and Acceptance Gates
 
-- The actual publication chain is in [.github/workflows/ci.yml](.github/workflows/ci.yml): `deploy-rules` waits for `test` and production-build `pwa`; `build-pages` waits for those checks and `deploy-rules`; `deploy-pages` also waits for cross-browser `e2e`. Rules publish before the new client, and failed rules or browser gates block publication. These deploy jobs run only on `main`, not PRs.
+- In [.github/workflows/ci.yml](.github/workflows/ci.yml), `test` builds once and `pwa` verifies its artifact. `deploy-rules` waits for both. `build-pages` packages that same artifact after rules deployment. `deploy-pages` also waits for the `e2e` check covering all UI groups, renderer budgets and performance capture. Rules publish before the new client, and failed rules or browser gates block publication. These deploy jobs run only on `main`, not PRs.
 - Firestore rules are deployed automatically through `scripts/deploy-firestore-rules.mjs` using the CI service-account secret. Treat older manual-deploy guidance as historical; maintain backward compatibility while the older client is still serving.
 - Verify checks on the exact proposed head and verify the main rules/Pages deployment after merge. A source review or a green earlier head does not qualify a newer tree.
 - `render-review.yml` captures exact BASE/HEAD scenes with a pinned browser. Missing/blank/incomplete captures fail; pixel diffs become an acceptance gate only with an explicitly approved baseline. Its synchronized service timings and resource counts are diagnostic, not sustained device FPS or GPU-byte measurements.

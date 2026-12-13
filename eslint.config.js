@@ -7,6 +7,7 @@ module.exports = [
     ignores: [
       ".claude/skills/**",
       "coverage/**",
+      "playwright-report/**",
       "dist/**",
       "node_modules/**",
       "test-results/**"

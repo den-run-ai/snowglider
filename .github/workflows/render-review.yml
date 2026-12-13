@@ -29,6 +29,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Each manual baseline comparison is independent, including runs on the same ref.
+  group: render-review-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   compare:
     name: BASE vs HEAD render evidence
@@ -39,13 +44,18 @@ jobs:
     container:
       image: mcr.microsoft.com/playwright:v1.61.0-noble
     timeout-minutes: 20
+    env:
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
     steps:
       - name: Checkout candidate
         uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           path: head
-          fetch-depth: 0
+          # Stacked PRs need the complete commit graph for merge-base, but only
+          # this checkout's file contents. Manual runs supply an exact baseline.
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && 1 || 0 }}
+          filter: blob:none
           persist-credentials: false
 
       - name: Resolve exact cumulative baseline
@@ -77,14 +87,18 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: head/package-lock.json
 
+      # Share npm's download cache while isolating each revision's install
+      # scripts, lockfile resolution and Vite optimization cache.
       - name: Install candidate dependencies
         working-directory: head
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Install baseline dependencies
         working-directory: base
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --no-fund
 
       - name: Capture baseline with candidate harness
         working-directory: head
@@ -116,5 +130,6 @@ jobs:
         with:
           name: rendering-review-${{ github.run_id }}
           path: render-review/
+          compression-level: 0  # Evidence is already compressed as PNG.
           if-no-files-found: error
           retention-days: 14
