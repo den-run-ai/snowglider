@@ -211,6 +211,9 @@ as flat white, exactly where snow self-shadows. `applySnowVertexColors` now also
 - For each vertex it compares the height to its 4 grid neighbours' mean. A vertex that
   sits *below* the local mean is concave (a hollow) and takes a subtle darken + cool
   blue-shift toward an occluded-pocket tint; convex peaks go negative and stay bright.
+- The wider shelter sample checks opposite slopes up to four grid cells (8 m)
+  away. A straight pitch cancels out. A broad gully can pick up cool fill even
+  where its floor is locally flat.
 - The term is a little stronger on steeper ground, gated by the **shared** `SLOPE_STEEP`
   boundary from `src/slope-tiers.ts` — the same constant the HUD's difficulty mark uses,
   so the on-snow shading and the on-screen tier never drift.
@@ -329,6 +332,29 @@ regressions from creeping back when one piece is retuned:
 | Tree snow load + shedding (`mountains/trees.ts` registry, `src/tree-shed.ts`, #253) | per-tree load attributes (foliage droop/damping, snow-shelf scale), gust-shed puffs, slow re-laden | terrain snow depth, collision positions, physics |
 | Persistent snow-depth field (`mountains/snow-depth.ts`, #246) | the `[0..1]` per-cell snow-depth grid + its compaction/refill math (later: a DataTexture the terrain material samples for packed-vs-powder albedo/roughness) | pos/velocity, `heightMap`, terrain vertices, friction, grip, scoring — **visual memory only, zero physics meaning** |
 | Sun cycle (`src/sky.ts`, #163) | directional sun position/color/intensity, Preetham `sunPosition`/`exposure`, bounded fog/background tint | snow albedo, vertex tint, smoothed normals, terrain, **hemisphere fill** |
+
+## Alpine panorama and valley
+
+The five ridge meshes spend more of their 15,570 triangles on the downhill
+view. The nearest foothills leave a pass through the centre. From the start
+and the last gate, the highest point in the central 12° stays below 11° of
+elevation on every tier. This leaves room for the aurora above the saddle.
+
+The rings share one unlit material. The mesh carries broad light, shelter and
+distance values. A periodic shader breaks up the snow line along gullies and
+across rock strata. Haze increases on the outer ridges and at the foot of
+each ridge. No extra light, texture or reflection pass is required.
+
+The frozen lake and six chalets stand beyond the course on a separate floor.
+The mountain snow, valley ice, roofs and windows sample the sky's evening
+blend at draw time, including a still evening under reduced motion. The
+terrain multiplies its material colour by that tint. Snow depth, lighting
+intensities, collision geometry and terrain heights stay unchanged.
+
+To compare views, use the same tier, seed and camera, with `?eztrees=1`
+and `?eztrees=1&sky=aurora`. Check the crest and the snow in front of
+the rider, then orbit to check the uphill seam. Run `npm run test:scenery-ridges`,
+`npm run test:scenery-valley` and the browser rendering budgets.
 
 ## Sun cycle and evening aurora
 

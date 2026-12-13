@@ -28,85 +28,60 @@ const Z_MIN = -190;          // along the run length, within the terrain
 const Z_SPAN = 230;          // z ∈ [-190, 40]
 const TRUNK_H = 1.4;
 const TRUNK_COLOR = 0x6b4a2f;
-// Per-vertex foliage palette: deep shadowed green at the base → lit green up the crown →
-// frosted snow dusting on the upper tiers, so the belt conifers read as natural snow-laden firs
-// instead of flat cartoon cones (blends with the EZ gameplay forest). Owner feedback, PR 4b.
-const GREEN_LOW: [number, number, number] = hexRgb(0x24401f);
-const GREEN_HIGH: [number, number, number] = hexRgb(0x40703a);
-const SNOW: [number, number, number] = hexRgb(0xecf2f8);
 
-function hexRgb(hex: number): [number, number, number] {
-  return [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
-}
-function lerp(a: number, b: number, t: number): number { return a + (b - a) * t; }
-function smoothstep(e0: number, e1: number, x: number): number {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-}
-
-/** Concatenate several indexed geometries (position+normal) into one, offsetting indices. Avoids
- *  the three/addons merge util (kept out of raw-source deployed paths, per sky.ts). */
-function mergeIndexed(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  for (const g of geos) {
-    const p = g.attributes.position!.array as ArrayLike<number>;
-    const nrm = g.attributes.normal!.array as ArrayLike<number>;
-    const idx = g.index!.array as ArrayLike<number>;
-    const base = positions.length / 3;
-    for (let i = 0; i < p.length; i++) positions.push(p[i]!);
-    for (let i = 0; i < nrm.length; i++) normals.push(nrm[i]!);
-    for (let i = 0; i < idx.length; i++) indices.push(idx[i]! + base);
-    g.dispose();
-  }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  out.setIndex(indices);
-  return out;
-}
-
-/** A tapered multi-tier conifer canopy with a per-vertex green→snow gradient, origin at the
- *  ground (base sits on the trunk top). Four overlapping cones of decreasing radius/height give
- *  a natural fir silhouette; the upper tiers frost toward snow. Guarded. */
+/**
+ * Overlapping whorls with long, drooping boughs between snow-catching shoulders.
+ * Reuse the old 64 triangles per crown, spending more of them on the lower skirt.
+ * The existing random yaw presents a different side of this one mesh to each view.
+ */
 function foliageGeometry(): THREE.BufferGeometry {
   const tiers = [
-    { r: 1.75, h: 2.3, y: TRUNK_H + 1.0 },
-    { r: 1.35, h: 2.1, y: TRUNK_H + 2.2 },
-    { r: 0.98, h: 1.9, y: TRUNK_H + 3.35 },
-    { r: 0.6, h: 1.7, y: TRUNK_H + 4.45 },
+    { radius: 1.75, skirt: 1.35, peak: 3.55, sides: 8 },
+    { radius: 1.53, skirt: 2.15, peak: 4.05, sides: 6 },
+    { radius: 1.26, skirt: 3.1, peak: 5.1, sides: 6 },
+    { radius: 0.95, skirt: 4.04, peak: 5.8, sides: 6 },
+    { radius: 0.6, skirt: 4.97, peak: 6.7, sides: 6 },
   ];
-  const canopy = mergeIndexed(tiers.map((t) => {
-    const c = new THREE.ConeGeometry(t.r, t.h, 8);
-    c.translate(0, t.y, 0);
-    return c;
-  }));
-
-  // Retain the original faceted fir normals in the vertex buffer. This
-  // tiny shared canopy can then reuse the cliff shader without FLAT_SHADED.
-  const geo = canopy.toNonIndexed();
-  canopy.dispose();
-  geo.computeVertexNormals();
-
-  // Colour by normalized height: deep green base → lit green crown, with a snow dusting frosting
-  // the upper tiers (blended, not pure white, so it reads as snow-laden rather than a snowman).
-  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
-  let minY = Infinity, maxY = -Infinity;
-  for (let i = 0; i < posAttr.count; i++) { const y = posAttr.getY(i); if (y < minY) minY = y; if (y > maxY) maxY = y; }
-  const span = maxY - minY || 1;
-  const colors = new Float32Array(posAttr.count * 3);
-  for (let i = 0; i < posAttr.count; i++) {
-    const yn = (posAttr.getY(i) - minY) / span;
-    const g = Math.min(1, yn * 1.15); // green shade lightens up the crown
-    const snow = smoothstep(0.5, 1.0, yn) * 0.55; // frost the upper half, partial blend
-    for (let k = 0; k < 3; k++) {
-      const green = lerp(GREEN_LOW[k]!, GREEN_HIGH[k]!, g);
-      colors[i * 3 + k] = lerp(green, SNOW[k]!, snow);
-    }
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+  const needles = new THREE.Color(0.087, 0.245, 0.17);
+  const frost = new THREE.Color(0.88, 0.94, 0.99);
+  const tint = new THREE.Color();
+  function vertex(x: number, y: number, z: number, snow: number): number {
+    positions.push(x, y, z);
+    tint.lerpColors(needles, frost, snow);
+    colors.push(tint.r, tint.g, tint.b);
+    return positions.length / 3 - 1;
   }
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  return geo;
+
+  tiers.forEach(({ radius, skirt, peak, sides }, layer) => {
+    const top = vertex(0, peak, 0, 0.65 + 0.085 * layer);
+    const base = vertex(0, skirt - 0.12, 0, 0);
+    const start = base + 1;
+    for (let i = 0; i < sides; i++) {
+      // Stagger the tiers and break up the rim without drawing from the
+      // placement stream shared with the cliffs, props and ambient life.
+      const angle = 2.95 * layer + 2 * Math.PI * i / sides + 0.09 * Math.cos(i * 1.38 + layer);
+      const load = 0.5 + 0.5 * Math.sin(4.3 * i + 1.7 * layer);
+      const tip = i % 2 === 0;
+      const length = radius * (tip ? 0.8 + 0.2 * load : 0.37 + 0.14 * load);
+      const x = length * Math.sin(angle), z = length * Math.cos(angle);
+      const y = skirt + radius * (tip ? -0.04 - 0.28 * load : 0.12 + 0.14 * load);
+      const snow = (tip ? 0.01 : 0.15 + 0.48 * load) + 0.045 * layer;
+      vertex(x, y, z, snow);
+      // Split the rim so the dark underside doesn't dilute the upper snow.
+      vertex(x, y, z, 0);
+      const a = start + 2 * i, b = start + 2 * ((i + 1) % sides);
+      indices.push(top, a, b, base, b + 1, a + 1);
+    }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
 }
 
 /** A thin trunk cylinder, base at the ground. Guarded. */
@@ -150,7 +125,6 @@ export function buildForestBelts(rng: () => number, budget: SceneryBudget, ctx: 
 
     const foliage = new THREE.InstancedMesh(
       foliageGeometry(),
-      // Vertex colors carry the green-to-snow gradient.
       new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, fog: true }),
       count,
     );

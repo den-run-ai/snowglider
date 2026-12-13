@@ -1,9 +1,10 @@
 // Distant alpine panorama (#320). Static rings recede through the sky fog. Each
 // has actual depth along its flanks, with exposed spurs interrupting the snow.
-// Colour and relief are baked together at construction, so all five layers use
-// the existing unlit fog shader and need no textures, shadows or frame updates.
+// Broad relief and illumination are baked at construction. A shared unlit
+// material breaks up the snow line and follows the live evening sky.
 
 import * as THREE from 'three';
+import { ridgeMaterial } from './ridge-light.js';
 import { terrainRidgeField } from '../mountains/noise.js';
 import { withPrivateThreeRandom } from './scenery-rng.js';
 import type { SceneryBudget } from './scenery-budget.js';
@@ -15,8 +16,8 @@ const BASE_Y = -80;
 
 // The scene uses linear-output colours. Distant rock fades towards the haze
 // while nearby stone keeps enough contrast to read through the fog.
-const ROCK_NEAR: [number, number, number] = hexRgb(0x6b849d);
-const ROCK_FAR: [number, number, number] = hexRgb(0xb4cde0);
+const ROCK_NEAR: [number, number, number] = hexRgb(0x485d73);
+const ROCK_FAR: [number, number, number] = hexRgb(0x8294ae);
 const SNOW: [number, number, number] = hexRgb(0xf4f9ff);
 
 function hexRgb(hex: number): [number, number, number] {
@@ -70,9 +71,34 @@ function makeSkyline(rng: () => number, peakBase: number) {
   return { heightAt, phase: ridgePhase };
 }
 
+// Compose the fall line as a pass, leaving a view up to the northern
+// lights. The spines alternate sides as the layers recede. Small-scale
+// variation and the exact position of each summit still come from the tier.
+const SPINES = [
+  // Bearing in radians, prominence, half-width. Keep the closest ridge
+  // low and let the farther ridges cross, rather than echoing each other.
+  [[0.81, 97, 0.52], [-0.94, 65, 0.65], [-0.31, 33, 0.36]],
+  [[-0.54, 145, 0.50], [0.64, 92, 0.38], [0.25, 38, 0.40]],
+  [[0.35, 123, 0.49], [-0.85, 122, 0.44], [-0.17, 45, 0.24]],
+  [[0.73, 152, 0.58], [-0.29, 97, 0.34], [-0.68, 60, 0.27]],
+  [[-0.13, 55, 0.36], [0.15, 37, 0.22], [0.51, 117, 0.39]],
+] as const;
+
+function skylineHeight(azimuth: number, index: number, phase: number, profile: number, crest: number): number {
+  let mass = 0;
+  for (const [center, prominence, width] of SPINES[index]!) {
+    const offset = azimuth - center + 0.055 * Math.sin(phase + 4 * center);
+    const flank = offset < 0 ? width * 0.78 : width;
+    mass = Math.max(mass, prominence * (1 - Math.abs(offset) / flank));
+  }
+  const pass = smoothstep(0.02, 0.48, Math.abs(azimuth + 0.035 * Math.cos(phase)));
+  const valley = 51 + index * 7 + mass + (0.10 + 0.24 * pass) * profile + (15 + 12 * pass) * crest;
+  return Math.max(44, lerp(valley, 42 + profile + 24 * crest, smoothstep(0.95, 1.65, Math.abs(azimuth))));
+}
+
 /** Build a closed mountain range, with the same samples driving its silhouette,
  *  physical folds and the snow line. Only the first five rings are budgeted. */
-function buildRidgeLayer(index: number, layers: number, rng: () => number): THREE.Mesh {
+function buildRidgeLayer(index: number, layers: number, rng: () => number, material: THREE.MeshBasicMaterial): THREE.Mesh {
   const radius = 520 + index * 55;
   const peakBase = 67 + index * 14;
   const { heightAt, phase } = makeSkyline(rng, peakBase);
@@ -86,23 +112,30 @@ function buildRidgeLayer(index: number, layers: number, rng: () => number): THRE
   const colors: number[] = [];
   const indices: number[] = [];
   const spurs: number[] = [];
+  const relief: number[] = [];
+  const distance: number[] = [];
 
   for (let j = 0; j < cols; j++) {
-    const theta = (j % segments) / segments * Math.PI * 2;
+    // Spend more columns on the downhill vista. Wrap the final column
+    // explicitly so positions and normals also agree at the uphill seam.
+    const u = (j % segments) / segments * Math.PI * 2 - Math.PI;
+    const azimuth = u - 0.69 * Math.sin(u);
+    const theta = azimuth - Math.PI / 2;
     // Sample the same continuous noise as the ski slope, around a circle to
     // close the panorama exactly. Positive values project towards the skier.
     const x = Math.cos(theta) * 285 + phase * 100;
     const z = Math.sin(theta) * 285;
     const crest = terrainRidgeField(x, z);
-    const height = Math.max(24, heightAt(theta) + crest * 28);
-    const drift = 0.075 * Math.sin(5 * theta + phase) + 0.031 * Math.cos(12 * theta - phase);
+    const height = skylineHeight(azimuth, index, phase, heightAt(theta), crest);
+    const drift = 0.083 * Math.sin(5 * theta + phase) + 0.017 * Math.cos(12 * theta - phase);
     for (let r = 0; r <= rows; r++) {
-      const t = r / rows;
+      const t = 1 - (1 - r / rows) ** 1.25;
       // Buttresses fan out towards the valley. Keep each within its 55-unit
       // ring to avoid intersections, even when two ranges have opposing folds.
-      const variation = r === rows ? crest : terrainRidgeField(x + (1 - t) * 37, z - (1 - t) * 29);
+      const variation = r === rows ? crest
+        : 0.35 * crest + 0.65 * terrainRidgeField(x + (1 - t) * 21, z - (1 - t) * 15);
       const spur = Math.max(-1, Math.min(1, 1.8 * variation));
-      const radial = radius - 38 + 25 * t - 12 * spur;
+      const radial = radius - 40 + 27 * t - 12 * spur;
       const angle = theta + (1 - t) * drift;
       positions.push(Math.cos(angle) * radial, BASE_Y + t * height, Math.sin(angle) * radial);
       spurs.push(spur);
@@ -125,29 +158,30 @@ function buildRidgeLayer(index: number, layers: number, rng: () => number): THRE
       const next = ((j + 1) % segments) * rowsPerCol;
       for (let r = 0; r <= rows; r++) {
         const i = j * rowsPerCol + r;
-        const t = r / rows;
+        const t = 1 - (1 - r / rows) ** 1.25;
         tangent.fromArray(positions, 3 * (next + r)).sub(tmp.fromArray(positions, 3 * (prev + r)));
         uphill.fromArray(positions, 3 * (r === rows ? i : i + 1))
           .sub(tmp.fromArray(positions, 3 * (r === 0 ? i : i - 1)));
         const n = tangent.cross(uphill).normalize();
-        const light = smoothstep(0.1, 0.86, (n.x + n.z + n.y) / Math.sqrt(3));
+        const light = smoothstep(-0.14, 0.85, (n.x + 0.32 * n.z + 0.68 * n.y) / 1.25);
         // Snow persists in sheltered chutes. Steep exposed ribs stay rock
         // almost to the summit, breaking the continuous band of white.
         const height = (positions[3 * i + 1]! - BASE_Y) / peakBase;
-        const snow = smoothstep(0.68, 0.98, 0.67 * t + 0.26 * height - 0.37 * spurs[i]! + 0.22 * n.y);
+        const snow = smoothstep(0.48, 1.02,
+          0.46 * t + 0.13 * height - 0.27 * spurs[i]! + 0.34 * n.y + 0.14 * smoothstep(0.86, 1, t));
         const c = lerp3(rock, SNOW, snow);
-        const shade = lerp(0.68 + 0.32 * light, 1, aerial * 0.70);
-        colors.push(c[0] * shade, c[1] * shade, c[2] * shade);
+        const shadow = (1 - light) * (1 - 0.42 * aerial);
+        colors.push(c[0] * (1 - 0.51 * shadow), c[1] * (1 - 0.39 * shadow), c[2] * (1 - 0.24 * shadow));
+        relief.push(j / segments * 256 + phase * 10, positions[i * 3 + 1]! * 0.058, snow, t);
+        distance.push(aerial);
       }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geometry.setAttribute('aerial', new THREE.Float32BufferAttribute(distance, 1));
+    geometry.setAttribute('relief', new THREE.Float32BufferAttribute(relief, 4));
     geometry.setIndex(indices);
-    // Unlit silhouette driven entirely by the vertex colours (snow caps + rock). DoubleSide
-    // renders the inner wall the camera (inside the ring) faces regardless of winding; the far
-    // wall is beyond the fog/far plane. Fog still hazes the fragment colour toward the horizon.
-    const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = `ridge-${index}`;
     mesh.castShadow = false;
@@ -163,8 +197,8 @@ function buildRidgeLayer(index: number, layers: number, rng: () => number): THRE
 
 /**
  * Build the distant-ridge panorama: a `THREE.Group` of snow-capped jagged silhouette rings,
- * seeded off `rng` so the same tier always composes the same horizon. Static (no per-frame
- * update) and fog-hazed into the sky. The caller (createScenery) parents it under the scenery group.
+ * seeded off `rng` so the same tier always composes the same horizon. Only the
+ * material's evening blend changes at draw time.
  */
 export function buildDistantRidges(rng: () => number, budget: SceneryBudget): THREE.Group {
   const layers = ridgeLayerCount(budget);
@@ -173,8 +207,9 @@ export function buildDistantRidges(rng: () => number, budget: SceneryBudget): TH
     g.name = 'distant-ridges';
     return g;
   });
+  const material = withPrivateThreeRandom(ridgeMaterial);
   for (let i = 0; i < layers; i++) {
-    group.add(buildRidgeLayer(i, layers, rng));
+    group.add(buildRidgeLayer(i, layers, rng, material));
   }
   return group;
 }
