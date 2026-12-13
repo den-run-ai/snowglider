@@ -90,6 +90,46 @@ async function main() {
     }
   }
 
+  // Compare the actual projected landing in portrait, including a transition
+  // from a full evening tilt. The seat and position easing must stay identical.
+  for (const [name, hazard] of /** @type {const} */ ([
+    ['jump', { isInAir: true }], ['nearby slide', { avalancheDistance: 15 }], ['steep drop', {}],
+  ])) {
+    const day = newCamera(), dusk = newCamera();
+    const z = name === 'steep drop' ? -2 : -120;
+    const player = new THREE.Vector3(0, Mountains.getTerrainHeight(0, z), z);
+    const velocity = { x: 0, z: -6 };
+    const landing = new THREE.Vector3(0, Mountains.getTerrainHeight(0, z - 14) + 0.5, z - 14);
+    for (const rig of [day, dusk]) {
+      rig.camera.aspect = 0.46;
+      rig.camera.updateProjectionMatrix();
+      rig.initialize(player, downhill, velocity);
+    }
+    const step = (ctx = {}) => {
+      day.update(player, downhill, velocity, Mountains.getTerrainHeight, ctx);
+      dusk.update(player, downhill, velocity, Mountains.getTerrainHeight, { ...ctx, auroraStrength: 1 });
+      return day.camera.quaternion.angleTo(dusk.camera.quaternion);
+    };
+    for (let i = 0; i < 120; i++) step();
+    const before = step();
+    if (name === 'steep drop') {
+      check('steep Auto view prioritizes the trail', day.autoPitch >= 0.28 && before < 0.001);
+    } else {
+      const first = step(hazard);
+      check(name + ' eases out of a visible tilt', before > 0.15 && first < before && before - first < Math.PI / 180);
+    }
+    for (let i = 0; i < 45; i++) step(hazard);
+    for (const rig of [day, dusk]) rig.camera.updateMatrixWorld();
+    const shift = Math.abs(landing.clone().project(day.camera).y - landing.clone().project(dusk.camera).y);
+    check(name + ' keeps the landing within 0.25% of daylight framing', shift < 0.005);
+    if (name === 'jump') {
+      for (let i = 0; i < 120; i++) step();
+      check('sky returns gradually after touchdown', step() > 0.15);
+      for (const rig of [day, dusk]) { rig.setMode('follow'); rig.setMode('auto'); }
+      check('mid-run Auto re-entry eases in even without initialize', step() < Math.PI / 180);
+    }
+  }
+
   console.log('\n--- toggleCameraMode cycles all six modes ---');
   {
     const cam = newCamera();

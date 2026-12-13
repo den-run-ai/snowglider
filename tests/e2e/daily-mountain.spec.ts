@@ -12,6 +12,9 @@ async function stamp(page: Page) {
 }
 
 test('a guest can open the same daily mountain, compare, share and retry', async ({ page, baseURL }, testInfo) => {
+  // Three page loads, two full forest captures and a replay can outlast
+  // the shared 60s limit on software-rendered Android CI with two workers.
+  test.setTimeout(120_000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await mockFirebase(page, baseURL);

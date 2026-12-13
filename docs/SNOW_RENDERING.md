@@ -340,7 +340,9 @@ its low point while the curtains drift. Reduced motion freezes the starting sky.
 The existing sky dome blends in a star field and two curtains above the horizon
 (`src/sky-aurora.ts`). The effect uses world direction, so it stays in place as
 the camera turns. At the horizon the blend is zero to preserve the fog match.
-Daytime clouds fade out and Auto tilts up by at most 9° to show the skyline.
+Daytime clouds fade out. On gentle runs Auto eases up by at most 9° to show
+the skyline. It returns toward normal framing on steep drops, during jumps,
+near an avalanche or when the player adjusts the camera.
 Other camera modes keep their framing. The sun stays at or above 8° to preserve
 shadow quality and snow contrast.
 
