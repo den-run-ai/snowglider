@@ -7,6 +7,7 @@
 // hub (Stage R-mountains, issue #34); the forest treeline tint reads the shared
 // deterministic forestDensityField so the ground ties to the tree stands.
 import * as THREE from 'three';
+import { bankSlabTone } from './bank-rock.js';
 import { forestDensityField } from './noise.js';
 import { SLOPE_MODERATE, SLOPE_STEEP } from '../slope-tiers.js';
 import { CAVITY_COLOR, SNOW_SHADE } from './snow-palette.js';
@@ -160,7 +161,7 @@ export function createSnowNormalTexture(): THREE.CanvasTexture {
  * composes with the packed-track roughness hook. Mipmaps naturally fade unresolved
  * ribs in distant views. No geometry, gameplay RNG or per-frame CPU work changes.
  */
-export function createTerrainSnowTextures(): {
+export function createTerrainSnowTextures(banked = false): {
   albedo: THREE.CanvasTexture;
   normal: THREE.CanvasTexture;
   roughness: THREE.CanvasTexture;
@@ -211,9 +212,17 @@ export function createTerrainSnowTextures(): {
       albedo.image.data[rgba + 2] = base - hollow * 7;
       albedo.image.data[rgba + 3] = 255;
       const rough = Math.min(0.96, Math.max(0.58, 0.93 - crust[index]! * 0.40)) * 255;
-      roughness.image.data[rgba] = rough;
+      // Banked runs pack two independent, seamless scales of fracture into
+      // the channels Three ignores. Powder roughness is unchanged.
+      const grain = banked ? snowGrain(2 * x / size, 2 * y / size) : 0;
+      roughness.image.data[rgba] = banked ? 128 + 244 * mottle + 138 * grain : rough;
       roughness.image.data[rgba + 1] = rough; // Three reads roughness from green.
-      roughness.image.data[rgba + 2] = rough;
+      // Warp joint edges with two existing periodic fields at different
+      // scales. The broad fold bends whole strata, the fine one chips edges.
+      roughness.image.data[rgba + 2] = banked ? 255 * bankSlabTone(
+        x / size + 0.14 * mottle + 0.018 * grain,
+        y / size + 0.24 * heights[index]! + 0.01 * grain
+      ) : rough;
       roughness.image.data[rgba + 3] = 255;
     }
   }

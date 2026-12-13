@@ -116,6 +116,21 @@ function spectrum(values, size) {
     Math.random = originalRandom;
     assert.equal(terrainDraws, oldDraws, 'new material maps shifted gameplay RNG');
     const terrainColor = images[2], terrainNormal = images[3], terrainRough = images[4];
+    let bankDraws = 0;
+    Math.random = () => { bankDraws++; return 0.5; };
+    const bank = createTerrainSnowTextures(true);
+    Math.random = originalRandom;
+    assert.equal(bankDraws, terrainDraws, 'bank rock changed the course RNG');
+    assert.deepEqual(images[5], terrainColor);
+    assert.deepEqual(images[6], terrainNormal);
+    const bankRough = images[7];
+    let jointed = 0;
+    for (let i = 0; i < terrainRough.length; i += 4) {
+      assert.equal(bankRough[i + 1], terrainRough[i + 1], 'powder roughness changed');
+      if (bankRough[i] !== terrainRough[i] && bankRough[i + 2] !== terrainRough[i + 2]) jointed++;
+    }
+    assert(jointed > terrainRough.length / 5, 'bank mask and slab detail missing');
+    Object.values(bank).forEach(t => t.dispose());
     const size = Math.sqrt(terrainColor.length / 4), spacing = SNOW_RELIEF_TILE_SIZE / size;
     const hollowStep = 0.5 / SNOW_RELIEF_TILE_SIZE;
     let slopeEnergy = 0, lowRough = 0, minRough = 1, maxRough = 0;
