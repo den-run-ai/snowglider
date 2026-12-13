@@ -8,7 +8,7 @@ import {
 import { resetGroundPose } from './pose.js';
 
 import { BLUE_PHYSICS_TUNING, type SnowmanPhysicsTuning } from '../difficulty.js';
-import { gameplayRandom } from '../run-context.js';
+import { gameplayRandom, isHeadingTrial } from '../run-context.js';
 import type {
   CameraManagerLike,
   LandingQuality,
@@ -28,6 +28,7 @@ export const TUCK_DRAG_FACTOR = 0.75;
 
 export { AIR_DRAG, KICKER_MIN_FORWARD, KICKER_MIN_RISE, FLIP_LAND_TOL_DEG, WIPEOUT_FLIP_RESIDUAL_DEG };
 const AIR_TURN_LIMIT = 0.45; // rad/s, trim the line without powered sideways flight
+const TRAVERSE_LIMIT = 1.2; // radians either side of downhill
 const MANUAL_POP_LIMIT = 14.5; // relative to the slope, enough to clear the 5u tree plane
 
 // --- Manual-jump landing grade (meaningful jumps #47, §3.2/§3.3) -------------
@@ -216,6 +217,7 @@ export function resetSnowman(
     // Clear edge-engagement state so a new run starts with no locked carve.
     userData.carveCharge = 0;
     userData.edgePressure = 0;
+    if (userData.skiHeading !== undefined) userData.skiHeading = undefined;
     userData.lastSteerDir = 0;
     // Clear the snowplow wedge depth so a new run starts with no charged brake.
     userData.plowCharge = 0;
@@ -637,6 +639,7 @@ export function stepSnowmanPhysics(
       : Math.max(0, charge - delta * PLOW_RELEASE_RATE);
   }
 
+  let skiHeading: number | undefined;
   if (!isInAir) {
     // Update velocity based on gravity, gradient, and an improved friction model
     const gravity = tuning.gravity;
@@ -706,12 +709,24 @@ export function stepSnowmanPhysics(
       const authority = snowplow ? 24 : grip * (tuning.carveTurnForce
         + (tuning.parallelTurnForce - tuning.carveTurnForce) * pivot);
       const heading = Math.atan2(velocity.x, -velocity.z);
-      const room = Math.max(0, 1.2 - Math.sign(edge) * heading); // radians to the traverse limit
+      const room = Math.max(0, TRAVERSE_LIMIT - Math.sign(edge) * heading);
       const lowSpeed = 3; // m/s where the angular response peaks
       const rate = authority * speed / (speed * speed + lowSpeed * lowSpeed);
       const turn = Math.abs(edge) * rate * delta * Math.min(1, room / 0.5);
       const theta = Math.sign(edge) * Math.min(room, turn);
-      const c = Math.cos(theta), s = Math.sin(theta);
+      let motion = theta;
+      if (isHeadingTrial() && speed > 0.5 && Math.abs(heading) <= TRAVERSE_LIMIT) {
+        // Aim the skis independently. The edge supplies direct turning force
+        // while a smaller part of the response follows the tips as they bite.
+        const aim = THREE.MathUtils.clamp((ud.skiHeading ?? heading) + theta, -TRAVERSE_LIMIT, TRAVERSE_LIMIT);
+        const limit = Math.min(0.26, speed * 0.07); // up to 15° of sideslip
+        const slip = THREE.MathUtils.clamp(aim - heading, -limit, limit);
+        const bite = snowplow ? 8 : 11 + 30 * carveCharge * carveCharge;
+        motion = THREE.MathUtils.lerp(theta, slip * -Math.expm1(-bite * delta), 0.25);
+        // Bound slip against the outgoing tangent even on a hard reversal.
+        skiHeading = heading + motion + THREE.MathUtils.clamp(slip - motion, -limit, limit);
+      }
+      const c = Math.cos(motion), s = Math.sin(motion);
       const vx = velocity.x, vz = velocity.z;
       velocity.x = vx * c - vz * s;
       velocity.z = vx * s + vz * c;
@@ -871,7 +886,7 @@ export function stepSnowmanPhysics(
     // cannot accelerate the rider, reverse the descent or overcome drag.
     const steer = Number(controls.right) - Number(controls.left);
     if (steer && wasAirborne) {
-      const room = Math.max(0, 1.2 - steer * Math.atan2(velocity.x, -velocity.z));
+      const room = Math.max(0, TRAVERSE_LIMIT - steer * Math.atan2(velocity.x, -velocity.z));
       const rate = Math.min(AIR_TURN_LIMIT, tuning.airControl / Math.max(1, currentSpeed));
       const angle = steer * Math.min(room, rate * delta);
       const sin = Math.sin(angle), cos = Math.cos(angle), vx = velocity.x;
@@ -956,6 +971,13 @@ export function stepSnowmanPhysics(
     terrainHeightAtPosition = getTerrainHeight(pos.x, pos.z);
     pos.y = terrainHeightAtPosition;
   }
+
+  // Release the independent edge at a stop, on takeoff (including a lip
+  // crossed later in the same step), and before a switch landing.
+  if (skiHeading !== undefined && (isInAir || justLanded || Math.hypot(velocity.x, velocity.z) <= 0.5)) {
+    skiHeading = undefined;
+  }
+  if (userData.skiHeading !== skiHeading) userData.skiHeading = skiHeading;
 
   // Store current terrain height for next frame
   lastTerrainHeight = terrainHeightAtPosition;

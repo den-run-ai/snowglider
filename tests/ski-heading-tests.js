@@ -9,7 +9,9 @@ async function main() {
   const { signedTurnLoad } = await import('../src/snowman/physics.ts');
   const { createSnowman } = await import('../src/snowman/model.ts');
   const { Flex } = await import('../src/snowman-flex.ts');
-  const { CANONICAL_WORLD_SEED, setWorldContext, rewindRunStreams } = await import('../src/run-context.ts');
+  const { CANONICAL_WORLD_SEED, PHYSICS_VERSION, setWorldContext, rewindRunStreams,
+    isHeadingTrial, getRunStamp } = await import('../src/run-context.ts');
+  const { configureDailySession } = await import('../src/daily-session.ts');
   const { getTerrainHeight, getTerrainGradient, getDownhillDirection } = await import('../src/mountains/terrain.ts');
   const { getDifficultyConfig } = await import('../src/difficulty.ts');
   const dt = 1 / 60;
@@ -78,5 +80,70 @@ async function main() {
   assert.ok(changes >= 6, 'the run must actually link turns');
   assert.ok(degrees < 10, 'ski pair stays within 10° of the trajectory');
   assert.ok(minSpeed > 2, 'short edge checks should leave gliding speed');
+
+  // #244: only an explicit practice world can opt in. Daily runs are also
+  // flagged practice by the leaderboard, so check valid and malformed links.
+  const trial = '?seed=17&heading=1';
+  const daily = '?daily=2026-01-02&level=blue&cv=1&pv=' + PHYSICS_VERSION;
+  for (const query of ['', '?heading=1', '?seed=17', '?seed=x&heading=1',
+    trial + '&seed=18', trial + '&heading=0', trial + '&play=blue&via=share',
+    daily + '&heading=1', daily + '&seed=17&heading=1']) {
+    configureDailySession(trial);
+    configureDailySession(query, new Date('2026-01-03'));
+    assert.equal(isHeadingTrial(), false, query);
+  }
+  setWorldContext(CANONICAL_WORLD_SEED, false, true);
+  assert.equal(isHeadingTrial(), false, 'a ranked world cannot enable the trial');
+
+  // Controlled flat slope, real fixed-step movement + pose, no obstacles.
+  function reset(search) {
+    configureDailySession(search);
+    rewindRunStreams(0);
+    Physics.resetPlayer(player, snowman, () => 0, { initialize() {} });
+    assert.equal(snowman.userData.skiHeading, undefined, 'fresh edges at restart');
+    velocity.z = -10;
+  }
+  function step(direction, brake = false, jump = false) {
+    const controls = { left: direction < 0, right: direction > 0, up: false, down: brake, jump };
+    return Physics.stepPlayer(player, {
+      snowman, delta: dt, controls, getTerrainHeight: () => 0, getTerrainGradient: () => ({ x: 0, z: 0 }),
+      getDownhillDirection: () => ({ x: 0, z: -1 }), gameActive: true, treePositions: [], rockPositions: [],
+      tuning: getDifficultyConfig('expert').ski, showGameOver: reason => assert.fail(reason)
+    });
+  }
+  function turn(search, direction, brake = false) {
+    reset(search);
+    for (let i = 0; i < 20; i++) step(direction, brake);
+    return { x: velocity.x, z: velocity.z, yaw: snowman.rotation.y, heading: snowman.userData.skiHeading };
+  }
+  const standard = turn('', 1);
+  assert.deepEqual(turn('?heading=1', 1), standard);
+  assert.deepEqual(turn('?seed=17', 1), standard);
+  assert.deepEqual(turn(trial + '&play=blue&via=share', 1), standard, 'a shared course keeps normal steering');
+  assert.deepEqual(turn(trial, 0), turn('?seed=17', 0), 'untouched coasting is identical');
+  const held = turn(trial, 1);
+  assert.equal(getRunStamp().practice, true);
+  assert.ok(held.x > 0 && held.x < standard.x, 'momentum initially turns less than the tips');
+  assert.ok(Math.abs(Math.hypot(held.x, held.z) - Math.hypot(standard.x, standard.z)) < 1e-10,
+    'steering alone adds no energy or second skid tax');
+  const slip = run => run.heading - Math.atan2(run.x, -run.z);
+  assert.ok(slip(held) > 0.03 && Math.abs(held.heading + held.yaw - Math.PI) < 1e-8);
+  assert.deepEqual(turn(trial, 1), held, 'replaying after a carve discards the old independent heading');
+  assert.ok(Math.abs(slip(turn(trial, -1)) + slip(held)) < 1e-10, 'both edges behave symmetrically');
+  const wedge = turn(trial, 1, true);
+  assert.ok(slip(wedge) > slip(held) && slip(wedge) <= 0.26, 'steered braking permits a larger bounded skid');
+  for (let i = 0; i < 60; i++) step(-1, true);
+  assert.equal(snowman.userData.skiHeading, undefined, 'a stop releases both edges');
+
+  turn(trial, 1);
+  assert.ok(step(0, false, true).isInAir);
+  assert.equal(snowman.userData.skiHeading, undefined);
+  let landing;
+  for (let i = 0; i < 180 && player.isInAir; i++) {
+    landing = step(i < 30 ? 1 : 0);
+    assert.equal(snowman.userData.skiHeading, undefined, 'takeoff slip cannot bias a spin or its landing');
+  }
+  assert.ok(landing?.justLanded && landing.trickName === '180', 'switch landing is still graded');
+  assert.deepEqual(turn('', 1), standard, 'leaving practice restores the default kernel');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

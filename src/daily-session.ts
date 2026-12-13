@@ -13,13 +13,19 @@ let selection: DailyChallengeSelection = { kind: 'none' };
 export function configureDailySession(search: string, now = new Date()): DailyChallengeSelection {
   selection = parseDailyChallenge(search, now);
   invitation = selection.kind === 'none' ? readSharedRun(search) : null;
-  const via = new URLSearchParams(search).getAll('via');
+  const params = new URLSearchParams(search);
+  const via = params.getAll('via');
   dailyFromFriend = selection.kind === 'daily' && (selection.targetMs !== null ||
     (via.length === 1 && via[0] === 'share'));
   const urlSeed = parseRunSeedParam(search);
+  // Lock the handling trial with the scene. Daily worlds are also marked
+  // practice, but their timed results must always use the regular handling.
+  const headingTrial = selection.kind === 'none' && invitation === null && urlSeed !== null
+    && params.getAll('seed').length === 1
+    && params.getAll('heading').length === 1 && params.get('heading') === '1';
   // Daily and invalid invitations cannot enter canonical score/ghost storage.
   setWorldContext(selection.kind === 'daily' ? selection.challenge.seed : urlSeed ?? CANONICAL_WORLD_SEED,
-    selection.kind !== 'none' || urlSeed !== null);
+    selection.kind !== 'none' || urlSeed !== null, headingTrial);
   return selection;
 }
 
