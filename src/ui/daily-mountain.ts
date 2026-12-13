@@ -70,6 +70,14 @@ export function renderDailyMountainMenu(tier: Difficulty): void {
   container.replaceChildren(title, description, actions, note);
 }
 
+export function formatFriendComparison(time: number, targetMs: number): string {
+  const delta = Math.round(time * 1000) - targetMs;
+  return delta < 0
+    ? `${(-delta / 1000).toFixed(2)}s faster than your friend’s shared target!`
+    : delta === 0 ? 'You matched your friend’s shared target!'
+      : `${(delta / 1000).toFixed(2)}s to catch your friend’s shared target. Try another line!`;
+}
+
 /** The target is a friendly invitation, never a verified leaderboard record. */
 export function buildDailyResultSummary(time: number, result: DailyBestResult | null, finished: boolean): HTMLElement | null {
   const selection = getDailySelection();
@@ -81,11 +89,7 @@ export function buildDailyResultSummary(time: number, result: DailyBestResult | 
   heading.textContent = `🏔 ${selection.challenge.name} · ${selection.challenge.date}`;
   const target = document.createElement('p');
   if (finished && result?.status !== 'ineligible' && selection.targetMs !== null) {
-    const delta = Math.round(time * 1000) - selection.targetMs;
-    target.textContent = delta < 0
-      ? `${(-delta / 1000).toFixed(2)}s faster than your friend’s shared target!`
-      : delta === 0 ? 'You matched your friend’s shared target!'
-        : `${(delta / 1000).toFixed(2)}s to catch your friend’s shared target. Try another line!`;
+    target.textContent = formatFriendComparison(time, selection.targetMs);
   } else if (finished && result?.status === 'ineligible') {
     target.textContent = 'This attempt couldn’t be compared fairly. Restart for another try.';
   } else {

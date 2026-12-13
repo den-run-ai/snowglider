@@ -1,5 +1,5 @@
 import type { Difficulty } from './difficulty.js';
-import { getDailySelection } from './daily-session.js';
+import { getDailySelection, getSharedRun, isSharedDaily } from './daily-session.js';
 import { getRunStamp } from './run-context.js';
 
 /** Low-cardinality run context, without IDs, dates, seeds, targets or nonces. */
@@ -22,7 +22,8 @@ export function runTelemetryContext(
     practice: stamp.practice ? 'true' : 'false',
     timing_compromised: timingCompromised ? 'true' : 'false',
     run_mode: daily ? 'daily' : stamp.practice ? 'practice' : 'regular',
-    challenge_entry: daily ? (selection.targetMs === null ? 'daily' : 'friend') : 'none',
+    challenge_entry: daily ? (isSharedDaily() ? 'friend' : 'daily')
+      : getSharedRun(difficulty) ? 'friend' : 'none',
   };
 }
 

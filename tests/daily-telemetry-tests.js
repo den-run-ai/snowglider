@@ -45,6 +45,20 @@ const assert = require('node:assert/strict');
     configure(`/?seed=${challenge.seed}`);
     assertContext('blue', 'practice', 'none', true);
 
+    // Shared regular finishes and crashes carry no identifying information.
+    configure('/?play=blue&via=share&target=24500&runv=' + rc.PHYSICS_VERSION);
+    assertContext('blue', 'regular', 'friend');
+    assertContext('expert', 'regular', 'none');
+    env.window.history.replaceState({}, '', '/');
+    assert.equal(session.getSharedRun('blue')?.targetMs, 24500);
+    assert.equal(session.getSharedRun('black'), null);
+    configure('/?play=blue&via=share');
+    assertContext('blue', 'regular', 'friend');
+    assert.equal(session.getSharedRun('blue')?.targetMs, null);
+    configure(dailyUrl + '&via=share');
+    assertContext('blue', 'daily', 'friend', true);
+    assert.equal(session.getSharedRun('blue'), null);
+
     // Entry is determined by the valid invitation locked at scene build, for
     // every tier. Timing health remains separate from the kind of run played.
     for (const tier of /** @type {const} */ (['bunny', 'blue', 'black', 'expert'])) {

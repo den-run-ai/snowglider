@@ -19,6 +19,7 @@ import { initInstallPrompt, type InstallPromptController } from '../pwa/install-
 import { closeOverlayFocus, focusGameCanvas, openOverlayFocus } from './accessibility.js';
 import { getStartupStatus, showStartupError, subscribeStartupStatus, type StartupStatus } from '../boot/startup-status.js';
 import { parseDailyChallenge } from '../daily-challenge.js';
+import { readSharedRun } from '../shared-run.js';
 import { renderDailyMountainMenu } from './daily-mountain.js';
 
 (function () {
@@ -26,6 +27,7 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
   // An external launch URL preselects the tier but cannot authorize audio.
   const preparingNewTier = isRunTransition();
   const dailyInvitation = parseDailyChallenge(window.location.search);
+  const sharedRun = readSharedRun(window.location.search);
   const invalidInvitation = dailyInvitation.kind === 'invalid' || dailyInvitation.kind === 'unsupported';
   // The player's chosen difficulty tier, remembered across sessions in
   // localStorage. The picker writes it; the game reads the persisted value at run
@@ -251,6 +253,18 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
     }
   }
 
+  // Keep the play button and difficulty choices in place on small screens.
+  const defaultIntro = document.getElementById('gameIntro')?.textContent;
+  function updateSharedTarget() {
+    const intro = document.getElementById('gameIntro');
+    if (!intro || !sharedRun) return;
+    const target = sharedRun.targetMs;
+    intro.textContent = selectedDifficulty !== sharedRun.difficulty
+      ? defaultIntro ?? ''
+      : target === null ? 'A friend challenged you to finish this run.'
+        : `Can you beat your friend’s ${(target / 1000).toFixed(2)}s on ${getDifficultyConfig(selectedDifficulty).label}?`;
+  }
+
   // Build (or rebuild) the start-screen difficulty picker via the shared picker
   // widget (src/ui/difficulty-picker.ts) — the same factory builds the finish-screen
   // picker, so the DOM/ARIA/keyboard contract stays single-source. Pre-selects the
@@ -270,10 +284,12 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
         else refreshStartAccountUI();
         // Keep the controls guide + touch-note honest for the newly-selected tier.
         updateJumpCopy();
+        updateSharedTarget();
         renderDailyMountainMenu(id);
       },
     });
     updateJumpCopy();
+    updateSharedTarget();
     renderDailyMountainMenu(selectedDifficulty);
   }
 

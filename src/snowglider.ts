@@ -42,11 +42,12 @@ import { Sky } from './sky.js';
 import { Physics } from './player-state.js';
 import { resolveActiveDifficulty, storeDifficulty, runTierNeedsRebuild, type Difficulty } from './difficulty.js';
 import { focusGameCanvas } from './ui/accessibility.js';
-import { getDailySelection } from './daily-session.js';
+import { getDailySelection, getSharedRun } from './daily-session.js';
 import { isRunTransition, runLaunchUrl } from './game/run-transition.js';
 import { IntroModule, prefersReducedMotion, type IntroHandle } from './intro.js';
 import { initializeGameStats, initializeControlsToggle, updateTimerDisplay } from './ui/hud.js';
 import { readStoredBestTime, createShowGameOver } from './ui/result-overlay.js';
+import { createCrashClip } from './ui/crash-clip.js';
 import { setPanelCollapsed, isCompactPanelViewport } from './ui/collapsible-panel.js';
 import { setupScene } from './game/scene-setup.js';
 import { createMainLoop, FIXED_DT, MAX_SUBSTEPS } from './game/main-loop.js';
@@ -172,7 +173,7 @@ function mountGame(requestedTier?: Difficulty): void {
   // re-enabled by the explicit `window.testHooks.debrisEnabled` opt-in for the dedicated
   // debris test. The shatter starts its own settle loop and repaints via the render
   // callback, because the main animation loop has stopped (state.gameActive=false).
-  function triggerCrashShatter(_reason: string) {
+  function triggerCrashShatter(_reason: string, shareUrl: string) {
     const debris = state.debris;
     if (!debris) return;
     // Off in automated environments by default: ?test= browser suites (window.isTestMode)
@@ -183,10 +184,16 @@ function mountGame(requestedTier?: Difficulty): void {
     const allowDebris = !automated || !!(window.testHooks && window.testHooks.debrisEnabled);
     if (!allowDebris) return;
     const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    let clip: ReturnType<typeof createCrashClip>;
     debris.shatter(scene, snowman, velocity, {
       reducedMotion: reduced,
-      render: () => renderer.render(scene, camera)
+      render: () => {
+        renderer.render(scene, camera);
+        clip?.frame(!debris.active);
+      },
     });
+    if (!reduced) clip = createCrashClip(renderer.domElement, shareUrl);
+    return clip;
   }
 
   // Game-over / finish handling lives in ui/result-overlay.ts; the coordinator injects
@@ -322,9 +329,10 @@ function mountGame(requestedTier?: Difficulty): void {
     if (!runTierNeedsRebuild(tier, state.builtDifficulty, Boolean(window.isTestMode))) return false;
     storeDifficulty(tier);
     // Changing a daily level retains its date, never another level's target.
-    // Regular and seeded runs already have the correct URL.
+    // A regular invitation also loses its old target on a tier change.
     const selection = getDailySelection();
-    replaceScene(tier, selection.kind === 'daily' ? runLaunchUrl(location.href, tier, selection) : undefined);
+    const invited = selection.kind === 'daily' || getSharedRun(state.builtDifficulty) !== null;
+    replaceScene(tier, invited ? runLaunchUrl(location.href, tier, selection) : undefined);
     return true;
   }
 

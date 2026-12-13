@@ -3,6 +3,7 @@
 import { isTestModeSearch } from '../test-mode.js';
 import { DEFAULT_DIFFICULTY, isDifficulty, readStoredDifficulty, type Difficulty } from '../difficulty.js';
 import { buildDailyChallengeUrl, createDailyChallenge, parseDailyChallenge } from '../daily-challenge.js';
+import { readSharedRun } from '../shared-run.js';
 
 const LAUNCH_PARAM = 'play';
 
@@ -24,6 +25,10 @@ export function runLaunchUrl(
       difficulty === daily.challenge.difficulty ? daily.targetMs ?? undefined : undefined);
   }
   const url = new URL(href);
+  const invite = readSharedRun(url.search);
+  if (invite && invite.difficulty !== difficulty) {
+    for (const key of ['via', 'target', 'runv']) url.searchParams.delete(key);
+  }
   url.searchParams.set(LAUNCH_PARAM, difficulty);
   return url.href;
 }
@@ -50,6 +55,9 @@ export function consumeRunLaunch(): Difficulty | null {
   if (launchConsumed || launchDifficulty === null) return null;
   launchConsumed = true;
   const url = new URL(window.location.href);
+  // Preserve share links on reload and when copied from the address bar.
+  // Unlike one-shot transitions, these must still describe the same run.
+  if (readSharedRun(url.search)) return launchDifficulty;
   url.searchParams.delete(LAUNCH_PARAM);
   window.history.replaceState(window.history.state, '', url.href);
   return launchDifficulty;

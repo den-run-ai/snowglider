@@ -30,6 +30,19 @@ SnowGlider is a Three.js-based skiing game featuring a snowman gliding down a pr
 - In-game feedback form — send a feature request or bug report straight from the start screen; it opens a prefilled GitHub issue (you submit under your own account) and logs an anonymous Firebase Analytics event
 - Comprehensive test suite for verifying game mechanics
 
+## Challenge a friend
+
+Use **Share link** or **Copy result + link** on the run recap. A friend can open
+the same difficulty without signing in. A valid finish adds a time to beat.
+Regular runs keep the mountain layout, with fresh variations on each attempt.
+Daily Mountain repeats the same course and hazards. Custom mountains stay in
+practice mode. A shared time is for comparison only.
+
+Share the run image for a scannable invitation. After a wipeout, compatible
+browsers can also share or download a short, silent clip of the crash animation.
+The clip stays on the device until you share it. Restarting discards it.
+Reduced motion disables clip capture.
+
 ## Roadmap
 [`ROADMAP.md`](docs/ROADMAP.md) tracks the feature roadmap and gap analysis — a phased P0–P3 plan mapped to the open [GitHub issues](https://github.com/den-run-ai/snowglider/issues). The **P0 "skill & structure" layer** (checkpoint gates + finish line, split timing, a result screen, ghost racing, an avalanche warning UI, and a first ski-technique pass) shipped in [#56](https://github.com/den-run-ai/snowglider/pull/56); see [`CHANGELOG.md`](docs/CHANGELOG.md) for that work.
 
