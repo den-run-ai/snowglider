@@ -3,7 +3,7 @@
 // material (completion-plan PR-V4; the last #17 item).
 //
 // What this locks in:
-//   1. SHARING — the three body spheres and every crash-debris fragment render with
+//   1. SHARING — the three body spheres and the crash powder render with
 //      ONE module-level MeshStandardMaterial (snowman/snow-material.ts), so teardown
 //      stays single-dispose (the disposeGame sweep dedups) and broken snow matches
 //      the snowman.
@@ -93,9 +93,9 @@ async function main() {
     for (let cycle = 0; cycle < 3; cycle++) {
       debris.shatter(scene, snowman, { x: 2, z: -10 });
       const frags = scene.children.filter((c) => c !== snowman && /** @type {any} */ (c).isMesh);
-      check(`cycle ${cycle}: every fragment renders with the shared snow material`,
+      check(`cycle ${cycle}: powder renders with the shared snow material`,
         frags.length > 0 && frags.every((f) => /** @type {any} */ (f).material === mat));
-      check(`cycle ${cycle}: fragment geometries carry white vertex colours`,
+      check(`cycle ${cycle}: powder geometries carry white vertex colours`,
         frags.every((f) => {
           const col = /** @type {any} */ (f).geometry.attributes.color;
           return !!col && col.getX(0) === 1 && col.getY(0) === 1 && col.getZ(0) === 1;

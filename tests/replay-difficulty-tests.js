@@ -101,6 +101,8 @@ const assert = require('node:assert/strict');
     state.gameActive = true;
     const previousSelections = selections;
     show('You hit a rock!');
+    assert.equal(selectedBoard(), undefined, 'the board waits until it is needed');
+    document.getElementById('moreRunOptions').click();
     assert.equal(selectedPicker(), playedTier);
     assert.equal(selectedBoard(), playedTier);
     assert.equal(selections, previousSelections, 'showing a result is not a user selection');

@@ -48,6 +48,7 @@ import { IntroModule, prefersReducedMotion, type IntroHandle } from './intro.js'
 import { initializeGameStats, initializeControlsToggle, updateTimerDisplay } from './ui/hud.js';
 import { readStoredBestTime, createShowGameOver } from './ui/result-overlay.js';
 import { createCrashClip } from './ui/crash-clip.js';
+import { createCrashCamera } from './game/crash-camera.js';
 import { setPanelCollapsed, isCompactPanelViewport } from './ui/collapsible-panel.js';
 import { setupScene } from './game/scene-setup.js';
 import { createMainLoop, FIXED_DT, MAX_SUBSTEPS } from './game/main-loop.js';
@@ -94,7 +95,7 @@ function mountGame(requestedTier?: Difficulty): void {
   setStartupStatus('building');
   let sceneContext: ReturnType<typeof setupScene>;
   try {
-    sceneContext = setupScene(listenerAbort.signal, requestedTier);
+    sceneContext = setupScene(requestedTier);
   } catch (error) {
     // Renderer creation can fail before a scene exists to dispose. Do not leave
     // the controls of that failed module attached to the still-usable menu.
@@ -183,17 +184,24 @@ function mountGame(requestedTier?: Difficulty): void {
     const automated = window.isTestMode || (typeof navigator !== 'undefined' && !!navigator.webdriver);
     const allowDebris = !automated || !!(window.testHooks && window.testHooks.debrisEnabled);
     if (!allowDebris) return;
-    const reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    let clip: ReturnType<typeof createCrashClip>;
-    debris.shatter(scene, snowman, velocity, {
+    const reduced = prefersReducedMotion();
+    const shot = reduced ? null : createCrashCamera(camera, snowman.position, velocity, cameraManager.mode === 'firstPerson');
+    let impactCamera = shot?.(0) ?? camera;
+    let clip: ReturnType<typeof createCrashClip> = undefined;
+    const preview = debris.shatter(scene, snowman, velocity, {
       reducedMotion: reduced,
-      render: () => {
-        renderer.render(scene, camera);
+      render: seconds => {
+        impactCamera = shot?.(seconds) ?? camera;
+        renderer.render(scene, impactCamera);
         clip?.frame(!debris.active);
       },
     });
-    if (!reduced) clip = createCrashClip(renderer.domElement, shareUrl);
-    return clip;
+    // The recap waits for rendered motion regardless of codec availability.
+    if (!preview) return;
+    clip = createCrashClip(renderer.domElement, shareUrl);
+    // A later PNG capture must not redraw from the live first-person camera.
+    const getCapture = () => ({ renderer, scene, camera: impactCamera });
+    return { preview, getCapture, ...(clip ? { clip } : {}) };
   }
 
   // Game-over / finish handling lives in ui/result-overlay.ts; the coordinator injects

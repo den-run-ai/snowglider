@@ -23,7 +23,7 @@ function snowmanGeometries(group) {
   group.traverse(o => { if (o.geometry) set.add(o.geometry); });
   return set;
 }
-function fragmentMeshes(scene, snowmanGroup) {
+function powderMeshes(scene, snowmanGroup) {
   return scene.children.filter(c => c !== snowmanGroup && c.isMesh);
 }
 
@@ -31,6 +31,7 @@ async function main() {
   const THREE = await import('three');
   const { SnowmanDebris } = await import('../src/debris.ts');
   const { createSnowman } = await import('../src/snowman/model.ts');
+  const { createCrashCamera } = await import('../src/game/crash-camera.ts');
 
   // ---- shatter() basics ----
   {
@@ -44,11 +45,116 @@ async function main() {
     check('shatter marks the system active', debris.active === true);
     check('shatter spawns fragments into the scene', scene.children.length > before);
 
-    // Ownership: every fragment uses debris-OWNED geometry, never the snowman's.
+    // Powder has its own geometry. Rigid parts reuse the model resources.
     const snowGeoms = snowmanGeometries(snowman);
-    const frags = fragmentMeshes(scene, snowman);
+    const frags = powderMeshes(scene, snowman);
     const ownsAll = frags.length > 0 && frags.every(f => !snowGeoms.has(f.geometry));
-    check('fragments use debris-owned geometry (not the snowman\'s)', ownsAll);
+    check('powder uses debris-owned geometry', ownsAll);
+  }
+
+  // A real, posed skier should split into recognizable clusters from the
+  // actual impact pose, with no missing or duplicate meshes (e.g. buttons).
+  {
+    const scene = new THREE.Scene();
+    const snowman = createSnowman(scene);
+    snowman.position.set(-3, 0, -48);
+    snowman.rotation.y = Math.PI;
+    snowman.userData.parts.torso.rotation.z = -0.19;
+    snowman.userData.parts.neck.rotation.x = 0.22;
+    snowman.updateWorldMatrix(true, true);
+    const originals = [];
+    snowman.traverse(o => { if (o instanceof THREE.Mesh) originals.push(o); });
+    const debris = new SnowmanDebris();
+    const random = Math.random;
+    let draws = 0;
+    try {
+      Math.random = () => { draws++; return random(); };
+      debris.shatter(scene, snowman, { x: 0, z: -35 });
+    } finally {
+      Math.random = random;
+    }
+    check('neither the impact nor clone UUIDs consume gameplay randomness', draws === 0);
+    scene.updateMatrixWorld(true);
+    const pieces = scene.children.filter(o => o instanceof THREE.Group && o !== snowman);
+    const copies = [];
+    for (const p of pieces) p.traverse(o => { if (o instanceof THREE.Mesh) copies.push(o); });
+    check('every posed mesh appears once with unchanged geometry, material and world transform',
+      copies.length === originals.length && originals.every(source => copies.filter(copy =>
+        copy !== source && copy.geometry === source.geometry &&
+        (Array.isArray(source.material) ? source.material.every((m, i) => copy.material[i] === m) : copy.material === source.material) &&
+        source.matrixWorld.elements.every((v, i) => Math.abs(v - copy.matrixWorld.elements[i]) < 1e-5)
+      ).length === 1));
+    const head = copies.find(o => o.geometry === snowman.userData.parts.head.geometry);
+    const base = copies.find(o => o.geometry === snowman.userData.parts.bottom.geometry);
+    const body = copies.find(o => o.geometry === snowman.userData.parts.middle.geometry);
+    const camera = new THREE.PerspectiveCamera(75, 390 / 844, 0.1, 1000);
+    camera.position.set(-3, 12, -28);
+    camera.lookAt(snowman.position);
+    const frame = createCrashCamera(camera, snowman.position, { x: 0, z: -35 }, false);
+    for (let i = 1; i <= 6; i++) debris.update(0.1);
+    const ballCenters = [base, body, head].map(o => o.getWorldPosition(new THREE.Vector3()));
+    check('body balls move apart and head rebounds out of the obstacle',
+      ballCenters[0].distanceTo(ballCenters[1]) > 4 && ballCenters[2].z > snowman.position.z + 1);
+    const shot = frame(0.6);
+    shot.updateMatrixWorld();
+    check('high-speed impact keeps all three balls in view on a phone',
+      ballCenters.every(p => {
+        const { x, y, z } = p.project(shot);
+        return Math.abs(x) < 0.9 && Math.abs(y) < 0.9 && z > 0 && z < 1;
+      }));
+    camera.position.set(-3, 8, -48);
+    const headShot = createCrashCamera(camera, snowman.position, { x: 0, z: -35 }, true)(0.6);
+    check('first-person cutaway stays outside the body and leaves the game camera untouched',
+      headShot.position.z > -35 && camera.position.z === -48 && camera.fov === 75);
+    debris.reset();
+    check('teardown leaves only original, unmodified skier meshes',
+      scene.children.length === 1 && originals.every(o => o.parent && snowman.getObjectById(o.id) === o));
+  }
+
+  // Resolve only after a rendered frame, even without MediaRecorder. Simulate
+  // a slow phone and a long first-frame stall, then cancel during settling.
+  {
+    const scene = new THREE.Scene();
+    const snowman = createSnowman(scene);
+    const debris = new SnowmanDebris();
+    const queue = new Map();
+    let id = 0;
+    const step = now => {
+      const frames = [...queue.values()];
+      queue.clear();
+      for (const fn of frames) fn(now);
+    };
+    const prevRequest = globalThis.requestAnimationFrame;
+    const prevCancel = globalThis.cancelAnimationFrame;
+    try {
+      globalThis.requestAnimationFrame = callback => { queue.set(++id, callback); return id; };
+      globalThis.cancelAnimationFrame = key => { queue.delete(key); };
+      let visible = false;
+      const frames = [];
+      const preview = debris.shatter(scene, snowman, { x: 2, z: -8 }, {
+        render: t => frames.push(t)
+      });
+      preview?.then(() => { visible = true; });
+      step(9000);
+      for (let i = 1; i <= 11; i++) step(9000 + 100 * i);
+      await Promise.resolve();
+      check('preview starts with first separation and waits for rendered motion',
+        !!preview && !visible && frames.length === 12 && frames[0] < 0.02);
+      step(10200);
+      await Promise.resolve();
+      check('slow phone can replay while the clip is still settling',
+        visible && frames.at(-1) >= 1.15 && debris.active);
+      debris.reset();
+      check('restart during settling cancels the next repaint', queue.size === 0 && snowman.visible);
+      const reduced = debris.shatter(scene, snowman, { x: -2, z: -10 },
+        { reducedMotion: true, render: t => frames.push(t) });
+      check('reduced motion renders one still with no wait and no loop',
+        !reduced && frames.length === 14 && !debris.active && queue.size === 0);
+      debris.reset();
+    } finally {
+      globalThis.requestAnimationFrame = prevRequest;
+      globalThis.cancelAnimationFrame = prevCancel;
+    }
   }
 
   // ---- update() converges; fragments rest on the slope, never sink through ----
@@ -59,7 +165,7 @@ async function main() {
     const FLOOR = 10;
     debris.setTerrainFunction(() => FLOOR);          // raised terrain: must not rest at y=0
     debris.shatter(scene, snowman, { x: 2, z: -10 });
-    const frags = fragmentMeshes(scene, snowman);
+    const frags = powderMeshes(scene, snowman);
 
     let stillSettling = true, steps = 0;
     let sankThrough = false;
@@ -103,12 +209,12 @@ async function main() {
     const snowman = createSnowman(scene);
     const full = new SnowmanDebris(); full.setTerrainFunction(flatTerrain);
     full.shatter(scene, snowman, { x: -6, z: -14 }, { reducedMotion: false });
-    const fullCount = fragmentMeshes(scene, snowman).length;
+    const fullCount = powderMeshes(scene, snowman).length;
     full.reset();
 
     const reduced = new SnowmanDebris(); reduced.setTerrainFunction(flatTerrain);
     reduced.shatter(scene, snowman, { x: -6, z: -14 }, { reducedMotion: true });
-    const reducedCount = fragmentMeshes(scene, snowman).length;
+    const reducedCount = powderMeshes(scene, snowman).length;
     check('reduced-motion still hides the snowman + emits a small puff', snowman.visible === false && reducedCount > 0);
     check('reduced-motion emits fewer fragments than full', reducedCount < fullCount);
     reduced.reset();

@@ -17,7 +17,11 @@ https://github.com/user-attachments/assets/6eed3feb-0352-42bc-9768-91654e93b5e1
 New players start on **Bunny**, a gentle run with no jumps or avalanche.
 On **Blue** and **Black**, jump obstacles and stay ahead of the slide.
 On **Expert**, ride a kicker and try a spin, flip or grab. Reach the gold arch
-to record a time. After a crash, check your progress and try the same line again.
+to record a time.
+
+After a crash, watch the snowman tumble apart or tap **Skip**. Choose **Restart**
+to try again, or pick a new level first. **Share & more** opens Daily Mountain,
+sharing, your account and the leaderboard. Reduced motion goes straight to the recap.
 
 Northern lights appear at dusk. [Ski under the aurora](https://snowglider.ai/?sky=aurora)
 to keep the evening sky for the whole run.

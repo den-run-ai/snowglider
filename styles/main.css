@@ -540,6 +540,131 @@ canvas { display: block; }
   #gameOverActions #finishDifficultyPicker { flex: 1; }
 }
 
+#restartButton {
+  background: #ff4136;
+  padding: 15px 30px;
+  font-size: 22px;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+#restartButton:hover { background: #ff725c; }
+
+/* Clear the play surface throughout impact and recap. The real account
+   controls move into the result dialog before its focus boundary opens. */
+body.result-active :is(#hudLeft, #hudRight, #courseHud, #resetBtn, #cameraToggleBtn,
+    #cameraControls, #audioControlBtn, #localModeNotice, .touch-control) {
+  display: none !important;
+}
+#gameOverOverlay.showing-impact { background: transparent; }
+#gameOverOverlay.showing-impact :is(#gameOverContent, #gameOverActions) { display: none; }
+#skipCrash {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 24px;
+  border: 1px solid #ffffff70;
+  background: #0b1c30cf;
+  color: white;
+  font: 600 15px Arial, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* A single compact sheet with a pinned replay row. Options replace the
+   progress summary, so even a long board can't push Restart off screen. */
+#gameOverOverlay.crash-result:not(.showing-impact) {
+  justify-content: flex-end;
+  background: linear-gradient(#09203718, #05152c52);
+}
+#gameOverOverlay.crash-result :is(#gameOverContent, #gameOverActions) {
+  width: min(100%, 420px);
+  box-sizing: border-box;
+  background: #0e2135;
+  padding-inline: clamp(12px, 4vw, 20px);
+}
+.crash-result #gameOverContent {
+  border-radius: 22px 22px 0 0;
+  padding-top: 20px;
+  box-shadow: 0 -5px 36px #06132033;
+}
+.crash-result #gameOverMessage, .crash-result .difficulty-heading,
+.options-open #runProgress, .options-open #gameOverDetail { display: none; }
+.crash-result #gameOverDetail {
+  font: 700 25px/1.2 Arial, sans-serif;
+  letter-spacing: -0.02em;
+  text-align: left;
+  margin-bottom: 14px;
+}
+.crash-result #runProgress { padding: 0; border: none; background: transparent; margin: 0; }
+.crash-result .run-progress-summary { gap: 4px 10px; font-size: 13px; }
+.crash-result .run-progress-summary strong { font-size: 16px; }
+.crash-result #runProgress progress { height: 6px; }
+.crash-result .run-progress-tip { color: #cfdef0; font-size: 14px; }
+.crash-result #gameOverActions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  padding-block: 16px 18px;
+  border: 0;
+  border-radius: 0 0 22px 22px;
+  gap: 12px 10px;
+}
+.crash-result #finishDifficultyPicker {
+  grid-column: 1 / -1;
+  padding: 3px;
+  box-sizing: border-box;
+  background: #091827;
+  border-radius: 12px;
+  gap: 2px;
+}
+.crash-result #finishDifficultyPicker .difficulty-option {
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+}
+.crash-result #finishDifficultyPicker .difficulty-option.selected {
+  background: #233e56;
+  border-color: #8eb2cc;
+}
+.crash-result #finishDifficultyPicker .difficulty-name { color: #c3d1e1; }
+.crash-result #finishDifficultyPicker .selected .difficulty-name { color: white; }
+.crash-result #gameOverActions #restartButton, #moreRunOptions {
+  min-height: 50px;
+  min-width: 0;
+  width: auto;
+  padding: 0 15px;
+  border-radius: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.crash-result #gameOverActions #restartButton { font: 700 18px Arial, sans-serif; color: #052538; background: #81eed0; }
+.crash-result #gameOverActions #restartButton:hover { background: #a2f9e0; }
+#moreRunOptions { border: 1px solid #52708a; color: #e4f1fd; font: 600 15px Arial, sans-serif; background: transparent; }
+#moreRunOptions:hover { background: #223e57; }
+#crashOptions #crashShare { margin-inline: auto; }
+@media (max-width: 365px) {
+  .crash-result #finishDifficultyPicker .difficulty-name { font-size: 11px; }
+  .crash-result .run-progress-summary { column-gap: 7px; font-size: 12px; }
+  #moreRunOptions { padding: 0 10px; font-size: 14px; }
+}
+@media (max-height: 430px) and (min-width: 480px) {
+  #gameOverOverlay.crash-result :is(#gameOverContent, #gameOverActions) { width: min(100%, 710px); }
+  .crash-result #gameOverContent { padding-top: 12px; }
+  .crash-result #gameOverDetail { font-size: 20px; margin-bottom: 6px; }
+  .crash-result #gameOverActions { grid-template-columns: 1fr auto auto; padding-block: 10px; gap: 6px; }
+  .crash-result #finishDifficultyPicker { grid-column: 1; }
+  .crash-result #gameOverActions #restartButton, #moreRunOptions { padding: 0 10px; font-size: 14px; }
+}
+@media (max-height: 430px) and (max-width: 649px) {
+  .crash-result #gameOverActions { grid-template-columns: 1fr auto; }
+  .crash-result #finishDifficultyPicker { grid-column: 1 / -1; }
+}
+
 #startMenu {
   display: flex;
   flex-direction: column;

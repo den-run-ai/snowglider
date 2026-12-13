@@ -49,7 +49,9 @@ test('production touch replay changes all four levels through either result sele
     // End a real started run, without depending on random crash locations.
     await page.evaluate(() => window.showGameOver!('Tree Collision'));
     await expect(page.locator('#gameOverOverlay')).toBeVisible();
+    if (selector.startsWith('#leaderboard')) await page.locator('#moreRunOptions').tap();
     await page.locator(selector).tap();
+    if (selector.startsWith('#finishDifficultyPicker')) await page.locator('#moreRunOptions').tap();
     await expect(page.locator(`#finishDifficultyPicker [data-difficulty="${tier}"]`))
       .toHaveAttribute('aria-checked', 'true');
     await expect(page.locator(`#leaderboard [data-leaderboard-tier="${tier}"]`))
@@ -84,6 +86,8 @@ test('production touch replay changes all four levels through either result sele
   await expect(page.locator('#runProgress')).toContainText('60% down');
   await expect(page.locator('#runProgress')).toContainText('2/3 checkpoints');
   await expect(page.locator('.run-progress-tip')).toHaveCount(1);
+  await expect(page.locator('#playDailyMountain')).toBeHidden();
+  await page.locator('#moreRunOptions').tap();
   await expect(page.locator('#playDailyMountain')).toBeInViewport({ ratio: 1 });
   await expect(page.locator('.daily-streak')).toContainText('start a streak');
   await page.locator('#playDailyMountain').tap();
