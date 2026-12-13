@@ -70,6 +70,39 @@ const assert = require('node:assert/strict');
       }
     }
     console.log('All three Expert ramps rolled over smoothly below launch speed.');
+
+    // On long spins the flight can intersect a bank before the next drop.
+    // Once the skis open for that bank, they must not cross again.
+    const { leftSki, rightSki } = snowman.userData;
+    for (const [lip, speed] of /** @type {const} */ ([[-70, 25], [-110, 20]])) {
+      Physics.resetPlayer(player, snowman, getTerrainHeight, { initialize() {} });
+      Flex.reset(snowman);
+      const x = line.laneX(lip), z = lip + 1;
+      Object.assign(player.pos, { x, z, y: getTerrainHeight(x, z) });
+      player.lastTerrainHeight = player.pos.y;
+      player.velocity.z = -speed;
+      let ticks = 0, crossed = false, landed = false;
+      let previous = Infinity;
+      for (let i = 0; i < 200; i++) {
+        const input = player.isInAir ? { ...controls, up: false, right: ++ticks <= 60 } : controls;
+        const result = Physics.stepPlayer(player, {
+          snowman, delta, controls: input, getTerrainHeight, getTerrainGradient, getDownhillDirection,
+          gameActive: true, treePositions: [], rockPositions: [], tuning: expert.ski,
+          showGameOver: reason => assert.fail(reason)
+        });
+        if (result.justLanded) {
+          assert.ok(previous < 0.01, 'parallel before touching the bank');
+          landed = true;
+          break;
+        }
+        if (!result.isInAir) continue;
+        const cross = Math.abs(leftSki.rotation.y - rightSki.rotation.y);
+        if (ticks > 60) assert.ok(cross <= previous + 1e-6, 're-cross at lip ' + lip + ', tick ' + ticks);
+        if (cross > 1.4) crossed = true;
+        previous = cross;
+      }
+      assert.ok(crossed && landed, 'complete a crossed 360 at lip ' + lip);
+    }
   } finally {
     setTerrainKickers(null);
     setTerrainCorridor(null);
