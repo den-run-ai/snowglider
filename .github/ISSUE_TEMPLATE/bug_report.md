@@ -17,5 +17,8 @@ labels: ["bug", "game-feedback"]
 <!-- What you expected instead. -->
 
 ## Context
-<!-- Browser/device, and the diagnostics block if you submitted from the in-game
-     feedback form with "Include diagnostics" checked. -->
+<!-- Include device, OS, browser, screen orientation, selected level, and whether
+     this happened on first play, a same-level restart or a level change. For
+     layout issues, show the controls and browser bars. Remove private details
+     from screenshots and logs. The in-game form can add device context if
+     "Include diagnostics" is checked. -->

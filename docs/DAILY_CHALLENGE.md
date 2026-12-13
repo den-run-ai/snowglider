@@ -43,11 +43,11 @@ epoch. Leap days must exist; JavaScript's normalized dates such as February 30
 are rejected by a canonical round trip.
 
 The identity format is `d<challengeVersion>-v<physicsVersion>-<day>-<difficulty>`.
-The first release uses challenge version **1** and the game's current physics
-version **4**. For 2026-11-08 on Blue:
+The current client uses challenge version **1** and physics version **6**.
+The Blue example for 2026-11-08 matches [the pinned test](../tests/daily-challenge-tests.js).
 
 ```text
-id:   d1-v4-20765-blue
+id:   d1-v6-20765-blue
 seed: 1218096549
 name: Frost Peak
 nonce: 0
@@ -87,8 +87,8 @@ a name. A future name vocabulary change must not change identity or seed.
 ## Link format and validation
 
 ```text
-https://snowglider.ai/?daily=2026-11-08&level=blue&cv=1&pv=4
-https://snowglider.ai/?daily=2026-11-08&level=blue&cv=1&pv=4&beat=35000
+https://snowglider.ai/?daily=2026-11-08&level=blue&cv=1&pv=6
+https://snowglider.ai/?daily=2026-11-08&level=blue&cv=1&pv=6&beat=35000
 ```
 
 The date, tier and both versions are required. Versions must be canonical
@@ -155,10 +155,10 @@ original mountain even across UTC midnight. The result card counts down to
 would take you to another mountain.
 
 A streak counts consecutive UTC days with an eligible finish on that day's
-mountain, once across all levels. Matching a time counts. Old invitations
-remain playable, but cannot fill missed days. The device stores only the
-last credited day and streak length under `snowgliderDailyStreak`. The result
-card works without storage and makes no streak claim when saving fails.
+mountain, once across all levels. Matching a time counts. Past dates remain
+playable under the supported versions but cannot fill missed days. The device
+stores only the last credited day and streak length under `snowgliderDailyStreak`.
+The result card works without storage and makes no streak claim when saving fails.
 
 `daily-session.ts` selects the world before scene construction. `daily-records.ts`
 stores only validated completed times under `snowgliderDailyBest_<challengeId>`.
@@ -168,9 +168,9 @@ claim them for an account, and daily runs do not update regular scores or ghosts
 Custom `?seed=` practice runs remain ineligible for both record paths.
 
 The finish screen shows a separate daily best and the delta to an optional
-friend's shared target. Share links contain the exact challenge and a valid
-completed target; a timing-compromised run can invite someone to the mountain
-but cannot supply a target. Text, native sharing and downloaded images retain
+friend's shared target. Eligible finishes include the time as `beat`. For a crash
+or a timing-compromised run, `src/share.ts` adds `via=share` to the challenge URL
+without a target. Text, native sharing and downloaded images retain
 the level/date context. Global daily ranking and account saving remain a later
 layer requiring their own server rules and qualification.
 
@@ -195,9 +195,10 @@ resolving is not evidence that a social post was published.
 
 Run telemetry adds bounded `run_mode=regular|practice|daily` and
 `challenge_entry=none|daily|friend` fields from the locked, provenance-matched
-scene. A friend entry means a valid target was present when the mountain loaded.
-These fields separate incoming challenge play from sharing actions without
-emitting the date, seed, target, challenge ID or player identity.
+scene. A valid daily link counts as a friend entry if it carries a target or
+exactly one `via=share` marker. Regular and practice shares use `play` and
+`via=share` instead of a daily identity. See [Analytics](ANALYTICS.md#playable-run-funnel-version-2)
+for interpreting invitations and sharing actions.
 
 ## Core verification
 

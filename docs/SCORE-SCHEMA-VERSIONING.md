@@ -19,7 +19,8 @@ For each `PHYSICS_VERSION` bump:
 3. Add the new tier collections with the intended authenticated-read and
    ranked/unranked write policies. Keep every historical collection's policy.
 4. Update the classic fallback in `src/boot/local-auth.js`, the score script
-   version in `vite.config.js`, and the Daily Mountain link fixtures. Keep the
+   version in `vite.config.js`, the Daily Mountain link fixtures and the
+   [example invitations](DAILY_CHALLENGE.md#link-format-and-validation). Keep
    earlier scoring graphs available for cached shells. After building, run
    `node tests/run-node-suite.js cached-score-shell` to exercise both paths.
 5. Run `node --import ./tests/loaders/register-ts-resolve.mjs
@@ -27,9 +28,10 @@ For each `PHYSICS_VERSION` bump:
    the complete schema history. The emulator verifies historical profile updates,
    bounds, monotonic scores, independent versions, and collection permissions.
 6. Deploy the additive Firestore rules before serving the new client. The existing
-   CI `deploy-rules` job uses the Rules REST API and runs before the Pages build;
-   it requires the repository service-account secret, not a Firebase app or CLI.
-   Keep that gate: a failed rules deployment must prevent the new client shipping.
+   CI `test` job builds the client once and `pwa` validates the artifact.
+   `deploy-rules` then publishes the rules via the Rules REST API using the
+   repository service-account secret. `build-pages` packages that same artifact
+   after the rules succeed. Publication also requires the `e2e` gate.
 7. Tell players that comparable personal bests and boards start fresh under the
    new physics version; existing historical data is retained.
 
@@ -42,7 +44,10 @@ Physics v6 separates times set with the new steering and jump dynamics from
 v5 times. Both versions rank all four levels independently using the same
 15 / 15 / 10 / 10 second floors for Bunny / Blue / Black / Expert and a
 600-second cap. Daily invitations carry the physics version alongside their
-date and tier. Old links are unavailable under new rules.
+date and tier. A client rejects invitations for a different physics version.
+
+Physics v5 changed Expert kicker takeoffs and moved touch jumps onto the fixed
+input queue. It kept v4's per-tier limits and started fresh records on all levels.
 
 Physics v4 separates the corrected tuck acceleration from v3 scores. The additive
 rules retain unversioned and v3 fields/boards; personal bests and ranked Blue times

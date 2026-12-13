@@ -43,7 +43,7 @@ node scripts/upload-release-asset.mjs path/to/shot.png --name pr201-before.png
 
 Paste the printed URL into the PR/issue body after verifying it loads. Prefix the
 `--name` with the PR/issue number to keep the flat asset namespace tidy. An upload
-with an existing name replaces that asset; use a new name to preserve the old image.
+with an existing name replaces that asset. Use a new name to preserve the old image.
 
 Upload names accept ASCII letters, digits, dots, underscores, and hyphens, with no
 leading or trailing dot. Use `--name pr201-before.png` to give a local file with
@@ -55,19 +55,11 @@ the previous manifest if a name is rejected.
 
 ## The og:image card
 
-The social-share card is the asset named `og-card.png`.
-
-> **Transitional (as of this PR):** `index.html`'s `og:image` / `twitter:image` meta
-> tags still point at the legacy `assets/og-image` **branch** URL
-> (`raw.githubusercontent.com/.../assets/og-image/og-card.png`). This PR only lands the
-> Release-based hosting **tooling**; repointing the production meta tags is the gated
-> migration step (update `index.html`, then verify the live
-> `snowglider.ai` link preview) and is intentionally **not** done here. Until that step
-> lands, treat the branch URL as the source of truth for the live card.
-
-Once the meta tags are repointed to the Release asset: when the card changes, re-upload
-`og-card.png` (same name) and re-run the Facebook / LinkedIn / X card debuggers so the
-scrapers re-cache.
+Both `og:image` and `twitter:image` in [index.html](../index.html) currently use
+[the card on the assets/og-image branch](https://raw.githubusercontent.com/den-run-ai/snowglider/assets/og-image/og-card.png).
+Keep that branch while it serves either reference. If a release asset replaces
+the card, verify the new URL and the public link previews before retiring the old
+address. Refresh cached previews when the card changes.
 
 ## Screen recordings & demo videos
 
@@ -109,14 +101,12 @@ run them deliberately only after reviewing the dry-run output.
    ```bash
    node scripts/migrate-asset-branches.mjs
    ```
-   Only media (`png/jpg/gif/webp/svg/mp4/…`) is moved — all images/gifs/clips
-   across the `assets/*` branches (run `--dry-run` for the current count; new
-   `*-shots` branches keep appearing). Two branches (`ski-design-proposal`,
-   `snowman-flex-shots`) were
-   created as full repo mirrors, so they also carry source, CI workflows and the
-   game audio; those are intentionally **not** migrated. If a non-media artifact
-   on one of those branches is still wanted (e.g. the `ski_design_3d.py` mockup
-   generator), preserve it separately before deleting the branch in step 5.
+   The script copies supported media only. Branches can also contain evidence
+   reports, audio, source code or complete project snapshots. For example,
+   `assets/pr483-wind` contains verification evidence and
+   `assets/ski-design-proposal` includes a generator. Check every branch with
+   `git ls-tree -r --name-only origin/assets/<branch>` and preserve the other
+   files and references separately. A successful upload leaves the branch intact.
 3. **Repoint the og:image** — update the two `og:image` / `twitter:image` URLs in
    `index.html` to `.../releases/download/assets/og-card.png`, then verify with the
    social card debuggers before continuing.
