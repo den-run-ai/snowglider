@@ -128,7 +128,8 @@ by name. The per-module `window.*` namespace bridges that used to link them were
 | `TreeShed` | `tree-shed.ts` | IIFE + pure fns | Dynamic per-tree snow load: gust fronts (Wind rising-edge) dump the most laden trees near the player — powder puffs, shelves shrink, branches spring back — then slow re-laden; drives the `trees.ts` load registry, never physics/collision; deterministic (no global `Math.random`), reduced-motion inert (#253 Phase B) |
 | `Camera` | `camera.ts` | `class Camera` | Chase/orbit camera positioning & look-ahead |
 | `Snowman` | `snowman.ts` | object + fns | Snowman model, `updateSnowman` physics, test hooks |
-| `Flex` | `snowman-flex.ts` | object + fns | Cosmetic snowman flex (squash/jiggle, head-cluster bob/lean, landing settle); runs after physics, never touches the kernel (#53) |
+| `Flex` | `snowman-flex.ts` | object + fns | Seats the hips over the boots and animates the torso, head, scarf and ski flex after physics (#53). |
+| `Expression` | `snowman-expression.ts` | object + fns | Poses the face, hat and arms after flex. Pole taps target the fitted ski plane and apply no force (#52, #364). |
 | `Physics` | `player-state.ts` | object + fns | Typed per-frame `PlayerState` container over the snowman kernel |
 | `AudioModule` | `audio.ts` | IIFE | Native HTML5 background music (gated by `AUDIO_ENABLED`) |
 | `Sfx` | `sfx.ts` | IIFE | Procedural Web Audio sound effects (wind/carve/jump/land/avalanche/crash/finish, plus the forest needle-rustle bed and snow-shed whump, gated by `SFX_ENABLED`); synthesised at runtime (no assets), unlocked on the start gesture, off under automation, reads the physics result + the shared `Wind` field for the ambient bed (#158, #253) |
@@ -251,7 +252,7 @@ while accumulator >= FIXED_DT && substeps < MAX_SUBSTEPS && gameActive:   // FIX
 alpha = accumulator / FIXED_DT                    // 0..1 leftover for render interpolation
                                                   // --- once per RENDER frame (cosmetic) ---
 advanceWeather(frameDelta)                       // one wind sample, forest, falling snow and scenery
-renderObservers(frameDelta, latestResult, events)   // HUD stats, Flex.update, Sfx jump/land
+renderObservers(frameDelta, latestResult, events)   // HUD stats, Flex.update, Expression.update, Sfx jump/land
 Diag.record(frameDelta, …, step=maxSubstepStep)  // telemetry: REAL frame dt (FPS/clamped) + substep step (tunnelRisk)
 TreeShed.update(frameDelta, pos, trees, scene)   // gust fronts shed laden trees (puffs + load writes) → Sfx.treeShed per event
 snowTrails.update(frameDelta, snowman, isInAir)  // read the visible ski bases and shade fresh tracks

@@ -67,9 +67,9 @@ function makeSnowman(withFace = true) {
     parts.leftEye = makePart(0.4, 0.2, 0.8); parts.rightEye = makePart(-0.4, 0.2, 0.8);
     parts.leftPupil = makePart(0, 0.04, 0.11); parts.rightPupil = makePart(0, 0.04, 0.11);
     parts.leftCheek = makePart(0.62, -0.16, 0.7); parts.rightCheek = makePart(-0.62, -0.16, 0.7);
-    // Body-acting parts (PR 3): arm groups (base rot x=PI/16, y=∓PI/8), hat, nose.
-    parts.leftArmGroup = makePart(1.35, 4.9, 0); parts.leftArmGroup.rotation.set(Math.PI / 16, -Math.PI / 8, 0);
-    parts.rightArmGroup = makePart(-1.35, 4.9, 0); parts.rightArmGroup.rotation.set(Math.PI / 16, Math.PI / 8, 0);
+    // Mirrored twig arm roots, in the torso frame.
+    parts.leftArmGroup = makePart(1.32, 1.4, 0);
+    parts.rightArmGroup = makePart(-1.32, 1.4, 0);
     parts.hatBase = makePart(0, 7.9, 0); parts.hatTop = makePart(0, 8.45, 0);
     parts.nose = makePart(0, 0, 1); parts.nose.rotation.x = Math.PI / 2;
   }
@@ -227,24 +227,20 @@ async function main() {
     check('air splays the arms outward (rotation.z offset, mirrored L/R)',
       Math.abs(p.leftArmGroup.rotation.z - base.leftArmGroup.rotation.z) > 0.1 &&
       Math.sign(p.leftArmGroup.rotation.z - base.leftArmGroup.rotation.z) !== Math.sign(p.rightArmGroup.rotation.z - base.rightArmGroup.rotation.z) &&
-      // Lock the OUTWARD direction: the left arm (+x shoulder) must rotate -z so its tip
-      // swings out to +x. A +z regression swings both arms inward over the head (clipping
-      // the twigs into the head sphere in the spread states — snowplow/air/hop).
-      (p.leftArmGroup.rotation.z - base.leftArmGroup.rotation.z) < 0);
+      // The new upper twig points out and down. Positive roll on the
+      // +X side raises the elbow outward, with opposite roll on -X.
+      (p.leftArmGroup.rotation.z - base.leftArmGroup.rotation.z) > 0);
   }
 
-  // 11) Body acting: tuck sweeps the arms BACK and drops the hat. The sticks extend along
-  //     local +y and the nose points +z, so a NEGATIVE rotation.x offset swings the hands
-  //     behind the racer (-z); a positive offset would throw them out in front (the bug this
-  //     locks against). The real-model world-space direction is asserted in the PR5
-  //     integration suite; here we lock the rotation sign the stand-ins can see.
+  // 11) A tuck sweeps the arms back in opposite yaw directions.
   {
     const sm = makeSnowman();
     const base = sm.userData.partBaseTransforms;
     runFor(sm, Expression, 120, { speed: 24, technique: 'tuck', turnRate: 0, isInAir: false });
     const p = sm.userData.parts;
-    check('tuck sweeps the arms back (rotation.x below base → hands go behind)',
-      p.leftArmGroup.rotation.x < base.leftArmGroup.rotation.x - 0.1 && p.rightArmGroup.rotation.x < base.rightArmGroup.rotation.x - 0.1);
+    check('tuck sweeps both arms aft',
+      p.leftArmGroup.rotation.y > base.leftArmGroup.rotation.y + 0.5 &&
+      p.rightArmGroup.rotation.y < base.rightArmGroup.rotation.y - 0.5);
     check('tuck pushes the hat down (position.y below base)',
       p.hatTop.position.y < base.hatTop.position.y - 1e-3 && p.hatBase.position.y < base.hatBase.position.y - 1e-3);
   }

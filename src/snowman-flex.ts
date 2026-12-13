@@ -34,9 +34,9 @@ interface XYZ { x: number; y: number; z: number; }
 interface BaseTransform { position: XYZ; scale: XYZ; rotation: XYZ; }
 interface FlexState {
   t: number;
-  hipLoad: number; chestLoad: number; look: number;
+  hipLoad: number; chestLoad: number; look: number; tuck: number;
   compression: Spring;
-  normal?: THREE.Vector3; inverse?: THREE.Quaternion;
+  normal?: THREE.Vector3; centre?: THREE.Vector3; inverse?: THREE.Quaternion;
   // Ski flex (issue #189): a smoothed base camber + a landing compression spring.
   skiCamber: number; skiFlex: Spring;
   // Wind (issue #253): smoothed apparent-wind sway/stream so the scarf cloth and the
@@ -103,7 +103,7 @@ function getState(ud: Record<string, unknown>): FlexState {
 
 function freshState(): FlexState {
   return {
-    t: 0, hipLoad: 0, chestLoad: 0, look: 0,
+    t: 0, hipLoad: 0, chestLoad: 0, look: 0, tuck: 0,
     compression: { x: 0, v: 0 }, skiFlex: { x: 0, v: 0 }, skiCamber: SKI_CAMBER_GLIDE,
     windSwayS: 0, windStreamS: 0
   };
@@ -114,24 +114,29 @@ function prefersReducedMotion(): boolean {
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-// A bank about the soles rotates part of the round lower ball below the
-// snow. Project the fitted ski normal into its local frame, including the
-// tuck scale. The support radius of an ellipsoid along n is |radii * n|.
-// Correct only the visual stack, leaving the ski frames and camera alone.
-function seatHips(fs: FlexState, hips: THREE.Object3D, bottom: THREE.Object3D, ski: THREE.Object3D): void {
+// Keep the lowest surface of the squashing ball on the boot cuffs, even
+// when the torso banks independently of the skis. Work entirely inside the
+// flip pivot, so heading, terrain and somersaults cannot add a second lean.
+function seatHips(fs: FlexState, hips: THREE.Object3D, bottom: THREE.Object3D,
+  ski: THREE.Object3D, compression: number): void {
   const body = hips.parent;
   if (!body) return;
   const n = fs.normal ??= ski.up.clone();
+  const centre = fs.centre ??= ski.up.clone();
   const inverse = fs.inverse ??= body.quaternion.clone();
+
+  // Support radius of the deformed sphere along the ski normal. Apply the
+  // transpose of each linear transform, including tuck and landing scales.
   n.set(0, 1, 0).applyQuaternion(ski.quaternion)
-    .applyQuaternion(inverse.copy(body.quaternion).invert()).multiply(body.scale);
-  const liftAxis = n.y;
-  const offset = n.x * hips.position.x;
-  n.applyQuaternion(inverse.copy(hips.quaternion).invert());
-  const centre = offset + n.y * bottom.position.y;
+    .applyQuaternion(inverse.copy(body.quaternion).invert()).multiply(body.scale)
+    .applyQuaternion(inverse.copy(hips.quaternion).invert());
   const radius = 2 * n.multiply(bottom.scale).length();
-  // Let the snow give a little under load. Limit displacement over a sharp crest.
-  hips.position.y = clamp((radius - centre - 0.05) / Math.max(liftAxis, 0.5), 0, 0.55);
+  // Settle into the cuffs on impact. The hips cross the bindings before
+  // the chest, but stay between the boots through a fully loaded carve.
+  centre.set(-0.48 * fs.hipLoad, radius + 0.66 - 0.20 * compression, 0.59 - 0.16 * compression - 0.08 * fs.tuck)
+    .applyQuaternion(ski.quaternion).add(ski.position).sub(body.position)
+    .applyQuaternion(inverse.copy(body.quaternion).invert()).divide(body.scale);
+  hips.position.copy(centre).sub(n.copy(bottom.position).applyQuaternion(hips.quaternion));
 }
 
 /** Animate the snowman's cosmetic flex for one frame. No-ops unless the part registry
@@ -140,11 +145,16 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
   const ud = snowman.userData as Record<string, unknown> | undefined;
   if (!ud || !ud.parts || !ud.partBaseTransforms) return;
 
-  // Reduced motion => rigid: snap to neutral and skip all motion.
-  if (prefersReducedMotion()) { reset(snowman); return; }
-
   const parts = ud.parts as Record<string, THREE.Object3D>;
   const base = ud.partBaseTransforms as Record<string, BaseTransform>;
+  // A rigid rider still needs to be seated on the fitted binding plane.
+  if (prefersReducedMotion()) {
+    reset(snowman);
+    if (parts.hips && parts.bottom && ud.skiFrame) {
+      seatHips(getState(ud), parts.hips, parts.bottom, ud.skiFrame as THREE.Object3D, 0);
+    }
+    return;
+  }
   const fs = getState(ud);
 
   dt = Math.max(0, finite(dt));
@@ -178,6 +188,8 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
   fs.hipLoad += (load - fs.hipLoad) * -Math.expm1(-14 * dt);
   fs.chestLoad += (load - fs.chestLoad) * -Math.expm1(-8 * dt);
   fs.look += ((air ? 0 : turn) - fs.look) * -Math.expm1(-18 * dt);
+  const tuckTarget = !air && m.technique === 'tuck' ? 1 : 0;
+  fs.tuck += (tuckTarget - fs.tuck) * -Math.expm1(-9 * dt);
   const pressure = Math.abs(fs.hipLoad);
   // Fold at the waist during rotation. Open before contact so the landing
   // spring has its full range of travel even when Grab is still held.
@@ -197,17 +209,14 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
 
   const { hips, torso, neck, bottom, middle } = parts;
   if (hips && torso && neck && bottom && middle && base.bottom && base.torso && base.neck) {
-    // Compress from the waist down, keeping the lower surface at the soles.
+    // Fold at the waist while keeping the chin up to see down the run.
     // Hips move back and the torso folds forward. The neck rides the top of
     // the chest and carries both the scarf and the head pivot.
-    // The bank around the feet already moves the centre inside. Counter it
-    // slightly at the base to keep weight over the outside binding too.
-    hips.position.x = 0.30 * fs.hipLoad;
     hips.rotation.set(-0.12 * compression, 0, 0.09 * fs.hipLoad);
     bottom.position.y = base.bottom.position.y * bottom.scale.y;
-    if (ud.skiFrame) seatHips(fs, hips, bottom, ud.skiFrame as THREE.Object3D);
+    if (ud.skiFrame) seatHips(fs, hips, bottom, ud.skiFrame as THREE.Object3D, compression);
     torso.position.y = base.torso.position.y * bottom.scale.y - 0.14 * compression;
-    torso.rotation.set(0.49 * compression + 0.09 * pressure, -0.15 * fs.chestLoad, -0.19 * fs.chestLoad);
+    torso.rotation.set(0.49 * compression + 0.09 * pressure + 0.35 * fs.tuck, -0.15 * fs.chestLoad, -0.19 * fs.chestLoad);
     neck.position.y = base.neck.position.y + 1.5 * (middle.scale.y - 1);
   }
 
@@ -219,7 +228,7 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
     const bob = Math.sin(fs.t * 5) * 0.04 - 0.065; // maintain overlap at the neck
     hg.position.y = hb.position.y + bob;
     hg.rotation.set(
-      hb.rotation.x - 0.18 * compression - 0.07 * pressure,
+      hb.rotation.x - 0.23 * compression - 0.07 * pressure - 0.42 * fs.tuck,
       hb.rotation.y - 0.21 * fs.look,
       hb.rotation.z - 0.16 * fs.chestLoad + brace
     );
@@ -228,16 +237,22 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
   // Scarf tail trail — present-or-absent (added by the optional scarf follow-up, PR C).
   // It swings with turns, flutters with speed, AND now streams in the apparent wind so a
   // crosswind trails it sideways and a head/tail wind lifts it fore/aft (issue #253).
-  const tail = parts.scarfTail; const tb = base.scarfTail;
+  const tail = parts.scarfTail, tb = base.scarfTail;
   if (tail && tb) {
     const windSwing = fs.windSwayS * SCARF_WIND_SWAY;
-    // Negate the apparent-wind stream: the tail's rest pose is forward-draped (more-negative
-    // rotation.x sends it toward +z), so a head/tail wind must ADD positive rotation.x to
-    // trail it behind. A downhill self-motion headwind (windStreamS < 0) thus streams the
-    // scarf back; a tailwind (> 0) pushes it forward (Codex #259).
-    const windLift = clamp(-fs.windStreamS * SCARF_WIND_STREAM, -0.4, 0.4);
-    const swing = clamp(-turn * 0.4 + windSwing + Math.sin(fs.t * 7.0) * 0.12 * (0.4 + speedN), -0.8, 0.8);
-    tail.rotation.set(tb.rotation.x + (air ? -0.3 : 0.1) + windLift, tb.rotation.y, tb.rotation.z + swing);
+    // Local -Y runs down the cloth. A positive X rotation sweeps it
+    // towards -Z (uphill). The hem lags the knot in turns and gusts.
+    const windLift = -fs.windStreamS * SCARF_WIND_STREAM;
+    const flutter = (0.035 + 0.085 * speedN) * Math.sin(fs.t * 8);
+    const swing = clamp(0.44 * fs.hipLoad + windSwing + flutter, -0.8, 0.8);
+    const lift = 0.05 + 0.19 * speedN + windLift - 0.35 * fs.tuck - 0.26 * shock;
+    tail.rotation.set(tb.rotation.x + lift, tb.rotation.y, tb.rotation.z + swing);
+    const hem = parts.scarfHem, hb = base.scarfHem;
+    if (hem && hb) {
+      const wave = (0.04 + 0.17 * speedN) * Math.sin(fs.t * 8 - 1.5);
+      hem.rotation.set(hb.rotation.x + 0.22 * speedN + wave,
+        hb.rotation.y + 0.22 * swing, hb.rotation.z + 0.24 * fs.chestLoad + 0.55 * wave);
+    }
   }
 
   // --- Ski flex (issue #189) -------------------------------------------------

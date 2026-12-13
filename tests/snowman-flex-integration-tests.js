@@ -11,14 +11,13 @@ async function main() {
   const { Expression } = await import('../src/snowman-expression.ts');
   const rider = createSnowman(new THREE.Scene());
   const { parts, skiFrame } = rider.userData;
-  const { hips, torso, headGroup, bottom, middle, head, leftArmGroup, rightArmGroup } = parts;
+  const { hips, torso, headGroup, bottom, middle, head, leftArmGroup, leftMitten, rightMitten } = parts;
   const flat = {
     pos: { x: 0, y: 0, z: 0 }, velocity: { x: 0, z: -20 }, delta: 1 / 60,
     getTerrainHeight: () => 0, isInAir: false, verticalVelocity: 0
   };
   const glide = { speed: 20, technique: 'glide', turnRate: 0, isInAir: false, justLanded: false, landingForce: 0 };
   const at = part => part.getWorldPosition(new THREE.Vector3());
-  const hand = arm => arm.children[0].localToWorld(new THREE.Vector3(0, 2.5, 0));
   const skiEdges = part => {
     const attr = part.geometry.getAttribute('position');
     // Outer edges of the black base at the broad shovel shoulder.
@@ -43,14 +42,14 @@ async function main() {
     assert.ok(side * at(bottom).x > 0.25 && side * at(middle).x > 1 && side * at(head).x > 1.3);
     assert.ok(side * hips.rotation.z > 0 && side * torso.rotation.z < 0, 'counterbalance at the waist');
     assert.ok(side * headGroup.rotation.y < -0.1, 'look through the turn');
-    assert.ok(side * (hand(leftArmGroup).z - hand(rightArmGroup).z) > 1, 'inside hand reaches forward');
+    assert.ok(side * (at(leftMitten).z - at(rightMitten).z) > 1, 'inside hand reaches forward');
     assert.ok(at(head).distanceTo(at(middle)) < 2.55, 'the neck stays seated');
     const verts = bottom.geometry.getAttribute('position');
     let minY = Infinity;
     for (let i = 0; i < verts.count; i++) {
       minY = Math.min(minY, new THREE.Vector3().fromBufferAttribute(verts, i).applyMatrix4(bottom.matrixWorld).y);
     }
-    assert.ok(minY > -0.07 && minY < 0.03, 'banked lower ball rests at the soles');
+    assert.ok(minY > 0.52 && minY < 0.61, 'banked lower ball rests on the cuffs above the ski bases');
     for (const shovel of [parts.leftSkiTip, parts.rightSkiTip]) {
       const edge = Math.min(...skiEdges(shovel));
       assert.ok(edge > -0.11 && edge < 0.03, 'loaded edge stays near the surface');

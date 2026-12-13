@@ -4,7 +4,7 @@
 // The face rig (src/snowman/face.ts) adds the coal-bead mouth, twig brows, frosty
 // cheeks, and eye-highlight dots to the procedural snowman and registers them in the
 // cosmetic part registry so the expression controller (PR 2+) can animate them. This
-// suite locks in the STATIC contract:
+// suite locks in the geometry and attachment contract:
 //   1. every face part is present in userData.parts and got a recorded base transform;
 //   2. the mouth has 7 beads under a mouth Group; pupils ride under the eyes;
 //   3. adding the face did NOT move any pre-existing part (eyes/nose/hat/balls world
@@ -23,6 +23,7 @@ function check(name, cond) { console.log(`  ${cond ? 'PASS ✅' : 'FAIL ❌'}: $
 async function main() {
   const THREE = await import('three');
   const { createSnowman } = await import('../src/snowman/model.ts');
+  const { Expression } = await import('../src/snowman-expression.ts');
 
   const scene = new THREE.Scene();
   const snowman = createSnowman(scene);
@@ -114,6 +115,57 @@ async function main() {
     [1, 2, 3, 4, 5, 6].every((i) => faceMesh(`mouthBead${i}`).geometry === parts.mouthBead0.geometry) &&
     [1, 2, 3, 4, 5].every((i) => faceMesh(`mouthSeg${i}`).geometry === parts.mouthSeg0.geometry) &&
     parts.leftBrow.geometry === parts.rightBrow.geometry);
+
+  console.log('--- facial animation stays attached to the moving head surface ---');
+  const carve = { speed: 20, technique: 'carve', turnRate: 1, isInAir: false };
+  const eyeDepth = parts.leftEye.position.length();
+  for (const turnRate of [1, -1]) {
+    for (let i = 0; i < 30; i++) Expression.update(snowman, 1 / 60, { ...carve, turnRate });
+    const noseDirection = new THREE.Vector3(0, 1, 0).applyQuaternion(parts.nose.quaternion);
+    check(`both eyes and the nose lead into turn ${turnRate} without detaching`,
+      (parts.leftEye.position.x - 0.4) * turnRate < -0.02 &&
+      (parts.rightEye.position.x + 0.4) * turnRate < -0.02 &&
+      Math.abs(parts.leftEye.position.length() - eyeDepth) < 1e-6 &&
+      Math.abs(parts.rightEye.position.length() - eyeDepth) < 1e-6 &&
+      noseDirection.x * turnRate < 0 && noseDirection.z > 0.95);
+  }
+  const alarm = { ...carve, avalancheDistance: 1 };
+  for (let i = 0; i < 60; i++) Expression.update(snowman, 1 / 60, alarm);
+  check('lifted brows and cheeks stay tangent to the head', [
+    parts.leftBrow, parts.rightBrow, parts.leftCheek, parts.rightCheek
+  ].every((p) => {
+    const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(p.quaternion);
+    return Math.abs(p.position.length() - 1) < 0.015 && normal.dot(p.position.clone().normalize()) > 0.999;
+  }));
+  check('nearby avalanche gathers the smile into an open mouth',
+    Math.abs(parts.mouthBead0.position.x) < 0.05 && parts.mouthBead3.scale.y > 2.5);
+
+  Expression.reset(snowman);
+  Expression.update(snowman, 1 / 60, { ...carve, justLanded: true, landingQuality: 'sketchy' });
+  check('wince hides the glint on the closed eye alone',
+    parts.leftPupil.scale.x < 0.4 && parts.rightPupil.scale.x === 1);
+  check('crooked smile projects onto the head and every 3D line ends at its joints',
+    [0, 1, 2, 3, 4, 5].every((i) => {
+      const a = faceMesh(`mouthBead${i}`), b = faceMesh(`mouthBead${i + 1}`), s = faceMesh(`mouthSeg${i}`);
+      const half = new THREE.Vector3(0, s.scale.y / 2, 0).applyQuaternion(s.quaternion);
+      const point = parts.head.worldToLocal(a.getWorldPosition(w));
+      return s.position.clone().sub(half).distanceTo(a.position) < 1e-6 &&
+        s.position.clone().add(half).distanceTo(b.position) < 1e-6 &&
+        Math.abs(point.length() - 1.018) < 0.003;
+    }));
+
+  // The second blink used to slip by a frame as the countdown discarded
+  // its overshoot on rearm. Sample the same instant through two cadences.
+  function blinkAt(hz) {
+    Expression.reset(snowman);
+    const t = 7.41;
+    const frames = Math.floor(t * hz);
+    for (let i = 0; i < frames; i++) Expression.update(snowman, 1 / hz, carve);
+    Expression.update(snowman, t - frames / hz, carve);
+    return parts.leftEye.scale.y;
+  }
+  const slowBlink = blinkAt(30);
+  check('blink cadence agrees at 30 and 144 Hz', slowBlink < 0.15 && Math.abs(slowBlink - blinkAt(144)) < 1e-6);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail > 0) process.exit(1);

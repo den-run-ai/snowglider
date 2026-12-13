@@ -133,10 +133,9 @@ async function main() {
     const cam = newCamera();
     cam.setMode('firstPerson');
     cam.initialize(new THREE.Vector3(0, 1000, 0), new THREE.Euler(0, 0, 0));
-    // offset (-sin0*2.5+0.2, 10, -cos0*2.5) = (0.2, 10, -2.5)
     const p = cam.camera.position;
-    check('seats the camera just above/behind the head',
-      approx(p.x, 0.2) && approx(p.y, 1010) && approx(p.z, -2.5));
+    check('seats the camera above the centre of the binding stance',
+      approx(p.x, 0) && approx(p.y, 1011.85) && approx(p.z, 0));
   }
 
   console.log('\n--- orbit: 360° scroller places the camera around the player ---');
@@ -422,9 +421,35 @@ async function main() {
     cam.initialize(player, rot);
     cam.update(player, rot, { x: 0, z: 0 }, () => 0);
     const p = cam.camera.position;
-    // offset (-sin0*2.5+0.2, 10, -cos0*2.5) = (0.2, 10, -2.5)
     check('first-person update keeps the camera at head height + offset',
-      approx(p.x, 5.2) && approx(p.y, 1010) && approx(p.z, 2.5));
+      approx(p.x, 5) && approx(p.y, 1011.85) && approx(p.z, 5));
+  }
+
+  // Probe the front of the crown in a forward lean, including boot lift
+  // and hat bounce. A centred head cam leaves the course ahead unobstructed.
+  {
+    const cam = newCamera();
+    cam.setMode('firstPerson');
+    cam.camera.aspect = 390 / 844;
+    cam.camera.updateProjectionMatrix();
+    const player = new THREE.Vector3(3, 1000, -8);
+    for (const yaw of [0, Math.PI / 2, Math.PI]) {
+      const rot = new THREE.Euler(0, yaw, 0);
+      const direction = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+      const crown = player.clone().addScaledVector(direction, 2.5);
+      crown.y += 9.5;
+      for (const speed of [0, 24]) {
+        const velocity = direction.clone().multiplyScalar(speed);
+        cam.initialize(player, rot, velocity);
+        const initial = cam.camera.quaternion.clone();
+        cam.update(player, rot, velocity, () => 0);
+        cam.camera.updateMatrixWorld(true);
+        check('head view holds its pitch from entry at speed ' + speed,
+          initial.angleTo(cam.camera.quaternion) < 1e-6);
+        check('crown clears the centre of the portrait view at yaw ' + yaw,
+          crown.clone().project(cam.camera).y < -0.3);
+      }
+    }
   }
 
   console.log('\n--- cinematic modes: cinematicTargets profile (issue #315) ---');

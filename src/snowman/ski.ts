@@ -7,6 +7,7 @@
 // them, rotation.x only) while pose.ts owns the root transform (snowplow wedge /
 // parallel edge+draw).
 import * as THREE from 'three';
+import { bootGeometry } from './outfit.js';
 import type { Difficulty } from '../difficulty.js';
 
 // --- Difficulty-themed ski top sheets (PR 2 of the visual-materials plan) ----
@@ -122,11 +123,13 @@ function buildSkiArm(z0: number, z1: number): THREE.BufferGeometry {
     positions.push(x / 6, y / 6, zz / 6);
     return idx;
   };
+  // Rings run clockwise viewed from +Z. Wind the tail cap toward -Z and
+  // the shovel cap toward +Z so all normals point out of the closed loft.
   const c0 = ringCenter(0);
-  for (let e = 0; e < 6; e++) buckets[0]!.push(c0, (e + 1) % 6, e);
+  for (let e = 0; e < 6; e++) buckets[0]!.push(c0, e, (e + 1) % 6);
   const last = (STATIONS - 1) * 6;
   const cN = ringCenter(STATIONS - 1);
-  for (let e = 0; e < 6; e++) buckets[0]!.push(cN, last + e, last + (e + 1) % 6);
+  for (let e = 0; e < 6; e++) buckets[0]!.push(cN, last + (e + 1) % 6, last + e);
 
   const indices = [...buckets[0]!, ...buckets[1]!, ...buckets[2]!];
   const geom = new THREE.BufferGeometry();
@@ -153,14 +156,13 @@ export interface ShapedSki {
  *  Each ski is a pose-owned root GROUP holding two pivot arms (tip + tail) that overlap
  *  at the waist so the surface reads as one continuous ski; the cosmetic flex layer
  *  (src/snowman-flex.ts) bends those arms (rotation.x only) for camber/landing/carve,
- *  while pose.ts owns the root transform (snowplow wedge / parallel edge+draw). DoubleSide
- *  keeps the hand-wound loft solid from every angle (no reliance on a single correct
- *  triangle winding across the lofted tube + caps). */
+ *  while pose.ts owns the root transform (snowplow wedge / parallel edge+draw). The closed
+ *  loft uses the same front-sided program as the other untextured gear. */
 export function createSkis(parent: THREE.Group, skiTopSheet?: number): { left: ShapedSki; right: ShapedSki } {
-  const topSheetMat = new THREE.MeshStandardMaterial({ color: skiTopSheet ?? SKI_TOP_SHEET.blue, roughness: 0.5, side: THREE.DoubleSide }); // per-tier top-sheet (default: the original red)
-  const baseMat = new THREE.MeshStandardMaterial({ color: 0x1A1A20, roughness: 0.7, side: THREE.DoubleSide });     // dark sintered base
-  const steelMat = new THREE.MeshStandardMaterial({ color: 0xB8BCC4, roughness: 0.35, metalness: 0.6, side: THREE.DoubleSide }); // steel edge
-  const bootMat = new THREE.MeshStandardMaterial({ color: 0x202024, roughness: 0.6 });     // binding boot
+  const topSheetMat = new THREE.MeshStandardMaterial({ color: skiTopSheet ?? SKI_TOP_SHEET.blue, roughness: 0.5 }); // per-tier top-sheet (default: the original red)
+  const baseMat = new THREE.MeshStandardMaterial({ color: 0x1A1A20, roughness: 0.7 });     // dark sintered base
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0xB8BCC4, roughness: 0.35, metalness: 0.6 }); // steel edge
+  const bootMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.57 });     // binding boot
   const plateMat = new THREE.MeshStandardMaterial({ color: 0x55585F, roughness: 0.4, metalness: 0.5 }); // binding plate
   const skiMats = [topSheetMat, baseMat, steelMat];
 
@@ -181,16 +183,16 @@ export function createSkis(parent: THREE.Group, skiTopSheet?: number): { left: S
       root.add(arm);
     }
 
-    // Binding: a metal plate + boot block, parented to the ROOT (not the arms) so it sits
+    // Binding: a metal plate + boot shell, parented to the ROOT (not the arms) so it sits
     // over the waist seam and hides the joint while the arms flex underneath it.
     const binding = new THREE.Group();
     const waistY = sampleProfile(SKI_Z_WAIST, SKI_CENTER_Y);
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.05, 0.9), plateMat);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.065, 1.52), plateMat);
     plate.position.set(0, waistY + 0.075, 0);
     plate.castShadow = true;
     binding.add(plate);
-    const boot = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.2, 0.52), bootMat);
-    boot.position.set(0, waistY + 0.2, 0.02);
+    const boot = new THREE.Mesh(bootGeometry(), bootMat);
+    boot.name = 'skiBoot';
     boot.castShadow = true;
     binding.add(boot);
     binding.position.z = SKI_Z_WAIST;

@@ -2,8 +2,10 @@
 import * as THREE from 'three';
 import { setSnowmanUserData, type BaseTransform, type SnowmanUserData } from './user-data.js';
 import { getSnowmanSnowMaterial } from './snow-material.js';
+import { createHat, createScarf, createButtons } from './outfit.js';
 import { createSkis } from './ski.js';
-import { createFace } from './face.js';
+import { createSkiArms } from './arms.js';
+import { createCarrotGeometry, createFace } from './face.js';
 import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
 
 // The shaped skis (issue #189) — geometry, loft builder, and per-tier top-sheet
@@ -65,11 +67,8 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   // module-level instance shared with the crash debris — see snow-material.ts for the
   // ownership/teardown contract.
   const snowMaterial = getSnowmanSnowMaterial();
-  const blackMaterial = new THREE.MeshStandardMaterial({ color: 0x000000 });
-  const carrotMaterial = new THREE.MeshStandardMaterial({ color: 0xFF6600 });
-  const stickMaterial = new THREE.MeshStandardMaterial({ color: 0x8B4513 }); // Brown for sticks
-  const hatMaterial = new THREE.MeshStandardMaterial({ color: 0x111111 }); // Dark grey/black for hat
-
+  const blackMaterial = new THREE.MeshStandardMaterial({ color: 0x253348, roughness: 0.45 });
+  const carrotMaterial = new THREE.MeshStandardMaterial({ color: 0xff8723, emissive: 0x591a00, roughness: 0.73 });
   // Crease latitudes from the shipped layout (centres y=2/4.5/7, radii 2/1.5/1):
   // bottom↔middle intersect at world y=3.6 (bottom ny=0.8, middle ny=-0.6);
   // middle↔head are tangent at world y=6.0 (middle ny=1.0, head ny=-1.0).
@@ -101,128 +100,33 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   head.receiveShadow = true;
   group.add(head);
   
-  // Eyes
-  const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 12), blackMaterial);
-  leftEye.position.set(0.4, 7.2, 0.8); // Adjusted Y based on new head position
-  group.add(leftEye);
-  
-  const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 12), blackMaterial);
-  rightEye.position.set(-0.4, 7.2, 0.8); // Adjusted Y based on new head position
-  group.add(rightEye);
-  
-  // Carrot nose
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.2, 1, 12), carrotMaterial);
-  nose.position.set(0, 7.0, 1); // Adjusted Y based on new head position
-  nose.rotation.x = Math.PI / 2;
-  group.add(nose);
-  
-  // Buttons — parented to the BALL they sit on (not the root group) so the flex
-  // layer's per-frame squash-and-stretch of that ball carries them along its moving
-  // surface. As siblings of the balls they stayed at fixed positions while the belly
-  // scaled, so a squashing middle/bottom sphere left the buttons suspended in front of
-  // the snowman (issue #337). Positions are BALL-LOCAL (world pos minus the ball's
-  // centre) so the shipped rest pose is byte-identical; the buttons now ride (and
-  // gently deform with) the snow they're pressed into.
-  const buttonGeometry = new THREE.SphereGeometry(0.15, 12, 12);
-  const button1 = new THREE.Mesh(buttonGeometry, blackMaterial);
-  button1.position.set(0, 5.5 - middle.position.y, 1.4); // middle-local (world y 5.5)
-  middle.add(button1);
-
-  const button2 = new THREE.Mesh(buttonGeometry, blackMaterial);
-  button2.position.set(0, 4.5 - middle.position.y, 1.45); // middle-local (world y 4.5)
-  middle.add(button2);
-
-  const button3 = new THREE.Mesh(buttonGeometry, blackMaterial);
-  button3.position.set(0, 3.0 - bottom.position.y, 1.9); // bottom-local (world y 3.0)
-  bottom.add(button3);
-  
-  // --- Stick Arms ---
-  // Create a function to build a branched arm
-  function createBranchArm(isLeft: boolean): THREE.Group {
-    const armGroup = new THREE.Group();
-    const mainStickLength = 2.5;
-    const mainStickRadius = 0.08; // Slightly thinner radius
-    const segments = 8; // Segments for the tube
-
-    // Create a slightly irregular path for the main stick
-    const pathPoints = [
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, mainStickLength * 0.4, isLeft ? 0.1 : -0.1), // Slight bend
-      new THREE.Vector3(isLeft ? -0.1 : 0.1, mainStickLength * 0.8, 0), // Another slight bend
-      new THREE.Vector3(0, mainStickLength, 0) // End point
-    ];
-    const curve = new THREE.CatmullRomCurve3(pathPoints);
-
-    // Main stick using TubeGeometry
-    const mainStickGeom = new THREE.TubeGeometry(curve, segments * 2, mainStickRadius, 5, false); // Fewer radial segments
-    const mainStick = new THREE.Mesh(mainStickGeom, stickMaterial);
-    // No need to translate geometry origin with TubeGeometry path starting at 0,0,0
-    mainStick.rotation.z = isLeft ? -Math.PI / 10 : Math.PI / 10; // Adjusted angle slightly
-    mainStick.castShadow = true;
-    armGroup.add(mainStick);
-
-    // Small branch 1 (thinner)
-    const branch1Length = 0.8;
-    const branch1Radius = 0.05;
-    const branch1 = new THREE.Mesh(
-      new THREE.CylinderGeometry(branch1Radius, branch1Radius * 0.7, branch1Length, 5), // Fewer segments
-      stickMaterial
-    );
-    branch1.geometry.translate(0, branch1Length / 2, 0); // Move origin to base
-    // Attach near the first bend point using curve.getPointAt
-    const attachPoint1 = curve.getPointAt(0.5); // Get point halfway along the curve
-    branch1.position.copy(attachPoint1);
-    branch1.rotation.z = isLeft ? -Math.PI / 5 : Math.PI / 5; // Angle outward more
-    branch1.rotation.x = Math.PI / 12; // Angle slightly forward
-    branch1.castShadow = true;
-    mainStick.add(branch1); // Add as child of main stick
-
-    // Small branch 2 (optional, smaller and thinner)
-    const branch2Length = 0.5;
-    const branch2Radius = 0.04;
-    const branch2 = new THREE.Mesh(
-      new THREE.CylinderGeometry(branch2Radius, branch2Radius * 0.7, branch2Length, 5), // Fewer segments
-      stickMaterial
-    );
-    branch2.geometry.translate(0, branch2Length / 2, 0); // Move origin to base
-    // Attach near the second bend point
-    const attachPoint2 = curve.getPointAt(0.8); // Get point further along the curve
-    branch2.position.copy(attachPoint2);
-    branch2.rotation.z = isLeft ? Math.PI / 4 : -Math.PI / 4; // Angle more sharply
-    branch2.rotation.x = -Math.PI / 10; // Angle slightly backward
-    branch2.castShadow = true;
-    mainStick.add(branch2); // Add as child of main stick
-
-    // Position the entire arm group
-    // Attach to middle sphere, slightly adjusted position
-    armGroup.position.set(isLeft ? 1.35 : -1.35, 4.9, 0); // Adjusted position slightly
-    // Rotate slightly forward and outward
-    armGroup.rotation.x = Math.PI / 16; // Less forward tilt
-    armGroup.rotation.y = isLeft ? -Math.PI / 8 : Math.PI / 8; // Rotate arms outward more
-
-    return armGroup;
+  // Oval coal eyes. Bake the mirrored cant into the geometry so a blink
+  // always closes along the face's vertical axis.
+  function makeEye(side: number) {
+    const geo = new THREE.SphereGeometry(0.166, 16, 12);
+    geo.scale(1, 1.13, 1).rotateZ(side * 0.12);
+    const eye = new THREE.Mesh(geo, blackMaterial);
+    eye.position.set(side * 0.4, 7.2, 0.8);
+    group.add(eye);
+    return eye;
   }
+  const leftEye = makeEye(1);
+  const rightEye = makeEye(-1);
 
-  // Left Arm
-  const leftArmGroup = createBranchArm(true);
-  group.add(leftArmGroup);
+  // Pivot at the root of the carrot, just where it emerges from the snow.
+  const nose = new THREE.Mesh(createCarrotGeometry(), carrotMaterial);
+  nose.position.set(0, 7, 1);
+  nose.rotation.x = Math.PI / 2 - 0.10; // a slight upturn keeps the smile visible from above
+  group.add(nose);
 
-  // Right Arm
-  const rightArmGroup = createBranchArm(false);
-  group.add(rightArmGroup);
-  // --- End Stick Arms ---
-  
-  // Hat
-  const hatBase = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.2, 24), hatMaterial);
-  hatBase.position.y = 7.9; // Adjusted Y based on new head position: 7.0 (head_y) + 1.0 (head_r) - 0.1
-  hatBase.castShadow = true;
-  group.add(hatBase);
-  
-  const hatTop = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.9, 24), hatMaterial);
-  hatTop.position.y = 8.45; // Adjusted Y: 7.9 (base_y) + 0.1 (base_half_h) + 0.45 (new_top_half_h)
-  hatTop.castShadow = true;
-  group.add(hatTop);
-  
+  // Fit the buttons to the sphere surface before any squash or bend (#337).
+  const { button1, button2, button3 } = createButtons(middle, bottom);
+
+  const { leftArm, rightArm } = createSkiArms();
+  const leftArmGroup = leftArm.shoulder, rightArmGroup = rightArm.shoulder;
+
+  const { hatBase, hatTop } = createHat();
+
   // --- Shaped skis (issue #189) ---------------------------------------------
   // The lofted ski geometry (sidecut + shovel + tail-kick, steel edges, binding) lives
   // in ./ski.ts. createSkis() parents the two ski root GROUPS under `group`; pose.ts
@@ -231,41 +135,7 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   const { left, right } = createSkis(group, opts.skiTopSheet);
   const leftSki = left.root, rightSki = right.root;
 
-  // --- Scarf (issue #53, optional follow-up PR C) ---------------------------
-  // A red wool scarf: a torus wrap at the narrow neck seam + a short two-segment tail
-  // draped down the front. The tail is its own neck-pivoted group so the flex layer can
-  // swing it in the wind (Flex already handles `scarfTail` present-or-absent), and both
-  // join the registries below so the crash shatter flings them too. Kept OUT of the head
-  // cluster so head bob doesn't drag the scarf.
-  const scarfMaterial = new THREE.MeshStandardMaterial({ color: 0xCC2222, roughness: 1.0 });
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.26, 8, 16), scarfMaterial);
-  scarf.position.set(0, 6.1, 0);
-  scarf.rotation.x = Math.PI / 2; // lie flat around the neck
-  scarf.castShadow = true;
-  group.add(scarf);
-
-  const scarfTail = new THREE.Group();
-  const tailSeg1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.7, 0.16), scarfMaterial);
-  tailSeg1.position.y = -0.35;
-  tailSeg1.castShadow = true;
-  scarfTail.add(tailSeg1);
-  const tailSeg2 = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.6, 0.14), scarfMaterial);
-  tailSeg2.position.set(0.04, -0.9, 0);
-  tailSeg2.rotation.z = -0.18;
-  tailSeg2.castShadow = true;
-  scarfTail.add(tailSeg2);
-  // Anchor at the neck-front and DRAPE FORWARD so the tail hangs in front of the middle
-  // snowball instead of being buried inside it: the middle sphere (center y=4.5, r=1.5)
-  // bulges out to z≈1.1–1.3 over the tail's vertical range, so a straight tail at z≈0.55
-  // would be occluded by the opaque body. Tilting the group forward (rotation.x ≈ -0.6)
-  // sends its local -Y axis down-and-out (+z), keeping the tail just outside the chest
-  // surface and visible in the front/chase view. Flex preserves this drape (it offsets
-  // rotation.x from the base) and only swings rotation.z in the wind.
-  scarfTail.position.set(0.3, 6.25, 0.75); // neck-front, just outside the narrow neck
-  scarfTail.rotation.x = -0.8;             // drape forward over the chest (clears the snowball)
-  group.add(scarfTail);
-  // Verified: at the resting base angle and the flex-animated grounded (+0.1) and
-  // airborne (-0.3) offsets, both tail segments stay in front of the body spheres.
+  const { scarf, scarfTail, scarfHem } = createScarf();
 
   // --- Head cluster (issue #53) ---------------------------------------------
   // Parent the head sphere AND its accessories (eyes, nose, hat) into one
@@ -332,8 +202,11 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
     leftEye, rightEye, nose,
     button1, button2, button3,
     leftArmGroup, rightArmGroup,
+    leftForearm: leftArm.forearm, rightForearm: rightArm.forearm,
+    leftMitten: leftArm.hand, rightMitten: rightArm.hand,
+    leftPole: leftArm.shaft, rightPole: rightArm.shaft,
     hatBase, hatTop,
-    scarf, scarfTail,
+    scarf, scarfTail, scarfHem,
     // Ski flex arms (issue #189): the only ski transforms the flex layer writes
     // (rotation.x bend). The ski ROOTS (leftSki/rightSki) stay off the registry so
     // pose.ts keeps sole ownership of the wedge/edge/draw transform.

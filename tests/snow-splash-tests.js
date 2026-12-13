@@ -32,7 +32,8 @@ function mockParticle(active = false) {
 }
 
 async function main() {
-  const { Snow } = await import('../src/snow.ts');
+  const { Snow, landingSpray } = await import('../src/snow.ts');
+  const { resetRunStreams } = await import('../src/run-context.ts');
   const THREE = await import('three');
   const { createSnowman } = await import('../src/snowman/model.ts');
   const { applySnowmanPose } = await import('../src/snowman/pose.ts');
@@ -55,11 +56,11 @@ async function main() {
     Snow.updateSnowSplash(splash, dt, rider, velocity, false, /** @type {any} */ (stage), burst);
     return splash.particles.filter(p => p.userData.active);
   };
-  const pose = (technique, z) => {
+  const pose = (technique, z, turnLoad = 0) => {
     const pos = { x: 0, z, y: getTerrainHeight(0, z) };
     applySnowmanPose(rider, {
       delta: 1 / 60, pos, velocity: downhill, isInAir: false, verticalVelocity: 0,
-      technique, turnLoad: 0, getTerrainHeight
+      technique, turnLoad, getTerrainHeight
     });
   };
   const spans = [];
@@ -100,6 +101,8 @@ async function main() {
     const burst = spray(0, downhill, 1);
     check(stance + ' landing fans start at both rear contacts',
       burst.length === 22 && burst.every((p, i) => nearContact(p.position, expected[i % 2], 0.34)));
+    check(stance + ' landing fans eject away from the centerline',
+      burst.every((p, i) => p.userData.xSpeed * (i % 2 === 0 ? 1 : -1) > 0));
     check('tracks and spray leave the player in place', rider.position.equals(placed));
     trails.update(0.1, rider, true);
     pose(stance, -34);
@@ -107,6 +110,21 @@ async function main() {
     check('no airborne chord on touchdown', trails.activeCount() === segments);
   }
   check('full brake leaves wider tracks than tuck', spans[1] > spans[0] + 0.9);
+
+  // Rotating only one tail must rotate just its fan. Remove the inherited
+  // rider velocity and compare throw angles with identical seeded draws.
+  const throws = () => {
+    resetRunStreams();
+    Snow.resetSnowSplash(splash);
+    return spray(0, downhill, 1).slice(0, 2).map(({ userData: p }) =>
+      Math.atan2(p.xSpeed, p.zSpeed - downhill.z * 0.2));
+  };
+  const wedge = throws();
+  rider.userData.leftSki.rotation.y = 0;
+  const straight = throws();
+  check('spray direction follows each tail independently of rider yaw',
+    Math.abs(straight[0] - wedge[0]) > 0.15 && straight[1] === wedge[1]);
+  rider.userData.leftSki.rotation.y = -rider.userData.rightSki.rotation.y;
 
   // Sample before any particles expire. A true sideways skid should spray
   // more than an aligned traverse with exactly the same world velocity.
@@ -125,9 +143,43 @@ async function main() {
   check('spray count matches at 30/60/144 Hz', [30, 144].every(hz =>
     count(hz, Math.PI / 2, 'glide') === aligned && count(hz, Math.PI, 'glide') === skid
     && count(hz, Math.PI / 2, 'snowplow') === brake));
+
+  // With no lateral slip, rolling both skis still transfers pressure. Positive
+  // turn load puts the outside ski at local +X (world -X facing downhill).
+  rider.userData.carveCharge = 1;
+  for (const turn of [1, -1]) {
+    for (let i = 0; i < 60; i++) pose('carve', -15, turn);
+    resetRunStreams();
+    Snow.resetSnowSplash(splash);
+    const fans = spray(4 / 60, downhill);
+    const outside = fans.filter(p => p.position.x * turn < 0);
+    const inside = fans.filter(p => p.position.x * turn > 0);
+    const meanKick = group => group.reduce((sum, p) => sum + Math.abs(p.userData.xSpeed), 0) / group.length;
+    check('outside ski throws a stronger fan for turn ' + turn,
+      inside.length > 0 && outside.length > 0 && meanKick(outside) > meanKick(inside) * 1.6);
+  }
+
+  // Once kicked up, integrate the same puff over equal elapsed time.
+  const coast = hz => {
+    resetRunStreams();
+    Snow.resetSnowSplash(splash);
+    const p = spray(0, downhill, 1)[0];
+    for (let i = 0; i < hz / 2; i++) {
+      Snow.updateSnowSplash(splash, 1 / hz, rider, downhill, true, /** @type {any} */ (stage));
+    }
+    return new THREE.Vector3().copy(p.position);
+  };
+  check('airborne spray travels the same distance at 30 and 144 Hz', coast(30).distanceTo(coast(144)) < 1e-8);
   trails.dispose();
 
   console.log('--- snow splash landing burst ---');
+  check('hard terrain landings kick up powder, light touches and wipeouts do not',
+    landingSpray(null, 12) > 0 && landingSpray(null, 2) === 0 && landingSpray('wipeout', 30) === 0);
+  check('plume tracks both impact and grade within the pooled budget',
+    landingSpray('clean', 7) < landingSpray('clean', 16)
+    && landingSpray('clean', 16) < landingSpray('ok', 16)
+    && landingSpray('ok', 16) < landingSpray('sketchy', 16)
+    && landingSpray('sketchy', 100) === 1 && Number.isFinite(landingSpray('ok', NaN)));
   {
     let added = 0;
     const scene = {

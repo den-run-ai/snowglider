@@ -1,6 +1,6 @@
 // @ts-check
 // Follow a grab through physics, the airborne pose, ski flex and the shoulders.
-// Measure contact between the actual twig and the flexed ski, in world space.
+// Measure contact between the actual mitten and the flexed ski, in world space.
 const assert = require('node:assert/strict');
 globalThis.window = /** @type {any} */ ({ location: { search: '' } });
 
@@ -9,11 +9,32 @@ globalThis.window = /** @type {any} */ ({ location: { search: '' } });
   const { Physics } = await import('../src/player-state.ts');
   const { getDifficultyConfig } = await import('../src/difficulty.ts');
   const { createSnowman } = await import('../src/snowman/model.ts');
+  const { POLE_LENGTH } = await import('../src/snowman/pole-pose.ts');
   const { Flex } = await import('../src/snowman-flex.ts');
   const { Expression } = await import('../src/snowman-expression.ts');
   const snowman = createSnowman(new THREE.Scene());
   const ud = snowman.userData;
-  const { leftArmGroup, rightArmGroup, leftSkiTail, rightSkiTail } = ud.parts;
+  const { torso, leftArmGroup, rightArmGroup, leftSkiTail, rightSkiTail,
+    leftMitten, rightMitten, leftPole, rightPole } = ud.parts;
+  const grips = [[leftMitten, leftPole], [rightMitten, rightPole]];
+  const where = part => part.getWorldPosition(new THREE.Vector3());
+  const palm = new THREE.Vector3(), edge = new THREE.Vector3();
+  // Only the last section of the ski counts. Compare the two rendered
+  // surfaces rather than the wrist pivot, which is inside the mitten.
+  function contactGap(mitten, tail) {
+    const glove = mitten.geometry.getAttribute('position');
+    const ski = tail.geometry.getAttribute('position');
+    let gapSq = Infinity;
+    for (let i = 0; i < ski.count; i++) {
+      if (Math.abs(ski.getZ(i) + 2.36) > 0.27) continue;
+      edge.fromBufferAttribute(ski, i).applyMatrix4(tail.matrixWorld);
+      for (let j = 0; j < glove.count; j++) {
+        palm.fromBufferAttribute(glove, j).applyMatrix4(mitten.matrixWorld);
+        gapSq = Math.min(gapSq, palm.distanceToSquared(edge));
+      }
+    }
+    return Math.sqrt(gapSq);
+  }
   const shoulders = () => [leftArmGroup, rightArmGroup].map(arm => [arm.position.clone(), arm.scale.clone()]);
   const neutral = shoulders();
   const height = (_, z) => 0.15 * z;
@@ -40,33 +61,31 @@ globalThis.window = /** @type {any} */ ({ location: { search: '' } });
       const motion = { ...result, speed: result.currentSpeed, turnRate: result.turnLoad, tookOff: tick === 0 };
       Flex.update(snowman, dt, motion);
       Expression.update(snowman, dt, motion);
+      snowman.updateMatrixWorld(true);
+      for (const [mitten, pole] of grips) {
+        const hand = where(mitten);
+        const tip = pole.localToWorld(new THREE.Vector3(0, -POLE_LENGTH, 0));
+        assert.ok(hand.distanceTo(where(pole)) < 1e-8, 'pole stays in the mitten');
+        assert.ok(Math.abs(tip.distanceTo(hand) - POLE_LENGTH) < 1e-8, 'pole length at step ' + tick);
+      }
       if (tick === 28) {
-        const leading = right ? leftArmGroup : rightArmGroup;
-        const trailing = right ? rightArmGroup : leftArmGroup;
-        assert.ok(leading.rotation.x < trailing.rotation.x - 0.3 && trailing.rotation.x < -1,
+        const leading = torso.worldToLocal(where(right ? leftMitten : rightMitten));
+        const trailing = torso.worldToLocal(where(right ? rightMitten : leftMitten));
+        assert.ok(leading.z < 0 && trailing.z < 0 && leading.y < trailing.y - 0.1,
           'both arms tuck and counterbalance the spin before the grab');
       }
+      const positive = ud.airLead === 1;
+      const mitten = positive ? leftMitten : rightMitten;
+      const tail = positive ? rightSkiTail : leftSkiTail;
       if (ud.airGrab >= 0.999) {
         sides.add(ud.airLead);
-        const positive = ud.airLead === 1;
-        const arm = positive ? leftArmGroup : rightArmGroup;
-        const tail = positive ? rightSkiTail : leftSkiTail;
-        const twig = arm.children[0];
-        assert.ok(twig instanceof THREE.Mesh && twig.geometry instanceof THREE.TubeGeometry);
-        const tip = twig.localToWorld(twig.geometry.parameters.path.getPoint(1));
-        const vertices = tail.geometry.getAttribute('position');
-        tail.updateWorldMatrix(true, false);
-        let gap = Infinity;
-        const p = new THREE.Vector3();
-        for (let i = 0; i < vertices.count; i++) {
-          p.fromBufferAttribute(vertices, i).applyMatrix4(tail.matrixWorld);
-          gap = Math.min(gap, p.distanceTo(tip));
-        }
-        assert.ok(gap < 0.08, 'branch misses the lifted ski by ' + gap + ' at step ' + tick);
+        const gap = contactGap(mitten, tail);
+        assert.ok(gap < 0.08, 'mitten misses the lifted tail by ' + gap + ' at step ' + tick);
         contacts++;
       }
       if (contacts && result.isInAir && !ud.airGrab) {
         assert.deepEqual(shoulders(), neutral, 'release before touchdown');
+        assert.ok(contactGap(mitten, tail) > 0.3, 'mitten clears the tail before touchdown');
         released = true;
       }
       if (result.justLanded) {
