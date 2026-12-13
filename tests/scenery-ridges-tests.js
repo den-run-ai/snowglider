@@ -18,10 +18,13 @@ async function main() {
   const THREE = await import('three');
   const { buildDistantRidges } = await import('../src/scenery/distant-ridges.ts');
   const { makeSceneryRng } = await import('../src/scenery/scenery-rng.ts');
-  const { DEFAULT_SCENERY_BUDGET } = await import('../src/scenery/scenery-budget.ts');
+  const { DEFAULT_SCENERY_BUDGET, scenerySeedFor } = await import('../src/scenery/scenery-budget.ts');
 
   testStructure(THREE, buildDistantRidges, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testDeterminism(buildDistantRidges, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
+  for (const tier of /** @type {const} */ (['bunny', 'blue', 'black', 'expert'])) {
+    testRelief(buildDistantRidges, makeSceneryRng(scenerySeedFor(tier)), DEFAULT_SCENERY_BUDGET, tier);
+  }
   testMaterials(THREE, buildDistantRidges, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testSnowCaps(THREE, buildDistantRidges, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testStreamNeutrality(buildDistantRidges, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
@@ -49,27 +52,44 @@ function testStructure(THREE, buildDistantRidges, makeSceneryRng, budget) {
   const allPos = positionsOf(group).flat();
   check('all vertex coordinates finite (no NaN/Infinity)', allPos.every((v) => Number.isFinite(v)));
 
-  // Rings must close seamlessly: the first and last angular columns share the same x/z. The
-  // geometry is column-major with `rowsPerCol` vertices per column (userData hints), so the
-  // last column's first vertex is at index (cols-1)*rowsPerCol.
-  const first = meshes[0].geometry.getAttribute('position');
-  const cols = meshes[0].userData.cols;
-  const rowsPerCol = meshes[0].userData.rowsPerCol;
-  const lastColStart = (cols - 1) * rowsPerCol;
-  const closed =
-    Math.abs(first.getX(0) - first.getX(lastColStart)) < 1e-3 &&
-    Math.abs(first.getZ(0) - first.getZ(lastColStart)) < 1e-3;
-  check('ring closes seamlessly (first column == last column)', closed);
-  check('geometry has vertical subdivisions (rows per column > 2)', rowsPerCol > 2);
+  check('every ridge has vertical subdivisions', meshes.every(m => m.userData.rowsPerCol > 2));
+  const triangles = meshes.reduce((sum, m) => sum + m.geometry.index.count / 3, 0);
+  check('five-layer stack stays within 16k triangles', triangles <= 16000);
+}
 
-  // Farther layers sit at larger radius (receding stack).
-  const radiusOf = (m) => {
+function testRelief(buildDistantRidges, rng, budget, tier) {
+  console.log(`--- buildDistantRidges: ${tier} relief ---`);
+  let draws = 0;
+  const meshes = ridgeMeshes(buildDistantRidges(() => { draws++; return rng(); }, budget));
+  check('preserves placement stream for valley, trees, cliffs and props', draws === meshes.length * 17);
+
+  // Check the whole seam, including the baked shading at every elevation.
+  check('all rings close in both position and colour', meshes.every((m) => {
+    const stride = m.userData.rowsPerCol * 3;
+    return ['position', 'color'].every(name => {
+      const data = m.geometry.getAttribute(name).array;
+      return data.slice(0, stride).every((v, i) => v === data[data.length - stride + i]);
+    });
+  }));
+
+  let previousRadius = 400;
+  check('all layers stay distant and do not cross', meshes.every((m) => {
     const p = m.geometry.getAttribute('position');
-    return Math.hypot(p.getX(0), p.getZ(0));
-  };
-  const radii = meshes.map(radiusOf);
-  check('radii strictly increase outward', radii.every((r, i) => i === 0 || r > radii[i - 1]));
-  check('nearest ring is a distant backdrop (radius > 400)', radii[0] > 400);
+    const radii = Array.from({ length: p.count }, (_, i) => Math.hypot(p.getX(i), p.getZ(i)));
+    const clear = Math.min(...radii) > previousRadius;
+    previousRadius = Math.max(...radii);
+    return clear;
+  }));
+
+  // A constant-radius cylinder or a pure base-to-summit gradient fails here.
+  const near = meshes[0];
+  const { cols, rowsPerCol } = near.userData;
+  const p = near.geometry.getAttribute('position'), c = near.geometry.getAttribute('color');
+  const flank = Array.from({ length: cols }, (_, j) => j * rowsPerCol + rowsPerCol - 3);
+  const depth = flank.map(i => Math.hypot(p.getX(i), p.getZ(i)));
+  const light = flank.map(i => c.getY(i));
+  check('near ridge has projecting spurs and recessed gullies', Math.max(...depth) - Math.min(...depth) > 12);
+  check('snow reaches down between exposed ribs', Math.min(...light) < 0.55 && Math.max(...light) > 0.8);
 }
 
 function testDeterminism(buildDistantRidges, makeSceneryRng, budget) {

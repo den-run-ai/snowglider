@@ -2,10 +2,8 @@
 // scenery-cliffs-tests.js — headless coverage for the flank cliff outcrops
 // (src/scenery/cliff-bands.ts, issue #320 PR 5).
 //
-// Pins the PR-5 invariants: one InstancedMesh of a craggy snow-capped rock, every instance
-// OUTSIDE the corridor (the collision-neutral property — cliffs must never sit in the play
-// area), grounded on the terrain via a read-only sampler, a snow-cap vertex gradient,
-// lit-but-shadowless fog material, seeded determinism, and ZERO global Math.random.
+// Pin both continuous ridges, including their exposed face normals,
+// terrain contact, draw budget and independence from later scenery.
 //
 // Run via the ts-resolve loader:
 //   node --import ./tests/loaders/register-ts-resolve.mjs tests/scenery-cliffs-tests.js
@@ -20,11 +18,12 @@ async function main() {
   const { makeSceneryRng } = await import('../src/scenery/scenery-rng.ts');
   const { DEFAULT_SCENERY_BUDGET } = await import('../src/scenery/scenery-budget.ts');
 
+  const { getTerrainHeight } = await import('../src/mountains/terrain.ts');
   const flat = (_x, _z) => 5;
   const ctx = { terrain: null, getTerrainHeight: flat, courseLine: null, difficulty: 'blue', seed: 1 };
 
   testStructure(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
-  testOutsideCorridor(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
+  testFootprints(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, { ...ctx, getTerrainHeight });
   testGrounded(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testSnowCap(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testMaterial(THREE, buildCliffBands, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
@@ -46,26 +45,48 @@ function testStructure(THREE, build, makeSceneryRng, budget, ctx) {
   const g = build(makeSceneryRng(4), budget, ctx);
   check('returns a Group named "cliff-bands"', g.isGroup === true && g.name === 'cliff-bands');
   const cliffs = cliffMesh(THREE, g);
-  check('one InstancedMesh of outcrops', !!cliffs && cliffs.isInstancedMesh === true);
-  check('outcrop count in the expected range (10..28)', cliffs.count >= 10 && cliffs.count <= 28);
+  check('one InstancedMesh for both ridges', g.children.length === 1 && cliffs.isInstancedMesh && cliffs.count === 2);
+  const triangles = (props) => {
+    const mesh = cliffMesh(THREE, build(makeSceneryRng(4), { ...budget, props }, ctx));
+    return mesh.count * mesh.geometry.getAttribute('position').count / 3;
+  };
+  check('crest detail scales with budget and is capped below ten thousand triangles',
+    triangles(0) < triangles(budget.props) && triangles(100) < 10000);
   const m = new THREE.Matrix4();
   let finite = true;
   for (let i = 0; i < cliffs.count; i++) { cliffs.getMatrixAt(i, m); if (m.elements.some((v) => !Number.isFinite(v))) finite = false; }
   check('all instance matrices finite', finite);
 }
 
-function testOutsideCorridor(THREE, build, makeSceneryRng, budget, ctx) {
-  console.log('--- buildCliffBands: every outcrop outside the corridor ---');
-  const cliffs = cliffMesh(THREE, build(makeSceneryRng(4), budget, ctx));
+function testFootprints(THREE, build, makeSceneryRng, budget, ctx) {
+  console.log('--- buildCliffBands: full ridge extents and grounding ---');
   const m = new THREE.Matrix4(), p = new THREE.Vector3();
-  let allOutside = true, allOnTerrain = true;
-  for (let i = 0; i < cliffs.count; i++) {
-    cliffs.getMatrixAt(i, m); p.setFromMatrixPosition(m);
-    if (Math.abs(p.x) < 118) allOutside = false;                 // well clear of the play corridor
-    if (Math.abs(p.x) > 150 || p.z < -200 || p.z > 200) allOnTerrain = false;
+  let grounded = true, inside = true, continuous = true;
+  for (const seed of [4, 15, 16, 80]) {
+    const cliffs = cliffMesh(THREE, build(makeSceneryRng(seed), budget, ctx));
+    const pos = cliffs.geometry.getAttribute('position');
+    cliffs.geometry.computeBoundingBox();
+    const foot = cliffs.geometry.boundingBox.min.y;
+    const sides = new Set();
+    for (let i = 0; i < cliffs.count; i++) {
+      cliffs.getMatrixAt(i, m);
+      const side = Math.sign(m.elements[12]);
+      sides.add(side);
+      const spans = new Set();
+      for (let j = 0; j < pos.count; j++) {
+        p.fromBufferAttribute(pos, j).applyMatrix4(m);
+        if (!(p.x * side >= 122 && p.x * side <= 150 && p.z >= -200 && p.z <= 200)) inside = false;
+        const y = p.y - ctx.getTerrainHeight(p.x, p.z);
+        if (pos.getY(j) === foot && !(y < 0)) grounded = false;
+        if (y > 5) spans.add(Math.floor(p.z / 10));
+      }
+      for (let bin = -17; bin < 3; bin++) if (!spans.has(bin)) continuous = false;
+    }
+    if (sides.size !== 2) inside = false;
   }
-  check('every outcrop is clear of the corridor (|x| >= 118)', allOutside);
-  check('every outcrop is on the rendered terrain', allOnTerrain);
+  check('every vertex on both sides is on rendered terrain, outside the ski boundary', inside);
+  check('the entire skirt is buried under the actual mountain', grounded);
+  check('connected relief extends along both flanks of the run', continuous);
 }
 
 function testGrounded(THREE, build, makeSceneryRng, budget) {
@@ -83,8 +104,21 @@ function testSnowCap(THREE, build, makeSceneryRng, budget, ctx) {
   const col = cliffs.geometry.getAttribute('color');
   check('outcrop geometry carries a per-vertex colour attribute', !!col && col.count === cliffs.geometry.getAttribute('position').count);
   const lum = (i) => 0.2126 * col.getX(i) + 0.7152 * col.getY(i) + 0.0722 * col.getZ(i);
-  let maxL = 0, minL = 1;
-  for (let i = 0; i < col.count; i++) { const l = lum(i); if (l > maxL) maxL = l; if (l < minL) minL = l; }
+  const pos = cliffs.geometry.getAttribute('position');
+  const normals = cliffs.geometry.getAttribute('normal');
+  let maxL = 0, minL = 1, snowyLedges = 0, bareWalls = 0, snowyWalls = 0;
+  for (let i = 0; i < col.count; i++) {
+    const l = lum(i);
+    maxL = Math.max(maxL, l);
+    minL = Math.min(minL, l);
+    if (pos.getY(i) > 5 && pos.getY(i) < 15 && normals.getY(i) > 0.7 && l > 0.85) snowyLedges++;
+    if (pos.getY(i) > 20 && normals.getY(i) < 0.2) {
+      if (l > 0.85) snowyWalls++;
+      else bareWalls++;
+    }
+  }
+  check('snow collects on intermediate ledges', snowyLedges > 30);
+  check('steep faces remain exposed even high on the cliff', bareWalls > 30 && snowyWalls === 0);
   check('has a bright snow cap (max luminance high)', maxL > 0.85);
   check('has darker rock (a real gradient, not flat)', maxL - minL > 0.15);
 }
@@ -119,7 +153,10 @@ function testStreamNeutrality(build, makeSceneryRng, budget, ctx) {
   let calls = 0;
   Math.random = () => { calls++; return savedRandom(); };
   try {
-    build(makeSceneryRng(88), budget, ctx);
+    const stream = makeSceneryRng(88), previous = makeSceneryRng(88);
+    build(stream, budget, ctx);
+    for (let i = 0; i < 7 * budget.props + 6; i++) previous();
+    check('prop and ambient layers keep their existing RNG sequence', stream() === previous());
     check('builds the outcrop mesh + crag geometry without consuming global Math.random', calls === 0);
   } finally {
     Math.random = savedRandom;
