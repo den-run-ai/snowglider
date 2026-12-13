@@ -25,6 +25,7 @@ async function main() {
   const ctx = { terrain: null, getTerrainHeight: flat, courseLine: null, difficulty: 'blue', seed: 1 };
 
   testStructure(THREE, buildForestBelts, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
+  testCanopy(buildForestBelts, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testOutsideLane(THREE, buildForestBelts, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testGrounded(THREE, buildForestBelts, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testMaterials(THREE, buildForestBelts, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
@@ -63,6 +64,29 @@ function testStructure(THREE, build, makeSceneryRng, budget, ctx) {
     before.every((v, i) => i % 16 === 4 || v === moving[i]));
   g.bend(1, 0, 0);
   check('calm restores every belt transform', before.every((v, i) => v === moving[i]));
+}
+
+function testCanopy(build, makeSceneryRng, budget, ctx) {
+  console.log('--- buildForestBelts: snow-laden boughs ---');
+  const rng = makeSceneryRng(4);
+  let draws = 0;
+  const group = build(() => { draws++; return rng(); }, budget, ctx);
+  const foliage = group.getObjectByName('forest-belt-foliage');
+  const { index, attributes: { position, normal, color } } = foliage.geometry;
+  check('preserves the placement stream for later scenery', draws === foliage.count * 6);
+  check('crown stays within 64 triangles and shares the lit vertex-colour shader',
+    index.count <= 64 * 3 && foliage.material.vertexColors && !foliage.material.flatShading &&
+    !foliage.material.map && !foliage.instanceColor);
+  const vertices = Array.from({ length: position.count }, (_, i) => i);
+  check('finite positions, normals and colours', [position, normal, color].every(a =>
+    a.count === position.count && a.array.every(Number.isFinite)));
+  const tips = vertices.filter(i => position.getY(i) < 1.4 && Math.hypot(position.getX(i), position.getZ(i)) > 1);
+  const heights = tips.map(i => position.getY(i));
+  check('outer boughs droop unevenly below the trunk top', Math.max(...heights) - Math.min(...heights) > 0.2);
+  check('snow reaches lower shoulders while undersides stay dark',
+    vertices.some(i => position.getY(i) < 3 && normal.getY(i) > 0 && color.getX(i) > 0.4) &&
+    vertices.some(i => normal.getY(i) < 0) &&
+    vertices.every(i => normal.getY(i) >= 0 || color.getX(i) < 0.2));
 }
 
 function testOutsideLane(THREE, build, makeSceneryRng, budget, ctx) {

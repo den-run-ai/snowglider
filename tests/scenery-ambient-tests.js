@@ -57,6 +57,12 @@ function testStructure(THREE, build, makeSceneryRng, budget) {
   check('group named "ambient-life"', sys.group.name === 'ambient-life');
   const im = instanced(THREE, sys.group);
   check('three InstancedMeshes: clouds, birds, spindrift', !!im['ambient-clouds'] && !!im['ambient-birds'] && !!im['ambient-spindrift']);
+  const cloud = im['ambient-clouds'];
+  check('cloud and powder use matching normal attributes for shader sharing',
+    cloud.geometry.hasAttribute('normal') && im['ambient-spindrift'].geometry.hasAttribute('normal'));
+  check('cloud lobes stay translucent, texture-free and bounded to 280 triangles per instance',
+    cloud.material.opacity < 0.1 && cloud.material.transparent && !cloud.material.depthWrite &&
+    !cloud.material.map && cloud.geometry.getAttribute('position').count <= 840);
   // Geometry stays tiny (one per layer) — the same perf discipline as the other layers.
   const geos = new Set();
   sys.group.traverse((o) => { if (o.isMesh) geos.add(o.geometry); });

@@ -47,10 +47,34 @@ const NEAR_HALF_Z = NEAR_ROWS * CELL_SIZE / 2;
 const NEAR_AHEAD = 10; // downhill is -z
 const WIND_REFERENCE = WIND_REFERENCE_SPEED;
 
+/** Several thin, offset lobes make one wind-swept cloud. Their overlapping
+ * translucent faces build up opacity at the core and leave soft trailing
+ * edges. The instanced draw still shares the powder's untextured program. */
+function cloudGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const puff = new THREE.IcosahedronGeometry(1, 0);
+  const v = puff.getAttribute('position');
+  for (let i = 0; i < 14; i++) {
+    const t = i / 13;
+    const scale = 0.24 + 0.38 * Math.sin(t * Math.PI);
+    const x = 2.7 * (t - 0.5), y = 0.24 * Math.sin(16 * t), z = 0.3 * Math.cos(9 * t);
+    for (let j = 0; j < v.count; j++) {
+      positions.push(x + 1.8 * scale * v.getX(j), y + scale * v.getY(j), z + scale * v.getZ(j));
+    }
+  }
+  puff.dispose();
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  // Three includes the normal attribute in its program key even for Basic.
+  // Match the powder geometry so the transparent draws share a shader.
+  geo.computeVertexNormals();
+  return geo;
+}
+
 /** A shallow double-wing "bird" silhouette, made DOUBLE-FACED in the geometry (front + reversed
  *  winding) so it reads from any angle WITHOUT `side: DoubleSide` — which would set the
  *  DOUBLE_SIDED shader define and compile a distinct program (perf-budget: keep all ambient
- *  materials FrontSide so they share ONE instanced-basic-fog program). Origin at its body. */
+ *  materials FrontSide to avoid an extra instanced-basic-fog variant). Origin at its body. */
 function birdGeometry(): THREE.BufferGeometry {
   const positions = [
     0, 0, 0.10,   // 0 front body
@@ -175,18 +199,11 @@ export function buildAmbientLife(
   const built = withPrivateThreeRandom(() => {
     const group = new THREE.Group();
     group.name = 'ambient-life';
-    // All three materials are unlit MeshBasicMaterial + fog + FrontSide, so they share ONE
-    // instanced-basic-fog shader program (the same one the valley forest patches already use).
-    // Colour is a uniform and `transparent`/`depthWrite` are render state — NONE add a program;
-    // only `side: DoubleSide` would (DOUBLE_SIDED define), which is why the flat bird/wisp
-    // geometries are double-faced instead. Keeps the layer within the tight perf-budget.
+    // Keep the transparent clouds and spindrift on one program. Bird and
+    // wisp faces are wound both ways to avoid a DoubleSide variant.
     const clouds = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(1, 1),
-      // Soft, translucent puffs. transparent + depthWrite:false so the low-poly icosahedra
-      // read as hazy cloud volume rather than hard opaque pale discs floating in the sky
-      // (which is how the fully-opaque version looked when the camera zoomed far out). This
-      // is RENDER STATE only — not a shader-program define — so it stays program-neutral.
-      new THREE.MeshBasicMaterial({ color: 0xf4f8fd, fog: true, transparent: true, opacity: 0.6, depthWrite: false }),
+      cloudGeometry(),
+      new THREE.MeshBasicMaterial({ color: 0xf4f8fd, fog: true, transparent: true, opacity: 0.078, depthWrite: false }),
       cloudCount,
     );
     clouds.name = 'ambient-clouds';
@@ -237,7 +254,8 @@ export function buildAmbientLife(
       const cx = wrap((cloud.x[i] as number) + 0.42 * windDriftX, 460);
       const cz = wrap((cloud.z[i] as number) + 0.42 * windDriftZ, 460);
       p.set(cx, cloud.y[i] as number, cz);
-      q.identity();
+      e.set(0, 0.37 * Math.sin(cloud.phase[i]!), 0);
+      q.setFromEuler(e);
       s.set(cloud.sx[i] as number, cloud.sy[i] as number, cloud.sz[i] as number);
       m.compose(p, q, s);
       clouds.setMatrixAt(i, m);

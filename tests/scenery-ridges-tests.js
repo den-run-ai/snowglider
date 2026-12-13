@@ -27,6 +27,8 @@ async function main() {
   }
   testMaterials(THREE, buildDistantRidges, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testSnowCaps(THREE, buildDistantRidges, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
+  const { Sky } = await import('../src/sky.ts');
+  testEvening(THREE, Sky, buildDistantRidges(makeSceneryRng(21), DEFAULT_SCENERY_BUDGET));
   testStreamNeutrality(buildDistantRidges, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
 
   console.log(`\nSCENERY-RIDGES TOTAL: ${pass} passed, ${fail} failed`);
@@ -71,6 +73,36 @@ function testRelief(buildDistantRidges, rng, budget, tier) {
       return data.slice(0, stride).every((v, i) => v === data[data.length - stride + i]);
     });
   }));
+
+  check('the rock pattern wraps exactly once at the panorama seam', meshes.every(m => {
+    const v = m.geometry.getAttribute('relief');
+    const end = v.count - m.userData.rowsPerCol;
+    for (let i = 0; i < m.userData.rowsPerCol; i++) {
+      if (Math.abs(v.getX(end + i) - v.getX(i) - 256) > 0.0001 ||
+        v.getY(end + i) !== v.getY(i) || v.getZ(end + i) !== v.getZ(i) ||
+        v.getW(end + i) !== v.getW(i)) return false;
+    }
+    return true;
+  }));
+
+  // Look down the fall line from the start and from near the last gate.
+  // The low hem of the aurora is around 12 degrees above the horizon.
+  for (const [y, z] of [[20, 0], [-15, -170]]) {
+    let pass = -90, left = -90, right = -90;
+    for (const m of meshes) {
+      const p = m.geometry.getAttribute('position'), step = m.userData.rowsPerCol;
+      for (let i = step - 1; i < p.count; i += step) {
+        const x = p.getX(i), depth = z - p.getZ(i);
+        const az = Math.atan2(x, depth) * 180 / Math.PI;
+        const elevation = Math.atan2(p.getY(i) - y, Math.hypot(x, depth)) * 180 / Math.PI;
+        if (Math.abs(az) < 6) pass = Math.max(pass, elevation);
+        if (az >= -44 && az <= -14) left = Math.max(left, elevation);
+        if (az >= 14 && az <= 44) right = Math.max(right, elevation);
+      }
+    }
+    check(`at z=${z} the pass leaves sky between two higher summits`,
+      pass > 0 && pass < 11 && Math.min(left, right) > pass + 6);
+  }
 
   let previousRadius = 400;
   check('all layers stay distant and do not cross', meshes.every((m) => {
@@ -144,6 +176,25 @@ function testSnowCaps(THREE, buildDistantRidges, makeSceneryRng, budget) {
   const topLum = lum(tallCol * rowsPerCol + (rowsPerCol - 1));
   const baseLum = lum(tallCol * rowsPerCol);
   check('tallest peak is snow-capped (top brighter than base)', topLum > baseLum + 0.1);
+}
+
+function testEvening(THREE, Sky, group) {
+  const meshes = ridgeMeshes(group);
+  const mat = meshes[0].material;
+  check('all ridges share a single material', meshes.every(m => m.material === mat));
+  const shader = { ...THREE.ShaderLib.basic, uniforms: {} };
+  mat.onBeforeCompile(shader);
+  check('relief and dusk are connected to the installed Three shader',
+    shader.vertexShader.includes('vRelief = relief') && shader.fragmentShader.includes('crag(chute)') &&
+    shader.fragmentShader.includes('float veil') && !!shader.uniforms.evening);
+  const sun = new THREE.DirectionalLight();
+  sun.position.set(50, 100, 50);
+  Sky.applyAtmosphericSky(new THREE.Scene(), sun, { holdAurora: true, reducedMotion: true });
+  mat.onBeforeRender();
+  check('held evening works before a single animation frame', shader.uniforms.evening.value === 1);
+  Sky.teardown();
+  mat.onBeforeRender();
+  check('the previous scene cannot tint the next panorama', shader.uniforms.evening.value === 0);
 }
 
 function testStreamNeutrality(buildDistantRidges, makeSceneryRng, budget) {

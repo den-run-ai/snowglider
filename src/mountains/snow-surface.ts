@@ -327,7 +327,21 @@ export function applySnowVertexColors(
       const slopeMag = Math.sqrt(Math.max(0, 1 - ny * ny)) / Math.max(ny, 1e-3);
       const steep = Math.min(1, Math.max(0, (slopeMag - SLOPE_MODERATE) / (SLOPE_STEEP - SLOPE_MODERATE)));
       occ *= 0.7 + 0.6 * steep;
-      const occAmt = Math.min(1, occ) * CAVITY_MAX_AMT;
+      // A broad depression can be locally flat. Sample across eight metres
+      // of the live 2 m grid as well. Keep the pairs symmetric so a straight
+      // incline (including the boundary of the mesh) casts no false shadow.
+      const reach = Math.min(4, c, cols - 1 - c, row, rows - 1 - row);
+      let basin = 0;
+      if (reach > 1) {
+        const dx = reach * 3, dz = dx * cols, center = 3 * i + 1;
+        const across = positions[center - dx]! + positions[center + dx]! - 2 * yC;
+        const along = positions[center - dz]! + positions[center + dz]! - 2 * yC;
+        // A snow gully is sheltered across the channel even on a convex roll.
+        const shelter = Math.max(0, across, along) / reach;
+        basin = THREE.MathUtils.smoothstep(shelter, 0.03, 0.85);
+      }
+      // Keep the deeper blue in recessed snow and leave exposed crests white.
+      const occAmt = Math.min(1, occ) * CAVITY_MAX_AMT + basin * 0.48;
       r += (CAVITY_COLOR.r - r) * occAmt;
       g += (CAVITY_COLOR.g - g) * occAmt;
       b += (CAVITY_COLOR.b - b) * occAmt;

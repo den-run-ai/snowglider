@@ -30,6 +30,8 @@ async function main() {
   testMaterials(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testDeterminism(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testGrounding(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
+  const { Sky } = await import('../src/sky.ts');
+  testLighting(THREE, Sky, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
   testStreamNeutrality(buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
 
   console.log(`\nSCENERY-VALLEY TOTAL: ${pass} passed, ${fail} failed`);
@@ -133,7 +135,7 @@ function testDeterminism(THREE, build, makeSceneryRng, budget, ctx) {
 // Grounding (Codex review on #323): the valley is past the rendered terrain mesh, so props
 // must sit on the valley's OWN rendered snowfield floor — not on analytic getTerrainHeight()
 // samples that would float them above the only visible floor. Assert the floor exists and
-// every prop is grounded to it (lodge bases at the lake/floor level, floor just below the ice).
+// every prop is grounded to it (lodge bases at floor level, floor just below the ice).
 function testGrounding(THREE, build, makeSceneryRng, budget) {
   console.log('--- buildValleyBackdrop: props grounded on a rendered valley floor ---');
   const g = build(makeSceneryRng(3), budget);
@@ -148,18 +150,71 @@ function testGrounding(THREE, build, makeSceneryRng, budget) {
   const floorY = floor.geometry.getAttribute('position').getY(0);
   check('the rendered floor sits just below the lake (no coplanar z-fight)', floorY < lakeY && (lakeY - floorY) < 3);
 
-  // Every lodge is grounded to the basin floor (base at lakeY), not raised above it.
+  // Every lodge and tree base sits on the actual snowfield, not the higher ice plane.
   const wp = new THREE.Vector3();
   let allGrounded = true;
   g.traverse((o) => {
-    if (o.name === 'lodge') { o.getWorldPosition(wp); if (Math.abs(wp.y - lakeY) > 1e-3) allGrounded = false; }
+    if (o.name !== 'lodge') return;
+    const box = new THREE.Box3().setFromObject(o);
+    if (Math.abs(box.min.y - floorY) > 1e-3) allGrounded = false;
   });
   check('every lodge base is grounded to the valley floor (not floating)', allGrounded);
+  const trees = g.getObjectByName('valley-forest-patches');
+  const matrix = new THREE.Matrix4();
+  trees.geometry.computeBoundingBox();
+  check('every pine starts at floor level', Array.from({ length: trees.count }, (_, i) => {
+    trees.getMatrixAt(i, matrix);
+    return Math.abs(wp.setFromMatrixPosition(matrix).y - floorY) < 1e-3 && trees.geometry.boundingBox.min.y === 0;
+  }).every(Boolean));
 
   // The valley composes without any terrain sampler at all — it is self-grounded.
   let threw = false;
   try { build(makeSceneryRng(3), budget); } catch { threw = true; }
   check('builds with no terrain context (self-grounded, samples no terrain)', !threw);
+}
+
+function testLighting(THREE, Sky, build, makeSceneryRng, budget) {
+  console.log('--- buildValleyBackdrop: windows visible from the course, day and evening ---');
+  const rng = makeSceneryRng(29);
+  let draws = 0;
+  const g = build(() => { draws++; return rng(); }, budget);
+  const meshes = collectMeshes(THREE, g);
+  const windows = meshes.filter(m => m.name === 'windows');
+  const patches = g.getObjectByName('valley-forest-patches');
+  check('preserves the RNG sequence used by cliffs and props', draws === 45 + 48 + 5 * patches.count + 6 * windows.length);
+  check('one material per surface, ice, glass and forest, no extra draws',
+    windows.length === 6 && meshes.length === 15 && new Set(meshes.map(m => m.material)).size === 4);
+  const triangles = meshes.reduce((sum, m) => sum + m.geometry.index.count / 3 * (m.isInstancedMesh ? m.count : 1), 0);
+  check('all six chalets, lake, floor and 80 firs stay under 6k triangles', triangles <= 6000);
+  const glass = windows[0].material;
+  const lake = g.getObjectByName('frozen-lake');
+  const noon = glass.color.clone(), ice = lake.material.color.clone();
+  const sun = new THREE.DirectionalLight();
+  sun.position.set(50, 100, 50);
+  Sky.applyAtmosphericSky(new THREE.Scene(), sun);
+  Sky.update(Sky.CYCLE_DURATION_S / 2);
+  glass.onBeforeRender();
+  check('dusk warms the windows and cools the ice', glass.color.r > glass.color.b &&
+    glass.color.r > noon.r && lake.material.color.r < ice.r && lake.material.color.b > lake.material.color.r);
+  Sky.update(Sky.CYCLE_DURATION_S / 2);
+  lake.material.onBeforeRender();
+  check('midday restores the exact palette', glass.color.equals(noon) && lake.material.color.equals(ice));
+  Sky.applyAtmosphericSky(new THREE.Scene(), sun, { holdAurora: true, reducedMotion: true });
+  patches.material.onBeforeRender();
+  check('frozen evening lights the village without a game tick', glass.color.r > noon.r);
+  Sky.teardown();
+
+  // A previous shore arc put two cabins behind the first ridge. Keep each
+  // inside its foot; from the course no grove or roof should mask the lit facade.
+  g.updateMatrixWorld(true);
+  const camera = new THREE.Vector3(0, -10, -170);
+  check('every chalet faces the course inside the mountain ring', windows.every(mesh => {
+    const p = mesh.geometry.getAttribute('position');
+    const centre = new THREE.Vector3().fromBufferAttribute(p, 0).lerp(new THREE.Vector3().fromBufferAttribute(p, 2), 0.5);
+    const target = mesh.localToWorld(centre);
+    const ray = new THREE.Raycaster(camera, target.clone().sub(camera).normalize());
+    return Math.hypot(target.x, target.z) < 450 && ray.intersectObject(g, true)[0]?.object === mesh;
+  }));
 }
 
 function testStreamNeutrality(build, makeSceneryRng, budget, ctx) {

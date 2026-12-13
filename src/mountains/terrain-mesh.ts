@@ -23,6 +23,7 @@ import { addRocks, type RockPosition } from './rocks.js';
 import { applyBankRock } from './bank-rock.js';
 import { addContactShadows } from './contact-shadows.js';
 import { getTerrainHeight as sampleTerrainHeight } from './terrain.js';
+import { Sky } from '../sky.js';
 import { withGameplayStream } from '../run-context.js';
 
 // Create Terrain (Natural Mountain).
@@ -98,6 +99,12 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
     vertexColors: true
   });
 
+  // Cool the ground toward the valley palette as the aurora appears.
+  // Keep the light rig unchanged so the rider and gates retain contrast.
+  material.onBeforeRender = () => {
+    const dusk = Sky.getAuroraStrength();
+    material.color.setRGB(1 - 0.16 * dusk, 1 - 0.028 * dusk, 1 + 0.10 * dusk);
+  };
   if (banked) applyBankRock(geometry, material);
   const terrain = new THREE.Mesh(geometry, material);
   terrain.receiveShadow = true;

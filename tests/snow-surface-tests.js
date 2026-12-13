@@ -75,6 +75,26 @@ async function main() {
   check('mismatched grid dims disable the cavity term (back-compat)',
     Math.abs(sum3(badGrid, H2) - sum3(noGrid, H2)) < 1e-6);
 
+  // Same local heights and normals. Only the distant shoulders differ.
+  function channel(shoulder) {
+    const geo = new THREE.PlaneGeometry(24, 24, 12, 12);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const rise = Math.max(0, Math.abs(pos.getX(i)) - 4);
+      pos.setY(i, pos.getZ(i) * 0.5 + shoulder * rise);
+    }
+    geo.computeVertexNormals();
+    const before = pos.array.slice();
+    applySnowVertexColors(geo, 13, 13);
+    check('broad shelter never displaces the downhill plane', before.every((v, i) => v === pos.array[i]));
+    return geo.attributes.color.array.slice(3 * 84, 3 * 85);
+  }
+  const open = channel(0), sheltered = channel(0.5), exposed = channel(-0.5);
+  check('a locally flat chute takes cooler fill from its raised sides',
+    open[0] - sheltered[0] > 0.06 && open[2] - sheltered[2] < open[0] - sheltered[0]);
+  check('a convex shoulder stays as bright as a uniform slope', exposed.every((v, i) => v === open[i]));
+
   console.log('\n--- slope-tiers: single source ---');
   check('SLOPE_MODERATE / SLOPE_STEEP are the documented edges', SLOPE_MODERATE === 0.32 && SLOPE_STEEP === 0.58);
   check('moderate edge is below the steep edge', SLOPE_MODERATE < SLOPE_STEEP);
