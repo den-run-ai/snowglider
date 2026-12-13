@@ -1,31 +1,21 @@
-// share.ts - Lightweight social sharing for the finish result screen.
+// share.ts - Lightweight social sharing for the run recap.
 //
-// Lets a player share a completed run without sign-in, a backend endpoint, or a
+// Lets a player share a run without sign-in, a backend endpoint, or a
 // per-platform SDK. The course result panel wires a single "Share Result" button
 // to shareResult(); see the "Social sharing" entry in docs/CHANGELOG.md.
 //
 // Two pieces, kept deliberately small and side-effect-light:
 //   - buildResultShareData(time, isNewBest): deterministic share copy (no DOM /
-//     network), with the public URL cleaned of local-only query params so a
+//     network), with the public URL rebuilt from the run so a
 //     shared link is always a stable public page.
 //   - shareResult(data): native Web Share API when available, otherwise a
 //     clipboard fallback; best-effort Analytics, and it never rejects.
 
 import type { Difficulty } from './difficulty.js';
 import { buildDailyChallengeUrl, isValidDailyTargetMs, type DailyChallenge } from './daily-challenge.js';
+import { buildSharedRunUrl, PUBLIC_URL } from './shared-run.js';
 
-/** Canonical public page, used when the current URL is local/dev/unparseable. */
-const PUBLIC_URL = 'https://snowglider.ai/';
-
-/** Title handed to the Web Share API (platforms may or may not surface it). */
 const SHARE_TITLE = 'SnowGlider';
-
-/** Query params that only make sense on a dev/test page; never leak them. */
-const LOCAL_ONLY_PARAMS = [
-  'test', 'seed', 'play', 'gallery', 'debug', 'debugTouchZones',
-  'hideTouchControls', 'quality', 'snowdepth', 'eztrees', 'classictrees',
-  'intro', 'sw', 'no-sw',
-];
 
 /** The completed run's context, captured before a player changes levels. */
 export interface ResultShareContext {
@@ -33,6 +23,9 @@ export interface ResultShareContext {
   airScore?: number;
   /** Custom mountains are shareable, but are never advertised as ranked bests. */
   practice?: boolean;
+  /** Explicitly supplied by the active practice world only (never a raw URL). */
+  practiceSeed?: number;
+  crashed?: boolean;
   /** Only a completed, timing-intact daily run may include a target time. */
   dailyChallenge?: DailyChallenge;
   dailyEligible?: boolean;
@@ -64,41 +57,6 @@ export interface ResultShareData {
 /** What {@link shareResult} ended up doing, for callers that want feedback. */
 export type ShareOutcome = 'shared' | 'copied' | 'cancelled' | 'unavailable';
 
-function isLocalHost(hostname: string): boolean {
-  return hostname === '' || hostname === 'localhost' ||
-    hostname === '127.0.0.1' || hostname === '0.0.0.0' ||
-    hostname === '[::1]' || hostname.endsWith('.local');
-}
-
-/**
- * Return a stable, shareable absolute URL for `href`, stripping local-only query
- * params (e.g. `?test=...`) and the hash. Local/dev/file or unparseable inputs
- * collapse to the canonical public page so a shared link is never useless to a
- * recipient.
- */
-export function cleanShareUrl(href?: string | null): string {
-  if (!href) return PUBLIC_URL;
-  let url: URL;
-  try {
-    url = new URL(href);
-  } catch {
-    return PUBLIC_URL;
-  }
-  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || isLocalHost(url.hostname)) {
-    return PUBLIC_URL;
-  }
-  for (const param of LOCAL_ONLY_PARAMS) url.searchParams.delete(param);
-  url.username = '';
-  url.password = '';
-  url.hash = '';
-  return url.toString();
-}
-
-function currentHref(): string | null {
-  if (typeof window === 'undefined' || !window.location) return null;
-  return window.location.href;
-}
-
 /**
  * Format a run clock to a sane 2-decimal seconds string. Exported so the share
  * card ({@link ./share-card}) renders the exact same number as the copy here,
@@ -110,42 +68,60 @@ export function formatRunSeconds(time: number): string {
   return safe.toFixed(2);
 }
 
+export function isPracticeResult(time: number, context: ResultShareContext): boolean {
+  const tier = context.dailyChallenge?.difficulty ?? context.difficulty;
+  const outOfBounds = tier !== undefined && !isValidDailyTargetMs(Math.round(time * 1000), tier);
+  if (context.dailyChallenge) return !context.dailyEligible || outOfBounds;
+  return !!context.practice || context.practiceSeed !== undefined || outOfBounds;
+}
+
 /**
- * Build deterministic share copy for a finished run. Pure aside from reading
- * `window.location` for the default URL; pass `href` explicitly to keep it fully
- * testable.
+ * The legacy href argument is intentionally ignored. Share only a validated
+ * run snapshot, even if the sender came from an ad, a local URL or a friend.
  */
 export function buildResultShareData(
   time: number,
   isNewBest: boolean,
-  href?: string | null,
+  _href?: string | null,
   context: ResultShareContext = {}
 ): ResultShareData {
   const seconds = formatRunSeconds(time);
   const level = shareDifficultyLabel(context.difficulty);
   const airScore = shareAirScoreLabel(context.airScore);
   const air = airScore ? ` ${airScore}.` : '';
+  const practice = isPracticeResult(time, context);
   if (context.dailyChallenge) {
     const challenge = context.dailyChallenge;
     const milliseconds = Math.round(time * 1000);
-    const eligible = context.dailyEligible === true && isValidDailyTargetMs(milliseconds, challenge.difficulty);
+    const eligible = !context.crashed && !practice;
     const target = eligible ? milliseconds : undefined;
+    const url = new URL(buildDailyChallengeUrl(challenge, PUBLIC_URL, target));
+    // Eligible daily invitations are already identifiable from their target.
+    if (!eligible) url.searchParams.set('via', 'share');
     return {
       title: SHARE_TITLE,
-      text: eligible
+      text: context.crashed
+        ? `I wiped out on ${challenge.name}, the SnowGlider daily mountain. Can you finish it?`
+        : eligible
         ? `${challenge.name} — SnowGlider daily mountain (${challenge.date}, ${shareDifficultyLabel(challenge.difficulty)}): ${seconds}s.${air} Can you beat my run?`
         : `Ride ${challenge.name}, the SnowGlider daily mountain for ${challenge.date} on ${shareDifficultyLabel(challenge.difficulty)}!`,
       // Invitations always use the public game, never a test/dev host, campaign
       // URL, account identifier or mutable seed supplied by the current page.
-      url: buildDailyChallengeUrl(challenge, PUBLIC_URL, target),
+      url: url.href,
     };
   }
-  const text = context.practice
+  const ms = Math.round(time * 1000);
+  const url = level && context.difficulty
+    ? buildSharedRunUrl(context.difficulty, context.crashed || practice ? undefined : ms, context.practiceSeed)
+    : PUBLIC_URL;
+  if (context.crashed) {
+    return { title: SHARE_TITLE, text: `I wiped out on SnowGlider${level ? ` ${level}` : ''}. Can you make it to the finish?`, url };
+  }
+  const text = practice
     ? `SnowGlider practice run${level ? ` on ${level}` : ''}: ${seconds}s.${air} Try the mountain!`
     : isNewBest
       ? `New SnowGlider${level ? ` ${level}` : ''} personal best: ${seconds}s.${air} Can you beat it?`
       : `I finished SnowGlider${level ? ` on ${level}` : ''} in ${seconds}s.${air} Can you beat my run?`;
-  const url = cleanShareUrl(href === undefined ? currentHref() : href);
   return { title: SHARE_TITLE, text, url };
 }
 
@@ -172,13 +148,16 @@ async function copyToClipboard(text: string): Promise<boolean> {
 }
 
 /** How a share was attempted, for the best-effort Analytics event. */
-type ShareMethod = ShareOutcome | SharePlatform | 'image';
+type ShareMethod = ShareOutcome | SharePlatform | 'image' | 'video';
 
 function logShareEvent(method: ShareMethod): void {
   try {
     const fm = typeof window !== 'undefined' ? window.firebaseModules : undefined;
     if (fm && typeof fm.logEvent === 'function') {
-      fm.logEvent('share_result', { method });
+      // An OS handoff or an opened web intent cannot confirm publication.
+      const stage = method === 'copied' ? 'clipboard'
+        : method === 'shared' || method === 'image' || method === 'video' ? 'handoff' : 'intent';
+      fm.logEvent('share_result', { method, stage });
     }
   } catch {
     /* Analytics is strictly best-effort; never let it break sharing. */
@@ -316,7 +295,7 @@ export function prefersNativeShare(): boolean {
 }
 
 /**
- * Share a rendered run image via the native file-share sheet (the only way to
+ * Share a run image or crash clip via the native file-share sheet (the only way to
  * reach Instagram / Stories, which has no web share-intent URL). Returns
  * 'unavailable' when file sharing isn't supported so the caller can fall back to
  * downloading the PNG. Never rejects.
@@ -339,7 +318,7 @@ export async function shareImageFile(
   try {
     if (typeof nav.canShare !== 'function' || !nav.canShare({ files: [file] })) return 'unavailable';
     await nav.share({ files: [file], title: data.title, text: `${data.text} ${data.url}` });
-    logShareEvent('image');
+    logShareEvent(blob.type.startsWith('video/') ? 'video' : 'image');
     return 'shared';
   } catch (err) {
     if (isUserCancel(err)) return 'cancelled';

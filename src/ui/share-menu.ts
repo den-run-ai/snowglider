@@ -1,14 +1,13 @@
-// ui/share-menu.ts - The finish result screen's share controls.
+// ui/share-menu.ts - Share a run by link, clipboard or image.
 //
 // Hybrid by design (see docs/CHANGELOG.md): the native Web Share sheet is
 // the right thing on mobile/touch (it lists installed social apps and can reach
 // Instagram via file share), but on desktop it only surfaces OS targets and is a
 // dead end for social. So:
 //   - prefersNativeShare() (touch/mobile) -> the primary button calls the native
-//     sheet directly.
+//     sheet with the playable URL. Copy is independently available.
 //   - otherwise (desktop) -> the primary button toggles an explicit menu of
-//     per-platform web share-intent links, plus "Save image" (Instagram) and
-//     "Copy link".
+//     per-platform web share-intent links and a copy button.
 // The Instagram path is always image-based because Instagram has no web
 // share-intent URL: on mobile we file-share the PNG (the sheet shows Instagram /
 // Stories), on desktop we download it for the player to post manually.
@@ -64,6 +63,12 @@ function styleButton(btn: HTMLElement, primary: boolean): void {
     marginTop: primary ? '14px' : '8px',
   });
   btn.style.setProperty('-webkit-tap-highlight-color', 'rgba(255,255,255,0.4)');
+}
+
+/** Apply the same touch handling and layout to all secondary share actions. */
+export function styleShareAction(btn: HTMLButtonElement): void {
+  styleButton(btn, false);
+  defuseTouch(btn);
 }
 
 /** Briefly swap a button's label to give feedback, then restore it. */
@@ -133,19 +138,21 @@ function makeSocialRow(data: ReturnType<typeof buildResultShareData>): HTMLDivEl
 }
 
 /**
- * Build the share controls for the finish result panel: a primary "Share
- * Result" button and (on desktop) a menu of per-platform links + image + copy.
+ * Build the share controls for the result panel. Image sharing stays separate
+ * because a file destination can discard accompanying text and links.
  * Returns a container the caller appends to the result panel.
  */
 export function buildShareControls(opts: ShareControlsOptions): HTMLDivElement {
   const container = document.createElement('div');
   const data = buildResultShareData(opts.time, opts.isBest, undefined, opts);
+  const native = prefersNativeShare();
+  const showCopy = native || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
 
   // --- Primary button (always present; id kept for tests/touch wiring). ---
   const primary = document.createElement('button');
   primary.id = 'shareResultBtn';
   primary.type = 'button';
-  const primaryLabel = opts.dailyChallenge ? '🔗 Challenge a friend' : PRIMARY_LABEL;
+  const primaryLabel = opts.dailyChallenge ? '🔗 Challenge a friend' : native ? '🔗 Share link' : PRIMARY_LABEL;
   primary.textContent = primaryLabel;
   styleButton(primary, true);
   defuseTouch(primary);
@@ -161,27 +168,25 @@ export function buildShareControls(opts: ShareControlsOptions): HTMLDivElement {
   const imageBtn = document.createElement('button');
   imageBtn.id = 'shareImageBtn';
   imageBtn.type = 'button';
-  const imageLabel = prefersNativeShare() ? '📸 Share run image' : '📸 Download run image';
+  const imageLabel = native ? '📸 Share run image' : '📸 Download run image';
   imageBtn.textContent = imageLabel;
-  styleButton(imageBtn, false);
-  defuseTouch(imageBtn);
+  styleShareAction(imageBtn);
 
   const copyBtn = document.createElement('button');
   copyBtn.id = 'shareCopyBtn';
   copyBtn.type = 'button';
   const copyLabel = '🔗 Copy result + link';
   copyBtn.textContent = copyLabel;
-  styleButton(copyBtn, false);
-  defuseTouch(copyBtn);
+  copyBtn.setAttribute('aria-live', 'polite');
+  styleShareAction(copyBtn);
 
-  // Copy link lives in the (desktop) toggle menu next to the per-platform links.
-  menu.appendChild(copyBtn);
+  if (!showCopy) menu.appendChild(copyBtn);
 
   // Platform link intents cannot attach the card. File sharing offers the OS
   // targets available on that device; the player can also upload the PNG manually.
   const igHint = document.createElement('p');
   igHint.id = 'shareInstagramHint';
-  igHint.textContent = 'For Instagram, download your run image and post it in the app. Facebook and LinkedIn share the game link; add your copied result or image to include your score.';
+  igHint.textContent = 'For Instagram, post the run image in the app. On Facebook and LinkedIn, paste your result or attach the image alongside the link.';
   Object.assign(igHint.style, {
     margin: '10px 2px 0', fontSize: '11px', lineHeight: '1.4', color: 'rgba(255,255,255,0.6)',
     fontFamily: 'Arial, sans-serif',
@@ -189,18 +194,16 @@ export function buildShareControls(opts: ShareControlsOptions): HTMLDivElement {
   menu.appendChild(igHint);
 
   // --- Behaviour ---
-  /** Capture the live frame (if a renderer is available) and compose the share
-   *  card. Shared by the explicit "Save image" button and the mobile primary
-   *  share so the screenshot rides along on both. */
+  /** Capture the live frame for the explicit image action. */
   function currentCardBlob(): Promise<Blob | null> {
     const ctx = opts.getCapture ? opts.getCapture() : null;
     return buildShareCardBlob(ctx, opts.time, opts.isBest, data.url, opts);
   }
 
-  // Image decoding and canvas.toBlob finish in later tasks. Prepare once while
+  // Canvas encoding finishes in a later task. Prepare the image once while
   // the result is displayed so native sharing can start inside the tap's user
   // activation (Safari may reject a share after awaiting image preparation).
-  // An immediate primary tap shares text instead of waiting for the PNG.
+  // The primary link action is independent of PNG readiness.
   let preparedCard: Blob | null = null;
   let preparingCard = true;
   let imageBusy = false;
@@ -248,9 +251,9 @@ export function buildShareControls(opts: ShareControlsOptions): HTMLDivElement {
       const blob = preparedCard || await cardReady;
       if (!blob) { flash(imageBtn, '⚠️ Image unavailable', imageLabel); return; }
       // Mobile: hand the PNG to the native sheet (reaches Instagram / Stories).
-      const outcome = prefersNativeShare() ? await shareImageFile(blob, data) : 'unavailable';
-      if (outcome === 'shared') { flash(imageBtn, '✅ Shared!', imageLabel); return; }
-      if (outcome === 'cancelled') { imageBtn.textContent = imageLabel; return; }
+      const outcome = native ? await shareImageFile(blob, data) : 'unavailable';
+      // A successful OS handoff cannot confirm a post or message was sent.
+      if (outcome !== 'unavailable') { imageBtn.textContent = imageLabel; return; }
       // Desktop (or no file share): download it; Instagram has no web post API,
       // so the player uploads the saved PNG in the app manually.
       flash(imageBtn, downloadBlob(blob) ? '✅ Download started' : '⚠️ Image unavailable', imageLabel);
@@ -273,21 +276,9 @@ export function buildShareControls(opts: ShareControlsOptions): HTMLDivElement {
     syncBusy();
     primary.textContent = '⏳ Preparing…';
     try {
-      // A daily challenge is an invitation to play: make the URL the primary
-      // native payload. Some image destinations discard accompanying text.
-      // The separate image action stays available on every device. Ordinary
-      // results retain their image-first flow with a text/link fallback.
-      const blob = preparedCard;
-      if (blob && !opts.dailyChallenge) {
-        const imgOutcome = await shareImageFile(blob, data);
-        if (imgOutcome === 'shared') { flash(primary, '✅ Shared!', primaryLabel); return; }
-        if (imgOutcome === 'cancelled') { primary.textContent = primaryLabel; return; }
-        // 'unavailable' (no file-share support) -> fall through to text+link.
-      }
       const outcome = await shareResult(data);
-      if (outcome === 'shared') flash(primary, '✅ Shared!', primaryLabel);
+      if (outcome === 'shared' || outcome === 'cancelled') primary.textContent = primaryLabel;
       else if (outcome === 'copied') flash(primary, '✅ Result copied!', primaryLabel);
-      else if (outcome === 'cancelled') primary.textContent = primaryLabel;
       else {
         // A native/clipboard failure must not strand a mobile player: offer the
         // same explicit web targets and copy action as desktop, ready for a new tap.
@@ -301,7 +292,7 @@ export function buildShareControls(opts: ShareControlsOptions): HTMLDivElement {
   }
 
   primary.addEventListener('click', () => {
-    if (prefersNativeShare() && menu.style.display === 'none') {
+    if (native && menu.style.display === 'none') {
       void handlePrimaryNative();
       return;
     }
@@ -311,10 +302,19 @@ export function buildShareControls(opts: ShareControlsOptions): HTMLDivElement {
   });
 
   container.appendChild(primary);
-  // The image/Instagram action stays visible on every device: it's the only way
-  // to reach the screenshot card (mobile -> native file share to Instagram /
-  // Stories; desktop -> PNG download), independent of the desktop link menu.
-  container.appendChild(imageBtn);
+  if (showCopy) {
+    // Keep both alternatives one tap away even when native sharing works or
+    // the player dismisses the sheet. Wrap on very narrow result panels.
+    const actions = document.createElement('div');
+    Object.assign(actions.style, {
+      display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(112px, 100%), 1fr))',
+      columnGap: '8px',
+    });
+    actions.append(copyBtn, imageBtn);
+    container.appendChild(actions);
+  } else {
+    container.appendChild(imageBtn);
+  }
   container.appendChild(menu);
   return container;
 }

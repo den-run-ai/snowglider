@@ -1,4 +1,5 @@
 import { type Locator, type Page } from '@playwright/test';
+import { PHYSICS_VERSION } from '../../src/run-context.ts';
 import { test, expect } from './fixtures';
 import { gotoGame, mockFirebase, startGame, type GameWindow } from './helpers';
 
@@ -231,7 +232,7 @@ type NativeShareProbe = {
   cancel: boolean;
 };
 
-test('native sharing attaches a prepared PNG only with confirmed file support', async ({ page, hasTouch, baseURL }) => {
+test('native sharing keeps playable links, copy and prepared PNGs separate', async ({ page, hasTouch, baseURL }) => {
   test.skip(!hasTouch, 'The native sheet is the mobile sharing path.');
   await mockFirebase(page, baseURL);
   await page.addInitScript(() => {
@@ -253,7 +254,7 @@ test('native sharing attaches a prepared PNG only with confirmed file support', 
       writeText: (text: string) => { w.__nativeShareProbe.copies.push(text); return Promise.resolve(); },
     } });
   });
-  await gotoGame(page, '?intro=off');
+  await gotoGame(page, '?intro=off&utm_source=instagram&utm_medium=social');
   await startGame(page);
   await page.evaluate(async () => {
     const coursePath = '/src/course.ts';
@@ -264,18 +265,30 @@ test('native sharing attaches a prepared PNG only with confirmed file support', 
   });
   const primary = page.locator('#shareResultBtn');
   const image = page.locator('#shareImageBtn');
-  await expect(image).toBeEnabled(); // exercise a ready PNG, not the cold-text fallback
+  const copy = page.locator('#shareCopyBtn');
+  await expect(image).toBeEnabled(); // ensure native link sharing cannot depend on PNG readiness
+  await expect(primary).toHaveText('🔗 Share link');
   await expect(image).toHaveText('📸 Share run image');
   let downloads = 0;
   page.on('download', () => { downloads++; });
   const probe = () => page.evaluate(() => (window as unknown as Window & { __nativeShareProbe: NativeShareProbe }).__nativeShareProbe);
+  await expect(page.locator('#shareMenu')).toBeHidden();
+  await expectUsable(page, '#shareCopyBtn');
+  await activate(copy, hasTouch);
+  await expect(copy).toHaveText(/Copied/);
+  expect((await probe()).calls).toHaveLength(0);
+  expect((await probe()).copies).toHaveLength(1);
 
   // Some older native implementations ignore unknown `files` rather than
   // rejecting. Without canShare, the primary action must share text explicitly.
   await activate(primary, hasTouch);
   await expect.poll(async () => (await probe()).calls.length).toBe(1);
   expect((await probe()).calls[0]!.files).toHaveLength(0);
-  expect((await probe()).calls[0]!.url).toBe('https://snowglider.ai/');
+  const link = (await probe()).calls[0]!;
+  // A timing-compromised finish still shares the completed tier, without a target.
+  const invitation = 'https://snowglider.ai/?play=black&via=share';
+  expect([invitation, invitation + `&target=30000&runv=${PHYSICS_VERSION}`]).toContain(link.url);
+  expect((await probe()).copies[0]).toBe(`${link.text}\n${link.url}`);
 
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => false });
@@ -284,8 +297,8 @@ test('native sharing attaches a prepared PNG only with confirmed file support', 
   await expect.poll(async () => (await probe()).calls.length).toBe(2);
   expect((await probe()).calls[1]!.files).toHaveLength(0);
 
-  // Once PNG support is confirmed, the same original tap must reach native
-  // sharing with the real composed File and the completed run's exact context.
+  // Even with file support, the primary action always hands off a playable
+  // structured URL. Only an explicit image tap may share a file.
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'canShare', { configurable: true, value: (data: ShareData) =>
       data.files?.length === 1 && data.files[0]?.type === 'image/png',
@@ -293,23 +306,29 @@ test('native sharing attaches a prepared PNG only with confirmed file support', 
   });
   await activate(primary, hasTouch);
   await expect.poll(async () => (await probe()).calls.length).toBe(3);
-  const successful = (await probe()).calls[2]!;
+  const primaryPayload = (await probe()).calls[2]!;
+  expect(primaryPayload).toMatchObject({ files: [], url: link.url, text: link.text });
+  if (primaryPayload.userActivation !== null) expect(primaryPayload.userActivation).toBe(true);
+  await expectUsable(page, '#shareImageBtn');
+  await activate(image, hasTouch);
+  await expect.poll(async () => (await probe()).calls.length).toBe(4);
+  const successful = (await probe()).calls[3]!;
   expect(successful.files).toHaveLength(1);
   expect(successful.files[0]).toMatchObject({ name: 'snowglider-run.png', type: 'image/png' });
   expect(successful.files[0]!.size).toBeGreaterThan(0);
   expect(successful.text).toContain('Black');
   expect(successful.text).toContain('30.00s');
   expect(successful.text).toContain('Air score: 125');
-  expect(successful.text).toContain('https://snowglider.ai/');
+  expect(successful.text).toContain(link.url);
   // Engines without UserActivation cannot expose this observation; engines that
   // do must still have the tap's activation when share() is invoked.
   if (successful.userActivation !== null) expect(successful.userActivation).toBe(true);
 
   await page.evaluate(() => { (window as unknown as Window & { __nativeShareProbe: NativeShareProbe }).__nativeShareProbe.cancel = true; });
   await activate(image, hasTouch);
-  await expect.poll(async () => (await probe()).calls.length).toBe(4);
+  await expect.poll(async () => (await probe()).calls.length).toBe(5);
   await expect(image).toBeEnabled();
-  expect((await probe()).copies).toHaveLength(0);
+  expect((await probe()).copies).toHaveLength(1);
   expect(downloads, 'cancelled native image share must not download automatically').toBe(0);
   await expect(page.locator('#shareMenu')).toBeHidden();
 
@@ -322,5 +341,55 @@ test('native sharing attaches a prepared PNG only with confirmed file support', 
   await activate(image, hasTouch);
   expect((await downloaded).suggestedFilename()).toBe('snowglider-run.png');
   await expect(image).toHaveText('✅ Download started');
-  expect((await probe()).calls).toHaveLength(4);
+  expect((await probe()).calls).toHaveLength(5);
+});
+
+test('a shared time reaches a new player, survives retry and cannot leak into a wipeout', async ({ page, hasTouch, baseURL }, testInfo) => {
+  // Exercise a fresh recipient on desktop and touch; full platform coverage of
+  // the controls themselves lives in the two tests above.
+  test.skip(!['chromium', 'Android Chrome'].includes(testInfo.project.name), 'Check both pointer types once.');
+  await mockFirebase(page, baseURL);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text: string) => { (window as Window & { copied?: string }).copied = text; },
+    } });
+  });
+  await gotoGame(page, `?play=blue&via=share&target=24500&runv=${PHYSICS_VERSION}&intro=off&utm_source=instagram&eztrees=1`);
+  await expect(page.locator('#difficultyPicker [data-difficulty="blue"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#gameIntro')).toContainText('24.50s');
+  await page.waitForFunction(() => window.terrainMesh?.parent?.children.some(child => child.userData.forestPart === 'ezBranches'));
+  await expect(page.locator('#startGameButton')).toBeEnabled();
+  await testInfo.attach('friend-invitation', { body: await page.screenshot(), contentType: 'image/png' });
+  await activate(page.locator('#difficultyPicker [data-difficulty="black"]'), hasTouch);
+  await expect(page.locator('#gameIntro')).not.toContainText('24.50s');
+  await activate(page.locator('#difficultyPicker [data-difficulty="blue"]'), hasTouch);
+  await startGame(page);
+  await page.evaluate(() => window.showGameOver?.('Tree Collision'));
+  await expect(page.locator('#crashShare')).toBeVisible();
+  await expect(page.locator('#courseResult')).toHaveCount(0);
+  await expect(page.locator('#shareImageBtn')).toBeEnabled();
+  await testInfo.attach('wipeout-sharing', { body: await page.screenshot(), contentType: 'image/png' });
+  await activate(page.locator('#shareResultBtn'), hasTouch);
+  await activate(page.locator('#shareCopyBtn'), hasTouch);
+  const text = await page.evaluate(() => (window as Window & { copied?: string }).copied);
+  expect(text).toContain('wiped out');
+  expect(text?.split('\n').pop()).toBe('https://snowglider.ai/?play=blue&via=share');
+  await activate(page.locator('#restartButton'), hasTouch);
+  await page.waitForFunction(() => (window as GameWindow).gameActive === true);
+  await page.evaluate(() => {
+    window.resetSnowman!();
+    (window as Window & { simElapsed?: number }).simElapsed = 23.5;
+    window.showGameOver?.('You reached the end of the slope!');
+  });
+  await expect(page.locator('#friendRunResult')).toContainText('1.00s faster');
+  await expect(page.locator('#crashShare')).toHaveCount(0);
+  await expect(page.locator('#shareResultBtn')).toHaveCount(1);
+  await expect(page.locator('#shareImageBtn')).toBeEnabled();
+  await page.locator('#shareResultBtn').scrollIntoViewIfNeeded();
+  await testInfo.attach('friend-result', { body: await page.screenshot(), contentType: 'image/png' });
+  await activate(page.locator('#shareResultBtn'), hasTouch);
+  await activate(page.locator('#shareCopyBtn'), hasTouch);
+  const reply = await page.evaluate(() => (window as Window & { copied?: string }).copied);
+  expect(reply?.split('\n').pop()).toBe(`https://snowglider.ai/?play=blue&via=share&target=23500&runv=${PHYSICS_VERSION}`);
 });

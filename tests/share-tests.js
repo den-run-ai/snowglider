@@ -26,7 +26,7 @@ function clearGlobal(name) {
 
 async function main() {
   const {
-    buildResultShareData, cleanShareUrl, shareMessage, shareResult,
+    buildResultShareData, shareMessage, shareResult,
     buildShareLinks, prefersNativeShare, shareImageFile, copyShareMessage,
     formatRunSeconds, shareAirScoreLabel, SHARE_PLATFORMS
   } = await import('../src/share.ts');
@@ -62,28 +62,41 @@ async function main() {
   check('unknown tier input is not reflected into the result',
     !buildResultShareData(42.13, false, null, /** @type {any} */ ({ difficulty: 'constructor' })).text.includes('constructor'));
 
-  // ---- cleanShareUrl: stable public links ----
-  console.log('\n--- cleanShareUrl ---');
-  check('strips the local-only ?test= param', cleanShareUrl('https://snowglider.ai/?test=unified') === 'https://snowglider.ai/');
-  check('strips ?test= but keeps other params', cleanShareUrl('https://snowglider.ai/?test=unified&ref=tw') === 'https://snowglider.ai/?ref=tw');
-  check('share links remove practice/run/debug settings without losing referrals',
-    cleanShareUrl('https://snowglider.ai/?seed=7&play=expert&debug=physics&quality=low&eztrees=1&no-sw&sw=reset&ref=tw')
-    === 'https://snowglider.ai/?ref=tw');
-  check('share links never retain URL credentials',
-    cleanShareUrl('https://player:secret@snowglider.ai/?ref=tw') === 'https://snowglider.ai/?ref=tw');
-  check('strips the hash fragment', cleanShareUrl('https://snowglider.ai/#section') === 'https://snowglider.ai/');
-  check('keeps a clean public url unchanged', cleanShareUrl('https://snowglider.ai/') === 'https://snowglider.ai/');
-  check('keeps another public origin (e.g. GitHub Pages)', cleanShareUrl('https://den-run-ai.github.io/snowglider/') === 'https://den-run-ai.github.io/snowglider/');
-  check('localhost falls back to the public url', cleanShareUrl('http://localhost:8080/?test=true') === 'https://snowglider.ai/');
-  check('127.0.0.1 falls back to the public url', cleanShareUrl('http://127.0.0.1:8080/') === 'https://snowglider.ai/');
-  check('file:// falls back to the public url', cleanShareUrl('file:///Users/x/snowglider/index.html') === 'https://snowglider.ai/');
-  check('empty/missing href falls back to the public url', cleanShareUrl('') === 'https://snowglider.ai/' && cleanShareUrl(null) === 'https://snowglider.ai/');
-  check('unparseable href falls back to the public url', cleanShareUrl('not a url') === 'https://snowglider.ai/');
-
-  // buildResultShareData should default its url from window.location when href omitted.
-  setGlobal('window', { location: { href: 'http://localhost:8080/?test=true' } });
-  check('default url reads window.location and cleans it', buildResultShareData(10, false).url === 'https://snowglider.ai/');
-  clearGlobal('window');
+  // Outbound invitations are a new acquisition path, never an echo of the
+  // previous player's URL, tracking identifiers, local settings or target.
+  const { readSharedRun } = await import('../src/shared-run.ts');
+  const { PHYSICS_VERSION } = await import('../src/run-context.ts');
+  const { parseDailyChallenge, createDailyChallenge } = await import('../src/daily-challenge.ts');
+  const dirty = 'https://example.org/local?play=expert&seed=7&target=43333&ref=tw&fbclid=x&utm_source=instagram#test';
+  const finish = buildResultShareData(24.5, false, dirty, { difficulty: 'blue' });
+  check('regular invitation starts clean and preserves the played tier, time and version',
+    finish.url === 'https://snowglider.ai/?play=blue&via=share&target=24500&runv=' + PHYSICS_VERSION);
+  const query = new URL(finish.url).search;
+  check('a recipient opens a regular time target, never a malformed daily invitation',
+    readSharedRun(query)?.targetMs === 24500 && readSharedRun(query)?.difficulty === 'blue'
+    && parseDailyChallenge(query).kind === 'none');
+  check('ambiguous, stale, unversioned, non-integer or implausible times are ignored',
+    [query + '&target=24500', query + '&play=bunny', query + '&via=share', query + '&seed=123',
+      query + '&runv=2', query.replace('runv=', 'v='), query.replace(/runv=.*/, 'runv=0'),
+      ...['14999', '600001', '24500.0', '2e4', 'Infinity', '-1', ''].map(t => query.replace('24500', t))]
+      .every(input => readSharedRun(input)?.targetMs == null));
+  const noTarget = 'https://snowglider.ai/?play=blue&via=share';
+  check('compromised runs, bad clocks and wipeouts never issue targets or records',
+    [{ practice: true }, { crashed: true }, { time: 14.9 }, { time: Infinity }].every(opts => {
+      const result = buildResultShareData(opts.time ?? 24.5, true, dirty, { ...opts, difficulty: 'blue' });
+      return result.url === noTarget && !/personal best|beat my run|I finished/.test(result.text);
+    }));
+  check('custom mountain only carries its stamped seed as practice',
+    buildResultShareData(24.5, true, dirty, { difficulty: 'blue', practice: true, practiceSeed: 0 }).url === noTarget + '&seed=0');
+  const dailyChallenge = createDailyChallenge('2026-01-01', 'blue');
+  const crash = buildResultShareData(24.5, true, dirty, { dailyChallenge, dailyEligible: true, crashed: true });
+  const daily = parseDailyChallenge(new URL(crash.url).search, new Date('2026-01-02'));
+  check('a crash on a daily invites a retry without a completed time',
+    daily.kind === 'daily' && daily.targetMs === null && daily.challenge.id === dailyChallenge.id
+      && !/24.50|beat my run|personal best/.test(crash.text));
+  check('missing tier always resolves to the canonical homepage',
+    [dirty, 'file:///tmp/index.html', 'http://localhost:8080', '', null].every(url =>
+      buildResultShareData(24.5, true, url).url === 'https://snowglider.ai/'));
 
   // ---- shareMessage ----
   console.log('\n--- shareMessage ---');
@@ -157,11 +170,11 @@ async function main() {
   // ---- buildShareLinks: per-platform web share-intent URLs ----
   console.log('\n--- buildShareLinks ---');
   // Pass a dirty href so the cleaned (?test stripped) url flows through the links.
-  const linkData = buildResultShareData(42.13, true, 'https://snowglider.ai/?test=unified&ref=tw');
+  const linkData = finish;
   const links = buildShareLinks(linkData);
-  const encUrl = encodeURIComponent('https://snowglider.ai/?ref=tw');
-  const encText = encodeURIComponent('New SnowGlider personal best: 42.13s. Can you beat it?');
-  const encTextUrl = encodeURIComponent('New SnowGlider personal best: 42.13s. Can you beat it? https://snowglider.ai/?ref=tw');
+  const encUrl = encodeURIComponent(finish.url);
+  const encText = encodeURIComponent(finish.text);
+  const encTextUrl = encodeURIComponent(finish.text + ' ' + finish.url);
   check('all six platforms present', Object.keys(links).length === 6 && SHARE_PLATFORMS.length === 6);
   check('x/twitter intent carries cleaned url + text', links.x === `https://twitter.com/intent/tweet?text=${encText}&url=${encUrl}`);
   check('facebook sharer carries only the url', links.facebook === `https://www.facebook.com/sharer/sharer.php?u=${encUrl}`);

@@ -26,11 +26,14 @@ import { mountLeaderboardPanel, type LeaderboardPanel } from './leaderboard-pane
 import { buildDifficultyPicker } from './difficulty-picker.js';
 import { createResultSaveControls, type ResultSaveControls } from './result-save.js';
 import type { ScoreSaveResult } from '../scores.js';
-import { getDailyChallenge } from '../daily-session.js';
+import { getDailyChallenge, getSharedRun } from '../daily-session.js';
 import { readDailyBest, recordDailyBest, type DailyBestResult } from '../daily-records.js';
 import { buildRunProgress } from './run-progress.js';
 import { createDailyReturn } from './daily-return.js';
-import { buildDailyResultSummary, regularMountainUrl } from './daily-mountain.js';
+import { buildResultShareData } from '../share.js';
+import { buildShareControls } from './share-menu.js';
+import type { CrashClip } from './crash-clip.js';
+import { buildDailyResultSummary, formatFriendComparison, regularMountainUrl } from './daily-mountain.js';
 
 export function isValidScoreTime(time: number): boolean {
   if (window.ScoresModule && typeof window.ScoresModule.isValidScoreTime === 'function') {
@@ -120,7 +123,7 @@ export interface ResultOverlayDeps {
   // crash (any non-finish reason), built by the coordinator where the scene/snowman/
   // renderer are in scope. Kept as an injected hook so this UI module stays free of
   // three.js. The overlay itself is unchanged (shown immediately, as before).
-  onCrash?: (reason: string) => void;
+  onCrash?: (reason: string, shareUrl: string) => CrashClip | void;
   /** Cancel pending run-only UI work before opening the result dialog. */
   onEndRun?: () => void;
   // The run's difficulty tier, so the score/best-time/leaderboard go to that tier.
@@ -222,8 +225,17 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     // hit, off-mountain, fell-off, or avalanche burial. The finish is never a crash.
     // The hook handles its own test-mode gate + reduced-motion; failures here must not
     // block the overlay below.
-    if (onCrash && reason !== FINISH_REASON) {
-      try { onCrash(reason); } catch (e) { console.warn("Crash effect failed:", (e as Error).message); }
+    const stamp = getRunStamp();
+    const crash = reason !== FINISH_REASON ? {
+      crashed: true, time: 0, isBest: false, difficulty: tier,
+      ...(daily ? { dailyChallenge: daily } : {}),
+      ...(stamp.practice && !daily && stamp.seed !== null ? { practiceSeed: stamp.seed } : {}),
+    } : null;
+    let clip: CrashClip | void = undefined;
+    if (onCrash && crash) {
+      try {
+        clip = onCrash(reason, buildResultShareData(0, false, undefined, crash).url);
+      } catch (e) { console.warn("Crash effect failed:", (e as Error).message); }
     }
 
     // Sound effects (#158): silence the continuous skiing/avalanche bed and play the
@@ -414,6 +426,15 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     dailyReturn = createDailyReturn(tier, dailyResult, deps.onPlayDaily);
     (saveControls?.element ?? bestTimeDisplay).after(dailyReturn.element);
 
+    const targetMs = getSharedRun(tier)?.targetMs;
+    if (targetMs && finished && hasValidFinishTime && tierRanked) {
+      const comparison = document.createElement('p');
+      comparison.id = 'friendRunResult';
+      comparison.className = 'daily-mountain-result';
+      comparison.textContent = formatFriendComparison(finishTime, targetMs);
+      bestTimeDisplay.after(comparison);
+    }
+
     document.getElementById('dailyRunResult')?.remove();
     document.getElementById('leaveDailyRun')?.remove();
     if (daily) {
@@ -430,6 +451,19 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       regular.textContent = 'Regular mountain';
       regular.href = regularMountainUrl(window.location.href, tier);
       actions.appendChild(regular);
+    }
+
+    // A wipeout invites a friend to finish the course. Never call onFinish,
+    // create a score or promote a failed attempt to a time-to-beat.
+    if (crash) {
+      try {
+        const controls = buildShareControls({ ...crash, getCapture: CourseModule.getCaptureContext });
+        controls.id = 'crashShare';
+        if (clip) controls.appendChild(clip.button);
+        dailyReturn.element.after(controls);
+      } catch (error) {
+        console.warn('Crash sharing unavailable', error);
+      }
     }
 
     // Mount the same four-level board used on the start screen. Signed-out and
@@ -510,6 +544,9 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     openOverlayFocus(gameOverOverlay, {
       initialFocus: restartButton,
       onClose: () => {
+        if (clip) clip.dispose();
+        content.querySelector('#crashShare')?.remove();
+        content.querySelector('#friendRunResult')?.remove();
         saveControls?.dispose();
         leaderboardPanel?.dispose();
         dailyReturn?.dispose();

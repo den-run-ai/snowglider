@@ -136,7 +136,7 @@ async function main() {
     Array.isArray(sharedFiles) && sharedFiles.length === 1);
   await tick();
   check('mobile save-image file-shares the PNG', Array.isArray(sharedFiles) && sharedFiles.length === 1);
-  check('mobile save-image reflects the shared state', /shared/i.test(imageBtn2.textContent));
+  check('mobile image action returns to its label without claiming a post', /share run image/i.test(imageBtn2.textContent));
 
   // ---- Save image, no canvas context -> "unavailable". ----
   console.log('\n--- save image (no card) ---');
@@ -151,21 +151,31 @@ async function main() {
   check('save-image with no card -> unavailable', /unavailable/i.test(imageBtn3.textContent));
   window.HTMLCanvasElement.prototype.getContext = realGetContext;
 
-  // ---- Mobile primary: file-shares the screenshot card to the native sheet. ----
-  console.log('\n--- mobile primary native share (image) ---');
+  console.log('\n--- mobile primary always sends a playable link, even with a prepared PNG ---');
   /** @type {any} */
   let nativeShared = null;
-  setNavigator({ share: async (d) => { nativeShared = d; }, canShare: () => true, maxTouchPoints: 5, userAgent: 'iPhone' });
-  root = mount({ time: 42.13, isBest: true });
+  copied = null;
+  setNavigator({
+    share: async (d) => { nativeShared = d; }, canShare: () => true, maxTouchPoints: 5, userAgent: 'iPhone',
+    clipboard: { writeText: async t => { copied = t; } },
+  });
+  root = mount({ time: 42.13, isBest: true, difficulty: 'blue' });
   await tick();
+  const mobileCopy = /** @type {HTMLButtonElement} */ (root.querySelector('#shareCopyBtn'));
+  check('mobile copy is directly available outside the closed share menu',
+    root.querySelectorAll('#shareCopyBtn').length === 1 && !mobileCopy.closest('#shareMenu'));
+  check('image is already prepared', !!root.querySelector('#shareImageBtn:enabled'));
+  mobileCopy.click();
+  await tick();
+  check('explicit copy works without invoking the native share sheet',
+    nativeShared === null && /snowglider\.ai/.test(copied));
   /** @type {HTMLElement} */ (root.querySelector('#shareResultBtn')).click();
-  check('prepared primary image share keeps the original user activation', nativeShared !== null);
+  check('primary link share keeps the original user activation', nativeShared !== null);
   await tick();
-  check('mobile primary file-shares the screenshot card',
-    !!nativeShared && Array.isArray(nativeShared.files) && nativeShared.files.length === 1);
-  check('mobile primary share text carries the public url',
-    !!nativeShared && /snowglider\.ai/.test(nativeShared.text));
-  check('mobile primary reflects the shared state', /shared/i.test(root.querySelector('#shareResultBtn').textContent));
+  check('mobile primary sends the same link and result as copy, never an image',
+    !!nativeShared && !nativeShared.files && /snowglider\.ai/.test(nativeShared.url)
+    && copied === nativeShared.text + '\n' + nativeShared.url);
+  check('mobile primary returns to its label without claiming a post', /share link/i.test(root.querySelector('#shareResultBtn').textContent));
 
   console.log('\n--- immediate mobile tap while PNG preparation is pending ---');
   const realToBlob = window.HTMLCanvasElement.prototype.toBlob;
@@ -218,8 +228,16 @@ async function main() {
   await tick();
   /** @type {HTMLButtonElement} */ (root.querySelector('#shareResultBtn')).click();
   await tick();
-  check('cancelling native image share does not copy or expand fallback options',
+  check('cancelling native link share does not copy or expand fallback options',
     cancelledCopies === 0 && /** @type {HTMLElement} */ (root.querySelector('#shareMenu')).style.display === 'none');
+  /** @type {HTMLButtonElement} */ (root.querySelector('#shareCopyBtn')).click();
+  await tick();
+  check('explicit copy still works after native cancellation', cancelledCopies === 1);
+
+  setNavigator({ maxTouchPoints: 5 });
+  root = mount({ time: 30, isBest: false });
+  check('touch devices without native share still have a direct copy action',
+    root.querySelectorAll('#shareCopyBtn').length === 1 && !root.querySelector('#shareMenu #shareCopyBtn'));
 
   setNavigator({
     share: async () => { throw new Error('sharing denied'); },
@@ -237,6 +255,15 @@ async function main() {
   fallbackPrimary.click();
   check('the primary action can collapse the native fallback menu',
     /** @type {HTMLElement} */ (root.querySelector('#shareMenu')).style.display === 'none');
+  fallbackPrimary.click();
+  await tick();
+  const fallbackCopy = /** @type {HTMLButtonElement} */ (root.querySelector('#shareCopyBtn'));
+  fallbackCopy.focus();
+  fallbackCopy.dispatchEvent(new window.KeyboardEvent('keydown', {
+    key: 'Escape', bubbles: true, cancelable: true,
+  }));
+  check('Escape from the separate copy action collapses an open fallback menu and restores focus',
+    fallbackPrimary.getAttribute('aria-expanded') === 'false' && document.activeElement === fallbackPrimary);
 
   console.log('\n--- completed run context reaches all share surfaces ---');
   copied = null;

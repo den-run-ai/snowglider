@@ -500,6 +500,7 @@ canvas { display: block; }
 }
 /* Scroll the whole recap once. A second 200px scroller cuts off board actions. */
 #gameOverContent #leaderboard { max-height: none; overflow: visible; padding-bottom: 10px; }
+#gameOverContent #crashShare { width: min(100%, 380px); margin-bottom: 8px; }
 #gameOverContent #courseResult { width: 100%; text-align: left; }
 #gameOverContent #authContainer { position: static; width: fit-content; margin: 12px auto; }
 #gameOverActions {

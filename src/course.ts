@@ -980,17 +980,16 @@ export const CourseModule = (function () {
     });
     panel.appendChild(table);
 
-    // Share controls (hybrid: native sheet on mobile, per-platform menu +
-    // screenshot card on desktop). Built only here, inside the finish result
-    // panel, so they appear solely on a valid successful finish and are cleaned
-    // up with the panel on restart. See src/ui/share-menu.ts.
+    // Capture the played world, not the next tier chosen in the replay picker.
     const dailyForShare = getDailyChallenge();
+    const stamp = getRunStamp();
     panel.appendChild(buildShareControls({
       time: totalTime,
       isBest,
       difficulty: getDifficulty ? getDifficulty() : DEFAULT_DIFFICULTY,
       airScore,
-      practice: getRunStamp().practice || !compareBest,
+      practice: stamp.practice || !compareBest,
+      ...(stamp.practice && !dailyForShare && stamp.seed !== null ? { practiceSeed: stamp.seed } : {}),
       ...(dailyForShare ? { dailyChallenge: dailyForShare } : {}),
       dailyEligible: dailyForShare !== null && compareBest,
       getCapture: getCaptureContext,
@@ -1049,6 +1048,7 @@ export const CourseModule = (function () {
     getAirScore,
     hideHud,
     onFinish,
+    getCaptureContext,
     teardown,
     // exposed for potential tests
     _config: { START_Z, FINISH_Z, CHECKPOINT_Z, COURSE_LENGTH, splitPoints }

@@ -108,6 +108,7 @@ function pineOnlyTextures() {
 function copyStaticAppFiles() {
   const entries = [
     ['src', 'src'],
+    ['node_modules/uqr/dist/index.mjs', 'node_modules/uqr/dist/index.mjs'],
     ['assets', 'assets'],
     ['tests', 'tests'],
     ['auth.html', 'auth.html'],
@@ -241,6 +242,7 @@ async function rewriteCopiedThreeImports(dir) {
 
     const source = await readFile(filePath, 'utf8');
     const rewritten = source
+      .replace(/(from\s+['"])uqr(['"])/g, '$1/node_modules/uqr/dist/index.mjs$2')
       .replace(/(from\s+['"])three(['"])/g, '$1/node_modules/three/build/three.module.min.js$2')
       .replace(/(import\s*\(\s*['"])three(['"]\s*\))/g, '$1/node_modules/three/build/three.module.min.js$2');
 
