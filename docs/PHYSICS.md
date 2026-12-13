@@ -4,7 +4,7 @@ This document describes the simulation model behind SnowGlider: terrain, skiing,
 jumps, collisions, and the avalanche. It is a reference for anyone changing
 gameplay feel or debugging a physics regression. All numbers below are the actual
 constants in the source as of writing — when you change a constant, update this
-file. Preserve the frozen no-input verification baseline unless an explicitly reviewed physics-version change requires a new baseline (see [Determinism & the test seam](#determinism--the-test-safe-seam)).
+file. Preserve the frozen no-input verification baseline unless an explicitly reviewed physics-version change requires a new baseline (see [Determinism & the test seam](#6-determinism--the-test-safe-seam)).
 
 Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) (how the modules fit together),
 [`tests/README.md`](../tests/README.md) (how the physics is tested).
@@ -17,7 +17,7 @@ Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) (how the modules fit togeth
   is the physics timestep. The live loop runs a **fixed-timestep accumulator**
   (`src/game/main-loop.ts`): physics advances only in `FIXED_DT = 1/60` s steps,
   with `MAX_SUBSTEPS = 8` capping how many steps a single slow render frame may run
-  (~133 ms — the same ceiling the old `min(delta, 0.1)` clamp imposed) so a stalled
+  (~133 ms) so a stalled
   tab cannot teleport the snowman, and the game slows down rather than tunnelling
   below ≈8 FPS. The fixed grid makes the live build frame-rate independent and is the
   exact `dt` the invariant/stress harnesses drive the kernel at. The kernel itself
@@ -30,8 +30,8 @@ Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) (how the modules fit togeth
   `z = -15` and skis toward `z = -195`. `x` is the cross-slope (left/right) axis.
 - **Downhill velocity is negative `z`.** Spawning, the avalanche, and the finish
   trigger all rely on this sign convention.
-- **State.** The snowman's motion is integrated explicitly (semi-implicit Euler):
-  forces adjust `velocity`, then `pos += velocity * delta`.
+- **State.** Ground forces adjust `velocity` before the position step
+  `pos += velocity * delta`. Flight uses the ballistic integration in §4.
 
 ---
 
@@ -39,7 +39,7 @@ Companion docs: [`ARCHITECTURE.md`](ARCHITECTURE.md) (how the modules fit togeth
 
 Terrain is the foundation of every other system: skiing forces, tree/rock
 placement, gates, and the avalanche all sample terrain height. Implemented in
-[`src/mountains.ts`](src/mountains.ts).
+[`src/mountains.ts`](../src/mountains.ts).
 
 ### 2.1 Height field
 
@@ -86,16 +86,30 @@ steepness = |grad|   // magnitude, drives gravity along the slope
 ```
 
 The physics uses `getDownhillDirection` for the direction of the gravity pull and
-`steepness` for its magnitude. Tilt rendering uses a wider central-difference
-sample (`sampleDist = 0.4`) for stability.
+`steepness` for its magnitude. The [ski frame](../src/snowman/ski-contact.ts)
+fits the terrain under four corners of the running surface and accounts for
+tail support while crossing a kicker lip.
 
 ---
 
 ## 3. Skiing model
 
-Implemented in [`src/snowman.ts`](src/snowman.ts) `updateSnowman()`. Each frame,
-grounded, the order is: detect landing → compute slope forces → apply ski
-technique → friction → integrate → orient/tilt → collision & bounds.
+[`updateSnowman`](../src/snowman/index.ts) calls the
+[physics kernel](../src/snowman/physics.ts) once per simulation step.
+On the ground, slope forces, steering, braking and drag determine the new
+velocity. After integration, the update applies the pose, banks any landing
+score and checks for collisions and the finish.
+
+The formulas use **Blue** tuning unless marked otherwise. Blue remains
+the fallback for calls without explicit tuning, including the coasting
+harness. New players start on **Bunny**. See
+[`src/difficulty.ts`](../src/difficulty.ts) for the complete settings.
+
+| Level | Coast drag range | Carve lock above | Charge per second | Tuck acceleration |
+|---|---|---|---|---|
+| Bunny | 0.020–0.045 | 0.45 | 2.0 | 7 |
+| Blue | 0.012–0.032 | 0.60 | 1.5 | 10 |
+| Black and Expert | 0.008–0.022 | 0.72 | 1.2 | 13 |
 
 > For the player-facing input → technique map (which keys/touches trigger each
 > technique below), see [`CONTROLS.md`](CONTROLS.md).
@@ -119,25 +133,20 @@ Dynamic friction that is gentle at low speed (smooth starts) and firmer at speed
 speedFactor = min(1, currentSpeed / 8)
 baseFriction = 0.012
 friction = baseFriction + 0.020 * speedFactor        // 0.012 .. 0.032
-velocity *= (1 - (friction + skidScrub))             // skidScrub == 0 when coasting
+velocity *= (1 - friction) ** (60 * delta)          // no steering, braking or tuck
 ```
 
 ### 3.3 Ski technique (the skill layer)
 
-Layered on top of the arcade handling. **When the player gives no input,
-`turnForce`/accel are unchanged and `skidScrub == 0`, so coasting is
-identical to the pre-technique physics** — see §6.
-
-There are **two** steered turns — a skidded parallel turn and a carve — plus the
-snowplow wedge. They are the two ends of one axis (`carveCharge`, below): how
-committed the edge is sets the turn's radius, its speed scrub, *and* its pose, so
-they read clearly differently to drive and to watch.
+With no input from spawn, `edgePressure` and `skidScrub` stay at zero.
+A steered turn starts as a skidded parallel and can develop into a carve
+as the skier commits to the edge. Holding Brake selects the snowplow.
 
 | Technique | Trigger | Effect |
 |-----------|---------|--------|
-| **Parallel (skidded)** | Left/Right, uncommitted (fresh, *reversed*, or abrupt) | Skis brush sideways and **scrub speed** (`skidScrub` near full); **tighter** turn (`turnForce → 19`); skis stay flatter, body upright |
-| **Carve** | Left/Right, *committed* (held smoothly, `carveCharge > 0.6`) | **Holds speed** — the locked edge sheds ~92% of the wash-out; **wider** arc (`turnForce → 10`); skis roll onto edge + draw together with a deep body lean. The mastery turn above a parallel |
-| **Snowplow** | Down (hold ramp) | Sheds real speed, sharper planted turns (`turnForce = 24`, grip = 1.0); skis form a wedge that **deepens the longer you hold** (`plowCharge`): a tap only trims speed, a full wedge stops you — but only where the slope isn't too steep (§3.4) |
+| **Parallel (skidded)** | Left/Right, uncommitted (fresh, *reversed*, or abrupt) | Skis brush sideways and **scrub speed** (`skidScrub` near full); **tighter** turn (base authority → 19); skis stay flatter, body upright |
+| **Carve** | Left/Right, *committed* (held smoothly, `carveCharge > 0.6`) | **Holds speed** — the locked edge sheds ~92% of the wash-out; **wider** arc (base authority → 10); skis roll onto edge + draw together with a deep body lean. The mastery turn above a parallel |
+| **Snowplow** | Down (hold ramp) | Sheds real speed, sharper planted turns (authority = 24, grip = 1.0); skis form a wedge that **deepens the longer you hold** (`plowCharge`): a tap only trims speed, a full wedge stops you — but only where the slope isn't too steep (§3.4) |
 | **Tuck**  | Up, no steer or brake, grounded | 25% less base drag (`TUCK_DRAG_FACTOR = 0.75`), with `accel = 10` on `-z` (Blue). Steering, braking, releasing Up, or taking off restores the corresponding normal drag model. |
 | **Hop turn** | Jump **+** Left/Right (grounded) | A quick edge-set pivot: snaps heading ~0.4 rad toward the steer, scrubs ~18% speed, small pop; lands on a fresh edge (see §4) |
 
@@ -159,7 +168,7 @@ release/brake precedence, refresh-rate equality and bounded terminal speed.
 skill if a clean, committed turn costs less speed than a panicked one. `carveCharge`
 ∈ [0,1] tracks how locked-in the current edge is: it builds while the player holds
 *one* steering direction and collapses to 0 the instant they reverse it or first set
-an edge out of a straight line. Past `CARVE_LOCK = 0.6` the turn is a **carve** (wide
+an edge out of a straight line. Past the level's `carveLock` threshold the turn is a **carve** (wide
 arc, holds speed); below it the turn is a **skidded parallel** turn (tighter, scrubs
 speed). So anticipating and holding a smooth line carves and keeps speed, while
 abrupt or flip-flopping steering skids and bleeds it. The state lives on
@@ -201,7 +210,7 @@ loss by up to 85%. Rapid reversals keep crossing neutral and shed speed.
 
 `technique` is classified each frame and returned for the HUD and ski pose: a steered
 turn reads as **`parallel`** (skidded) until the edge locks in, then **`carve`** once
-`carveCharge > CARVE_LOCK` (0.6). The snowplow forms a ski wedge whose depth tracks the
+`carveCharge > tuning.carveLock`. The snowplow forms a ski wedge whose depth tracks the
 brake commitment (`wedge = 0.10 + 0.14 * plowCharge` rad — a light check that opens
 into a deep "pizza") with the **tips converging and the tails splayed out**; a **carve**
 rolls the skis hard onto their edges, draws them together, and inclines the whole body
@@ -211,9 +220,9 @@ into the fall line and crouches low over skis drawn parallel and narrow — an
 aerodynamic egg, the visible "go fast" cue (pitch clamp raised to ~0.5 rad, `scale.y`
 compressed about the foot-level origin); and a hard snowplow adds a knees-bent squat
 that deepens with `plowCharge` (a dig-in, not a lean back). The pose is purely
-cosmetic — it never touches the physics. The always-on turn tax (faded out by a carve) keeps turning from ever being
-entirely free, so straight-lining stays the fastest line and a clean carve still
-finishes far faster than chatter-skidding (≈30%+ in the verification harness, §6).
+cosmetic — it never touches the physics. The turn tax fades to zero on a fully engaged edge.
+The verification harness compares final speed on linked turns and rapid
+reversals (§6).
 
 ### 3.4 Snowplow brake: stop, slow-down, and steep-slope failure
 
@@ -226,9 +235,10 @@ bring you to a stop.
 
 ```
 // wedge depth (per-frame, on snowman.userData; cleared by resetSnowman):
-plowCharge = snowplow ? min(1, plowCharge + delta * 1.6)   // ~0.6 s of holding => full wedge
+plowCharge = down     ? min(1, plowCharge + delta * 1.6)   // ~0.6 s of holding => full wedge
                       : max(0, plowCharge - delta * 4.0)   // relaxes quickly on release
 
+snowplow = down && !isInAir                                // charge tracks input even in flight
 brakeSpeed = |velocity|                                    // AFTER this frame's gravity
 if (snowplow && brakeSpeed > 0.001):
     brakeDecel   = 3.14 + (5.68 - 3.14) * plowCharge        // light -> full wedge
@@ -236,35 +246,21 @@ if (snowplow && brakeSpeed > 0.001):
     velocity    -= (velocity / brakeSpeed) * brakeImpulse
 ```
 
-The `min(..., brakeSpeed)` clamp is load-bearing: without it, at low speed the
-subtraction overshoots zero and drives the snowman **uphill from a standstill**,
-letting players stall or climb the timed course by braking. `brakeSpeed` is recomputed
-here from the **post-gravity** velocity (not the stale start-of-frame speed): scaling
-by the smaller pre-gravity speed over-removed velocity as it dropped, which pinned the
-snowman to a stop well past the cap (~36° rather than 30°), so a pitch the HUD calls
-black could still be fully stopped. Recomputing keeps the removed impulse exactly
-`brakeDecel · delta`, so the stop/fail boundary lands on the tier edge. (The earlier fixed
-`+3 m/s²` uphill nudge that rode alongside the brake was removed — as a *constant* it
-applied even to a feather-light wedge, which both stopped you on terrain too steep to
-wedge and pushed the stop threshold past anything the run actually skis; it is folded
-into `PLOW_MAX_DECEL`, and the clamp alone is what prevents reversal.)
+The clamp limits the brake impulse to the current speed after gravity
+and steering. Braking cannot reverse the skier uphill. Holding Brake also
+overrides acceleration.
 
-**Steep-slope failure.** Because the full wedge's deceleration is *capped*
-(`PLOW_MAX_DECEL`), it cannot stop you where the slope's gravity component
-`steepness × g` exceeds it — there it only holds a slow **terminal speed**. The two
-thresholds are pinned to the Slope-HUD colour tiers (PR #201, `src/ui/hud.ts`:
-`SLOPE_MODERATE = 0.32 ≈ 18°`, `SLOPE_STEEP = 0.58 ≈ 30°`) by setting each decel to the
-slope gravity at the tier edge (`0.32 × 9.8 = 3.14`, `0.58 × 9.8 = 5.68`), so the live
-readout doubles as a "can I stop here?" cue:
+**Steep slopes.** A full wedge can stop the skier where downhill gravity
+(`steepness × 9.8`) stays below the maximum braking force (5.68).
+On steeper terrain it only slows the skier. The [Slope HUD](../src/ui/hud.ts)
+smooths its reading near the [thresholds](../src/slope-tiers.ts), so its
+labels are approximate guides. They describe the local pitch on any level.
 
-| Slope HUD | Pitch | Light wedge (tap) | Full wedge (hold) |
-|-----------|-------|-------------------|-------------------|
-| 🟢 green  | < 18° | stops you | stops you |
-| 🟡 yellow | 18–30° | only slows | stops you |
-| 🔴 red    | > 30° | only slows | **only slows** (can't stop) |
-
-This graceful degradation is what makes the steep upper mountain — and outrunning an
-avalanche — actually demand carving/hopping instead of a free "pizza" anywhere (#54).
+| Slope HUD | Approximate pitch | Full wedge |
+|---|---|---|
+| ● Green | Below 18° | Can stop |
+| ■ Blue | 18–30° | Can stop |
+| ◆ Black | Above 30° | Slows descent |
 
 ### 3.5 Automatic turning (idle wander)
 
@@ -298,14 +294,12 @@ of the pair during linked turns and braking.
 
 ## 4. Jumps & air
 
-**Per-tier availability (jump-system completion, workstream A).** The jump verbs are
-gated by two boolean fields on `SnowmanPhysicsTuning` (`src/difficulty.ts`):
-`manualJump` (Space/touch straight jump **and** hop turn) and `autoJump` (terrain-lip
-auto-pop). Both are `true` on the Blue default — so the frozen baseline, every
-existing caller, and the invariant harness (which passes no tuning) are
-byte-identical — and both are `false` on **● Bunny**, whose grounded path's
-`pos.y = terrain` keeps the snowman glued over lips (a calm, groomed learning run;
-held-Space is provably ≡ no-input, pinned by the harness's Bunny-suppression check).
+[`src/difficulty.ts`](../src/difficulty.ts) enables both `manualJump`
+(straight jump and hop turn) and `autoJump` (terrain launch) on Blue, Black
+and Expert. Bunny disables both. A held Space on Bunny produces the same
+trajectory as coasting. See [jump eligibility](MEANINGFUL_JUMPS.md) for
+which takeoffs qualify for tricks, landing grades and bonuses.
+
 ⚠️ `manualJump: false` + `autoJump: true` is **unsupported**: the auto-jump gate keeps
 its `!jump` takeoff-precedence term, so holding Jump on such a tier would suppress
 auto-pops and diverge from the no-input trajectory. No shipped tier uses it.
@@ -313,18 +307,18 @@ auto-pops and diverge from the no-input trajectory. No shipped tier uses it.
 ```
 // Natural terrain lips / moguls. The separate designed-ramp test (§4.3) runs
 // on the resulting grounded step. Skipped while Jump is held so a deliberate
-// jump input wins on a combined lip+jump frame (meaningful jumps #47, §3.1); the
+// jump input wins on a combined lip+jump frame (#47); the
 // `!jump` term is a no-op on every no-input/coasting frame, so the baseline is
 // unchanged. A terrain auto-jump is never player-initiated: playerJump := false.
-// `tuning.autoJump` (true on Blue == default) gates the whole branch per tier.
+// `tuning.autoJump` gates the whole branch per tier.
 if (!isInAir && tuning.autoJump && !jump && heightDifference < -0.8 && currentSpeed > 12 && jumpCooldown <= 0):
     verticalVelocity = lipLaunch ? naturalLipVelocity : 6 + currentSpeed * 0.3  // §4.3
     isInAir = true
     playerJump = false
 
 // Manual jump (Space / touch) — straight pop when NOT steering. Marks this air
-// phase player-initiated so the landing can grade it and award a boost (#47, §3.1).
-// `tuning.manualJump` (true on Blue == default) gates the jump VERB per tier — this
+// phase player-initiated so the landing can grade it and award a boost (#47).
+// `tuning.manualJump` gates the jump VERB per tier — this
 // branch AND the hop turn below (a hop is bound to the jump input).
 if (tuning.manualJump && jump && !isInAir && jumpCooldown <= 0 && steering == 0):
     tangent = clamp(gradient · horizontalVelocity, -10, 6)
@@ -363,11 +357,18 @@ landingForce = vImpact
 landingImpact = min(0.5, vImpact * 0.015)
 if (playerJump or freestyleAir):
     alignment = dot(velocityHeading, downhill)
-    if   wipeout (§4.2, tuning.wipeouts only):  quality = WIPEOUT; run ends (crash path)
-    elif alignment > 0.85 and vImpact < 24: quality = CLEAN  ; velocity *= (1 + min(0.06, airTime*0.04))  // boost
-    elif alignment > 0.55 and vImpact <= 30: quality = OK    ;                                            // neutral
-    else:                  quality = SKETCHY; velocity *= (1 - scrub)   // deeper scrub if vImpact > 30
-    airScoreDelta = quality==WIPEOUT ? 0 : round(airTime*100 + (quality==CLEAN ? 50 : 0))
+    if wipeout (§4.2, Expert only):
+        quality = WIPEOUT
+        velocity *= (1 - landingImpact)
+    elif !underRotated and alignment > 0.85 and vImpact < 24:
+        quality = CLEAN
+        velocity *= (1 + min(0.06, airTime*0.04))
+    elif !underRotated and alignment > 0.55 and vImpact <= 30:
+        quality = OK
+    else:
+        quality = SKETCHY
+        velocity *= (1 - scrub)                 // §4.2
+    airScoreDelta = quality==WIPEOUT ? 0 : round(airTime*100 + (quality==CLEAN ? 50 : 0) + trickScore)
 else:                                           // ungraded auto-jump or hop
     velocity *= (1 - landingImpact)             // bleed speed on impact
 jumpCooldown = 0.3
@@ -394,8 +395,8 @@ collided, but the suppression branch fired"), reported through an
 the finish frame still banks (#186 rationale). The policy is applied in
 `snowman/index.ts`:
 
-- **Provenance:** only a *manual* jump's air scores (`playerJump` still true while
-  airborne) — an auto-jump / hop clear banks nothing, and its bytes are unchanged.
+- **Clear bonus.** Only a straight manual jump earns this bonus. Expert terrain
+  launches still qualify for separate trick and landing points.
 - **Dedup:** one pass over an obstacle spans many overlap frames; the per-air-phase
   `clearedObstacles` set (fresh at every manual takeoff) counts it once.
 - **Cap:** at most `CLEAR_MAX_PER_AIR = 3` scored clears per air phase.
@@ -412,25 +413,21 @@ the player over the slide front survives it. Implemented **at the loop's
 `checkBurial()` site in `game/main-loop.ts`, never in the kernel** (#245): the pure
 `resolveBurialOutcome(overlapping, isInAir, playerJump, dodgeAwarded)`
 (`src/avalanche.ts`, pinned headlessly in `tests/avalanche-tests.js`) maps each
-frame's burial overlap to `safe` / `buried` / `dodgedFirst` / `dodged`:
+step's burial overlap to `safe` / `buried` / `dodgedFirst` / `dodged`:
 
-- immune while the `playerJump` air phase lasts; the **first** dodging frame of a
+- immune while the `playerJump` air phase lasts; the **first** dodging step of a
   slide banks `DODGE_SCORE = 250` (same air-score channel), toasts
   `🏔 DODGED THE AVALANCHE!`, and applies a one-shot `×1.10` horizontal escape
-  impulse (adopted decision §10.2: immunity + impulse) so a stomped landing can
-  outrun the front;
+  impulse to help outrun the front after landing;
 - **exploit guards:** auto-jump / hop air (`playerJump` false) is buried like
   grounded (provenance); `dodgeAwarded` (GameState, re-armed when the slide resets
   or a new run starts) caps it at one award per slide; without overlap the outcome
   is `safe` regardless of input, so holding Jump early does nothing — the award
   needs airborne overlap.
-- **frame-perfect leap (deliberate):** burial resolves after the frame's physics
-  substeps, so a jump pressed on the very frame the overlap begins is already
-  airborne when it's resolved and counts as a dodge — the heroic last-instant
-  escape is the #47 fantasy. It can't be farmed: if the overlap began on any
-  *earlier* grounded frame that frame's check already buried the player, and a
-  bunny-hop spends ≥0.3 s grounded (the landing cooldown) inside the front between
-  hops.
+- **Timing.** Each 1/60 s step advances the boulders, then the skier. If the
+  run is still active, the loop checks burial using the new physics position.
+  A straight jump on the first overlapping step can dodge the slide. A later
+  step in the same render frame cannot undo an earlier burial.
 
 ### 4.1 Freestyle tricks (#32 — Expert tier only)
 
@@ -463,8 +460,9 @@ spinHalves = floor((|trickSpin| + 60) / 180)   // completed 180s within SPIN_LAN
 flips      = floor((|trickFlip| + 75) / 360)   // completed 360s within FLIP_LAND_TOL_DEG
 underRotated = residual(trickSpin, 180) > 60 || residual(trickFlip, 360) > 75
 trickScore = spinHalves*40 + flips*120 + (grab >= 0.25s ? grabTime*60 : 0)
-if underRotated: trickScore *= 0.5 ; quality := SKETCHY   // spoils even a perfect aim
-airScoreDelta = round(airTime*100 + cleanBonus + trickScore)
+if underRotated: trickScore *= 0.5   // SKETCHY unless WIPEOUT takes precedence
+trickScore = round(trickScore)
+airScoreDelta = quality==WIPEOUT ? 0 : round(airTime*100 + cleanBonus + trickScore)
 trickName = "540 + BACKFLIP + GRAB"-style label (null when nothing completed)
 ```
 
@@ -508,7 +506,7 @@ heading is real kernel state, a landed 180 rides switch and the grade reads
 heading-vs-velocity; combo.ts's event stream is where a switch-landing event slots
 in without touching the multiplier math.
 
-### 4.2 Impact-consistent grading & wipeouts (JP-4 — MEANINGFUL_JUMPS §8.3)
+### 4.2 Impact-consistent grading & wipeouts (JP-4)
 
 Landing harshness is **physical, not just aim**: the grade also reads the velocity
 component *into* the landing surface —
@@ -524,7 +522,8 @@ even perfectly aligned. Manual pops and Expert freestyle kickers use these grade
 
 - **CLEAN** additionally requires `vImpact < LAND_SOFT_NORMAL (24)`;
 - `vImpact > LAND_HARSH_NORMAL (30)` forces **SKETCHY** with a deeper scrub
-  (`min(0.5, landingImpact × 1.5)`) and a heavier touchdown shake;
+  (`min(0.5, landingImpact × 1.5)`). Other SKETCHY landings lose
+  `max(0.08, landingImpact)` of horizontal speed.
 - **WIPEOUT** (`tuning.wipeouts` tiers — Expert only): `vImpact >
   LAND_WIPEOUT_NORMAL (34)` **or** landing more than 120° into a somersault
   (`WIPEOUT_FLIP_RESIDUAL_DEG`; the flip is the only rotation whose residual can
@@ -551,7 +550,7 @@ launch nothing on a steep base slope. The ramp term is added in the **one canoni
 the physics sampler — the §2.2 shared-surface contract — and `setTerrainKickers`
 resets the height cache like the corridor. Pinned by `tests/kicker-tests.js`.
 
-**Crossing a designed lip in v5.** The mesh spreads the drop over a two-unit
+**Designed lip crossing (introduced in v5).** The mesh spreads the drop over a two-unit
 cell. A centered rider approaching at 13–25 m/s saw a maximum drop of 0.712
 units in one 60 Hz step, below the natural jump threshold of 0.8. The Expert
 kernel now intersects the grounded step with the lip after steering and drag.
@@ -608,34 +607,25 @@ Ordinary descents away from lips remain identical with either flag setting.
 
 ### 5.1 Trees
 
-2D (x,z) distance check against `treePositions`; default
-`treeCollisionRadius = 2.5`. A collision ends the run **unless** the snowman is
-genuinely clearing the tree: `isInAir && verticalVelocity > 0 && pos.y > treeY + 5`
-allows jumping over. (Test modes widen the epsilon and add force-collision hooks —
-see [`src/snowman.ts`](src/snowman.ts) `addTestHooks`.)
+The [collision checks](../src/snowman/collision.ts) use a horizontal radius
+of 2.5 units around each tree by default. An airborne skier clears the tree
+when `pos.y > treePos.y + 5`, whether rising or descending. The live loop
+enables these colliders when the forest is ready.
 
 ### 5.2 Rocks
 
-Rocks are generated by `mountains.ts` as terrain scenery, but only large exposed
-rocks (`size >= 1.25`) are returned as collision hazards through `rockPositions`.
-Small half-buried stones remain decorative so the slope does not become unfairly
-dense with low-visibility crashes.
+[`src/mountains/rocks.ts`](../src/mountains/rocks.ts) gives rocks of
+`size >= 1.25` a collision radius of `clamp(size * 0.75 + 0.75, 1.25, 3.0)`.
+Scattered rocks and cliffs must clear both the current course line by
+`5 + radius` and the spawn point by `10 + radius`. This exclusion also applies
+to small decorative rocks. The winding courses add rock gates centered
+8 units to either side of the line.
 
-Although rock placement now runs under the seeded world-build stream, `mountains.ts` also keeps the
-central ski line and the spawn pocket free of *collidable* rocks
-(`rockIsCollisionHazard`): a rock only becomes a hazard when `|x| >= 5` (mirroring
-the tree clear-corridor in `trees.ts`, and wide enough to cover the max rock
-radius) and it is at least `10` units from the snowman start `(0, -15)`. This
-guarantees the run is always navigable and the player never spawns on a rock.
-Decorative rocks are still rendered across the whole mountain — only their hazard
-status is suppressed.
-
-Rock collision uses the same simple 2D (x,z) distance style as trees, with a
-size-scaled radius clamped to `1.25 .. 3.0`. A rock hit ends the run unless the
-snowman is actively clearing it: `isInAir && verticalVelocity > 0` and the
-snowman origin is above the exposed rock top plus a small margin. Rocks are low
-obstacles, so their jump clearance is intentionally much lower than the tree
-clearance rule.
+An airborne skier clears a rock when `pos.y > topY + 0.5`, including after
+the apex. The hazard stores its summit height using the canonical sink
+depth. Fixtures without `topY` fall back to `rock.y + rock.size * 0.7`.
+See [rock clearance tests](../tests/rock-collision-height-tests.js) and
+[tree clearance tests](../tests/tree-jump-collision-tests.js).
 
 ### 5.3 Boundaries & reset reasons
 
@@ -648,6 +638,7 @@ clearance rule.
 | `!isInAir && pos.y < terrain - 0.5` (`fallThreshold`) | "You fell off the terrain!" |
 | tree collision | "BANG!!! You hit a tree!" |
 | exposed-rock collision | "BANG!!! You hit a rock!" |
+| Expert wipeout | "WIPEOUT!!! Crashed on the landing!" |
 | avalanche burial (main loop) | "Buried by avalanche!" |
 
 The finish string is load-bearing — `showGameOver` keys the result screen,
@@ -660,28 +651,16 @@ best-time recording, and `CourseModule.onFinish` off it.
 Several browser tests drive the **real** `updateSnowman`, and a headless harness
 compares trajectories against a frozen baseline. Two properties make this work:
 
-1. **No-input identity.** With no steering/brake input the grounded physics is
-   byte-for-byte identical to the pre-technique model: `skidScrub == 0`, the
-   snowplow branch is gated on `controls.down`, `turnForce` is only *applied*
-   under Left/Right (and preserves sign: left → `-x`, right → `+x`), and the
-   terrain-grip term only affects carve/skid, never base coast friction. This is
-   asserted, not assumed — `tests/verification/physics_invariant_harness.js`
-   reports max abs trajectory difference `0` for the coasting case and gates its
-   exit code on it. The same harness also gates the **carve-vs-skid trade-off**:
-   linked, committed carves must finish meaningfully faster (gate: >12%; measured
-   ≈40%) than chatter-skidding the same fall line, alongside the snowplow-brake,
-   `scrub ≥ baseline`, high-speed edge-scrub, **parallel-turn-reachable** (a held,
-   committed carve must lock into the `parallel` tier), and **hop-turn** (Jump+steer
-   must snap the heading far harder than a plain steer frame *and* scrub speed)
-   checks. The parallel/hop additions are all gated behind steering or jump+steer
-   input, so none of them perturb the no-input identity above. The **meaningful
-   jumps** layer (#47, §4) adds three more: **takeoff precedence** (pressing Jump on
-   a terrain-lip frame yields the stronger *manual* takeoff stamped `playerJump`,
-   while an *unpressed* lip stays a byte-identical auto-jump), **landing grade** (a
-   CLEAN manual landing finishes faster and scores higher than a SKETCHY one from the
-   same speed + airtime), and the **provenance gate** (a non-player landing earns no
-   boost or air score). All three are gated on the `playerJump` flag, so the
-   auto-jump / coasting landing path stays byte-identical — no baseline regen needed.
+1. **No-input identity.** The
+   [physics invariant harness](../tests/verification/physics_invariant_harness.js)
+   compares an untouched Blue coast with the frozen baseline and requires a
+   maximum absolute trajectory difference of zero. It also checks braking,
+   the transition from parallel to carve, the hop pivot and speed loss,
+   and a final speed advantage of more than 12% for linked carves over
+   rapid steering reversals. Jump checks cover takeoff precedence, grades,
+   Bunny suppression, scored clear limits and lip launches. In the Blue
+   fixture, a passive landing earns no boost or air score. Expert passive
+   launches follow the separate freestyle rules in §4.1.
 2. **Sources of randomness.** `RunContext` owns named seeded streams for gameplay,
    world construction and cosmetics. Auto-turn and avalanche decisions do not share
    draws with audio or particles. Run stamps include seed and physics version; custom
@@ -700,8 +679,7 @@ the no-input identity above is untouched and the invariant harness is unaffected
 Regenerate the baseline only on a **deliberate** physics change — and note it is
 **not** a verbatim copy of `src/snowman.ts`. The harness loads the baseline as a
 *classic script* through `vm.runInContext` and reads `window.Snowman.updateSnowman`,
-whereas `src/snowman.ts` is an ES module (`import * as THREE from 'three'`,
-`export const Snowman`). A raw `git show <ref>:src/snowman.ts > …snowman_baseline.js`
+whereas `src/snowman.ts` re-exports `src/snowman/index.ts` as an ES module. A raw `git show <ref>:src/snowman.ts > …snowman_baseline.js`
 would therefore write ESM `import`/`export` with no `window.Snowman`, and the next
 `npm run test:verify` would fail. Instead, port the changed `updateSnowman` (plus the
 helpers it calls) into the existing classic-wrapper shape: drop the
@@ -715,17 +693,17 @@ the same note.)
 
 ## 7. Avalanche
 
-Implemented in [`src/avalanche.ts`](src/avalanche.ts) (`AvalancheSystem`), driven
-from the main loop in [`src/snowglider.ts`](src/snowglider.ts).
+Implemented in [`src/avalanche.ts`](../src/avalanche.ts) (`AvalancheSystem`), driven
+from the main loop in [`src/game/main-loop.ts`](../src/game/main-loop.ts).
 
 ### 7.1 Trigger
 
 The trigger distance is **per difficulty tier** (D3.2d): once the player has descended
 `avalanche.triggerDistance` units past the last trigger point
 (`lastAvalancheZ - pos.z > triggerDistance`) and `avalanche.enabled`, `trigger(playerPos)`
-fires. **Blue** (default) uses `80` — its shipped `BLUE_AVALANCHE`; **Black** arms sooner at
-`60` (more slides over the run); **Bunny** is `enabled: false`, so the slide never arms. The
-tier's `avalanche` block lives in [`src/difficulty.ts`](src/difficulty.ts) and is passed to
+fires. **Blue** uses `80`. **Black** and **Expert** arm sooner at `60`.
+**Bunny** disables the slide. The
+tier's `avalanche` block lives in [`src/difficulty.ts`](../src/difficulty.ts) and is passed to
 the `AvalancheSystem` by `scene-setup.ts`; `main-loop.ts` reads `avalanche.triggerDistance`.
 `AVALANCHE_TRIGGER_DISTANCE`/`AVALANCHE_BOULDER_COUNT` are re-exported from `BLUE_AVALANCHE`
 as the single source of truth for Blue.
@@ -742,11 +720,11 @@ size  = 0.4 + rand*1.2
 ```
 
 The boulder count and `slideSpeedBase`/`slideSpeedJitter` are the tier's `avalanche` block:
-Blue is `120` boulders at `-(7 + rand*3)` m/s (today's exact slide); Black is `150` at
-`-(9 + rand*3)` — faster and heavier against its faster physics. Because the speed is one
-`Math.random()` call in the same position, Blue's spawn stream is byte-identical.
+Blue spawns 120 boulders at `-(7 + rand*3)` m/s. Black and Expert spawn 150
+at `-(9 + rand*3)`. The boulders draw from `gameplayRandom('avalanche')`
+independently of powder effects.
 
-### 7.3 Per-frame physics
+### 7.3 Fixed-step physics
 
 ```
 gravity = 18 ; friction = 0.98 ; bounce = 0.25
@@ -764,7 +742,7 @@ if (pos.y < floorY + radius):                  // ground contact
 `y = 0` instead of following the slope.
 
 **Frame-rate-independent friction.** Ground friction is a continuous per-second
-decay, so — like the snowman's coast drag (§3.4, `dragFactor`) — it is raised to
+decay, so — like the snowman's coast drag (§3.2, `dragFactor`) — it is raised to
 `dt * 60` rather than applied once per frame. Applying the raw `0.98` each frame
 made boulders decay ~4× less at the capped 10 FPS delta than at 60 FPS, so the
 grounded-slide terminal speed `2·dt / (1 − friction)` scaled ~6× with frame time —
@@ -773,16 +751,16 @@ fairness by frame rate. This is the same bug class as the snowman drag fix (PR #
 `frictionFactor` is byte-identical at the 60 Hz baseline (`dt·60 == 1` exactly when
 `dt == 1/60`, and `x ** 1 === x`), so existing avalanche tests are unchanged; only
 off-60 Hz frames are corrected. Gated by
-[`tests/verification/avalanche_framerate_harness.js`](tests/verification/avalanche_framerate_harness.js)
+[`tests/verification/avalanche_framerate_harness.js`](../tests/verification/avalanche_framerate_harness.js)
 (`npm run test:stress`), which fails hard on the per-frame-friction regression.
 
 ### 7.4 Queries (used by gameplay & UI)
 
 | Method | Purpose | Metric |
 |--------|---------|--------|
-| `checkBurial(playerPos, hitRadius=2)` | game over on contact | **3D** dist < `hitRadius + size` |
+| `checkBurial(playerPos, hitRadius=2)` | burial unless dodged (§4) | **3D** dist < `hitRadius + size` |
 | `getClosestDistance(playerPos)` | drives the warning UI | **2D** (x,z) nearest boulder |
-| `hasPassed(playerPos)` | "you survived" → reset | ≥ 80% of boulders at `z < playerZ - 10` |
+| `hasPassed(playerPos)` | "you survived" → reset | more than 80% of boulders at `z < playerZ - 10` |
 
 ### 7.5 Powder cloud (purely cosmetic — issue #49)
 
@@ -795,11 +773,11 @@ the same sprite approach as the ski snow-splash in `snow.ts`, not the boulders'
 - **Lifecycle.** Built once in the constructor (`_initPowder`), but **only when a
   `document` exists** — the headless Node avalanche tests construct the system with
   no DOM, so the pool stays empty and every powder call is a no-op there. Driven
-  from inside `update(dt)` (so it only runs while the slide is `active`), cleared by
+  from `updateCosmetics(dt)` once per render frame (so it only runs while the slide is `active`), cleared by
   `reset()` (`_hidePowder`), and freed by `dispose()`. Inactive puffs are kept
   `visible = false` so three skips them in the render traversal / transparent sort on
   the idle menu/gameplay path; emission flips a puff visible only while it is live.
-- **Emission.** Each frame `_updatePowder` spawns ~3–7 puffs at random boulders,
+- **Emission.** `_updatePowder` spawns 3–7 puffs per accumulated 1/60 s at random boulders,
   near each boulder's base, inheriting a fraction of its velocity plus an upward
   loft and lateral spread. Round-robin over the pool; emission stops early once all
   puffs are in use, so the cloud reaches a steady density rather than growing
@@ -810,37 +788,37 @@ the same sprite approach as the ski snow-splash in `snow.ts`, not the boulders'
 - **Determinism.** The powder is entirely cosmetic — it never reads or writes the
   snowman's `pos`/`velocity` or the boulder physics, so the physics-invariant
   harness and the burial/`getClosestDistance`/`hasPassed` contracts are unchanged.
-  It honors the snow-effects convention (like falling snow / ski splash) of running
-  regardless of `prefers-reduced-motion`, which gates only camera motion (§9).
+  Powder remains active under reduced motion, while the camera shake in §9 is disabled.
 
 ---
 
 ## 8. Course timing & ghost
 
-Implemented in [`src/course.ts`](src/course.ts). Physics-adjacent: it reads the
+Implemented in [`src/course.ts`](../src/course.ts). Physics-adjacent: it reads the
 snowman's position but applies no forces (gates are decorative and never collide).
 
 - Geometry: `START_Z = -15`, `FINISH_Z = -195`, checkpoints at `-60, -105, -150`,
   `COURSE_LENGTH = 180` (1 unit = 1 m).
-- Trajectory recorded at `SAMPLE_INTERVAL = 0.05 s` (~20 Hz) and replayed as a
-  translucent "ghost" via linear interpolation (`ghostPositionAt(t)`), with an
-  AHEAD/BEHIND readout from `ghostTimeAtZ(z)` (time-at-depth).
-- Medals are relative to the player's own best: new record (`< best`), silver
-  (`≤ best*1.10`), bronze (`≤ best*1.25`), else finished. Best splits and the ghost
-  persist to `localStorage` (`snowgliderBestSplits`, `snowgliderGhost`) and commit
-  only on a personal best.
+- The game samples the trajectory at a target interval of 0.05 s.
+  Eligible canonical bests store splits and a trajectory per level, with a
+  world seed and physics version for compatibility. The ghost skier and its
+  live ahead/behind display are hidden (`GHOST_VISIBLE = false`).
+- Regular eligible finishes compare against the player's previous best.
+  A faster time earns a new record, a time within 10% earns silver, and a
+  time within 25% earns bronze. [Daily Mountain](DAILY_CHALLENGE.md) keeps
+  its own results.
 
 ---
 
 ## 9. Camera "juice"
 
-Implemented in [`src/effects.ts`](src/effects.ts); applied in the render step and
+Implemented in [`src/effects.ts`](../src/effects.ts); applied in the render step and
 then reverted so the camera manager's smoothing never re-ingests its own shake.
 
 - **Speed FOV.** `BASE_FOV = 75` widens toward `MAX_FOV = 88` as speed approaches
   `FOV_SPEED_REF = 28`, smoothed at `dt*3`.
 - **Shake.** Transient impulses (`addShake`, capped 2.5, decay `dt*4`) plus a
-  sustained avalanche-proximity shake `danger² * 0.6`, where
+  sustained avalanche-proximity shake `danger² * 0.25`, where
   `danger = clamp((WARN_FAR - dist)/(WARN_FAR - WARN_NEAR))`, `WARN_NEAR = 9`,
   `WARN_FAR = 70`.
 - All of the above is disabled under `prefers-reduced-motion`.
@@ -849,24 +827,26 @@ then reverted so the camera manager's smoothing never re-ingests its own shake.
 
 ## 10. Constants quick reference
 
+Tier-dependent values refer to Blue unless specified. See [§3](#3-skiing-model)
+for the other levels. Source paths are relative to `src/`.
+
 | Constant | Value | Where |
 |----------|-------|-------|
-| Frame `delta` cap | 0.1 s | `snowglider.js` |
-| Start position / velocity | `z=-15`, `vz=-3.0` | `snowman.js` |
-| Ground gravity (slope pull) | 9.8 | `snowman.js` |
-| Air gravity | 16 | `snowman.js` |
-| Base / max coast friction | 0.012 / 0.032 | `snowman.js` |
-| Base authority (parallel/snowplow/carve) | 19 / 24 / 10 | `snowman/physics.ts` |
-| Accel (tuck) | 10 | `snowman.js` |
+| Fixed step / max steps per frame | 1/60 s / 8 | `game/main-loop.ts` |
+| Start position / velocity | `z=-15`, `vz=-3.0` | `snowman/physics.ts` |
+| Ground gravity (slope pull) | 9.8 | `difficulty.ts` |
+| Air gravity | 16 | `difficulty.ts` |
+| Base / max coast friction | 0.012 / 0.032 | `difficulty.ts` |
+| Base authority (parallel/snowplow/carve) | 19 / 24 / 10 | `difficulty.ts`, `snowman/physics.ts` |
+| Accel (tuck) | 10 | `difficulty.ts` |
 | Straight grounded tuck drag factor | 0.75 × base drag | `snowman/physics.ts` |
-| Brake decel (light → full wedge) | 3.14 → 5.68 (lerp by `plowCharge`) | `snowman.js` |
-| Plow build / release rate | 1.6 / 4.0 per s | `snowman.js` |
-| Max skid scrub (uncommitted) | 0.10 + 0.008 tax | `snowman.js` |
-| Carve scrub relief | 0.92 | `snowman.js` |
-| Carve build / release rate | 1.5 / 3.0 per s | `snowman.js` |
-| Carve lock threshold | `carveCharge > 0.6` | `snowman.js` |
-| Carve body-lean clamp | 0.42 rad (~24°) | `snowman.js` |
-| Hop turn pivot / speed-keep / pop / cooldown | 0.4 rad / 0.82 / 5.0 / 0.45 s | `snowman.js` |
+| Brake decel (light → full wedge) | 3.14 → 5.68 (lerp by `plowCharge`) | `difficulty.ts` |
+| Plow build / release rate | 1.6 / 4.0 per s | `snowman/physics.ts` |
+| Max skid scrub (uncommitted) | 0.10 + 0.008 tax | `difficulty.ts`, `snowman/physics.ts` |
+| Carve scrub relief | 0.92 | `snowman/physics.ts` |
+| Carve build / release rate | 1.5 / 3.0 per s | `difficulty.ts` |
+| Carve lock threshold (Blue) | `carveCharge > 0.6` | `difficulty.ts` |
+| Hop turn pivot / speed-keep / pop / cooldown | 0.4 rad / 0.82 / 5.0 / 0.45 s | `snowman/physics.ts` |
 | Manual pop relative to slope / natural lip (Blue) | `min(14.5, 10 + 0.4v)` / `6 + 0.3v` | `snowman/physics.ts` |
 | Air drag rate | 0.05/s | `snowman/physics.ts` |
 | Base landing scrub | `min(0.5, vImpact*0.015)` | `snowman/physics.ts` |
@@ -879,111 +859,31 @@ then reverted so the camera manager's smoothing never re-ingests its own shake.
 | Avalanche dodge score / escape impulse (JP-3) | 250 / ×1.10 (once per slide) | `game/main-loop.ts` |
 | Lip launch (JP-6): K / min / max / sample dist | 1.0 / 4 / 16 m/s / 2 u | `snowman/physics.ts` |
 | Combo chain (JP-7): step factor / cap | ×1.25 / ×3 | `game/combo.ts` |
-| Expert lip crossing (v5) | Forward > 7 m/s, rise > 0.8 u | `snowman/physics.ts` |
+| Expert lip crossing | Forward > 7 m/s, rise > 0.8 u | `snowman/physics.ts` |
 | Expert kickers (JP-6) | 3 × `{length 7, halfWidth 7, height 3.0}` (u² ramp) | `difficulty.ts` `features` |
 | Freestyle spin / flip rate (Expert, #32) | 360 / 300 deg/s | `snowman/physics.ts` |
 | Freestyle score (per 180° spin / 360° flip / grab s) | 40 / 120 / 60 | `snowman/physics.ts` |
 | Freestyle landing tolerance (spin / flip residual) | 60° / 75° | `snowman/physics.ts` |
 | Freestyle grab min hold / under-rotation penalty | 0.25 s / ×0.5 + SKETCHY | `snowman/physics.ts` |
 | Body roll / tuck pitch limits | 0.42 / 0.50 rad | `snowman/pose.ts` |
-| Tree collision radius | 2.5 | `snowman.js` |
-| Rock hazard min size / radius clamp | 1.25 / `1.25 .. 3.0` | `mountains.ts`, `snowman.ts` |
-| Rock hazard clear-zone (path half-width / start radius) | `|x|>=5` / `10` from `(0,-15)` | `mountains.ts` |
-| Off-mountain / fall bounds | `|x|>120` / `terrain−0.5` | `snowman.js` |
-| Downhill terrain bias | `(z+30)*0.12` for `z<-30` | `mountains.js` |
-| Avalanche trigger distance (per tier) | Blue 80 / Black 60 / Bunny off | `difficulty.ts` |
-| Avalanche count / initial speed (per tier) | Blue 120 / `-(7+r*3)` · Black 150 / `-(9+r*3)` | `difficulty.ts` |
-| Avalanche gravity / bounce / friction | 18 / 0.25 / 0.98 | `avalanche.js` |
-| Course length / checkpoints | 180 / `-60,-105,-150` | `course.js` |
-| FOV range / ref speed | 75–88 / 28 | `effects.js` |
-| Wind base / gust range / prevailing angle / gust rate | 2.4 / 4.8 / 0.35 rad / 0.7 rad/s | `wind.js` |
+| Tree collision radius | 2.5 | `snowman/collision.ts` |
+| Rock hazard min size / radius clamp | 1.25 / `1.25 .. 3.0` | `mountains/rocks.ts`, `snowman/collision.ts` |
+| Rock exclusion from lane / spawn | 5 / 10 plus radius | `mountains/rocks.ts` |
+| Off-mountain / fall bounds | `abs(x)>120` / `terrain−0.5` | `snowman/collision.ts` |
+| Downhill terrain bias | `(z+30)*0.12` for `z<-30` | `mountains/terrain.ts` |
+| Avalanche trigger distance | Blue 80 / Black and Expert 60 / Bunny off | `difficulty.ts` |
+| Avalanche count / initial speed | Blue 120 / `-(7+r*3)` · Black and Expert 150 / `-(9+r*3)` | `difficulty.ts` |
+| Avalanche gravity / bounce / friction | 18 / 0.25 / 0.98 | `avalanche.ts` |
+| Course length / checkpoints | 180 / `-60,-105,-150` | `course.ts` |
+| FOV range / ref speed | 75–88 / 28 | `effects.ts` |
+| Wind base / gust range / prevailing angle / gust rate | 2.4 / 4.8 / 0.35 rad / 0.7 rad/s | `wind.ts` |
 
 ---
 
 ## 11. Wind (cosmetic)
 
-Implemented in [`src/wind.ts`](src/wind.ts) (`Wind`), advanced once per render frame from
-the main loop. **Wind is cosmetic — it never touches `pos`/`velocity`.** It exists so the
-snowfall, the scarf, the trees, and the audio bed all read *one* agreed-upon wind instead
-of each faking its own (issue #253).
-The current implementation and sound/render validation are detailed in [WIND.md](WIND.md).
-
-- **The field.** A single global horizontal vector `W(t)`: a prevailing direction that
-  wanders slowly around `prevailingAngle`, times a magnitude `base + gustRange·gust(t)`.
-  `gust(t) ∈ [0,1]` is a deterministic layered sum of sines (three octaves whose
-  amplitudes sum to 1). Defaults in the constants table above (magnitude ≈ 2.4–7.2).
-  Strength uses the fixed 7.2-unit reference, so a weak configured breeze stays weak.
-  A profile with no gust range reports zero gust. Tuning inputs are finite/bounded.
-- **Deterministic.** `W` is a pure function of an internal clock (`Wind.update(dt)`
-  advances it; `Wind.reset()` rewinds to `t = 0` each run) — **no `Math.random()` / no
-  `Date.now()`** — so screenshots are reproducible and, if a wind *force* is ever added to
-  the player, the invariant harness can inject a fixed wind. `configure({...})` swaps the
-  profile (e.g. a calmer vs. gustier difficulty tier).
-- **Consumers.** Snow drift (`snow.ts`: flakes relax toward the air velocity with
-  analytically integrated drag and bounded flutter — lighter flakes follow air more
-  closely — and the ski splash is advected by `SPLASH_WIND`). The shared billboard
-  batch projects restrained streaks into the current camera without extra draws.
-  Scarf streaming (`snowman-flex.ts`: the scarf tail trails the **apparent** wind
-  `(wind − velocity)` resolved into the snowman's local frame — sideways in a crosswind,
-  lifted fore/aft in a head/tail wind — plus a light brace-into-the-wind body lean; the
-  main loop computes the local-frame apparent wind and passes it in as `windSway`/
-  `windStream`, both defaulting to 0 so the no-wind pose is byte-identical; exponential
-  relaxation keeps the wind response consistent across frame rates).
-  Tree sway (`mountains/trees.ts`: the instanced forest leans downwind via a GPU vertex
-  sway — an `onBeforeCompile` injection on the instanced tree materials, driven by a shared
-  uniform set the main loop refreshes once per frame from `Wind.dir()`/`strength()`. The
-  trunk material is "rooted" so the bend is planted at the base while the canopy above it
-  sways as a unit; a spatial phase from each tree's INSTANCE origin (`instanceMatrix[3]`)
-  desyncs neighbouring trees while keeping every vertex of one tree in the same swing —
-  a per-vertex world-x/z phase (the first cut) made parts of one tree lean independently,
-  which at the widened amplitude crumpled the EZ archetype pines into diagonal scraggle
-  (the "realistic trees disappeared from the foreground" regression). The needle flutter's
-  along-tree variation likewise keys off the scale-independent `swayWeight`, not raw
-  local-space frequencies (the EZ geometries are ~5x their world size in local units).
-  The amplitude band (`TREE_SWAY_MIN_AMP`..`TREE_SWAY_MAX_AMP` = 0.06..0.9 world units at
-  full canopy weight) and the 0.6-static / 0.4-oscillating split are tuned so a gust visibly
-  whips the ~8-14u trees (~5° treetop swing) and a lull relaxes them — the first cut capped
-  at 0.35u (~1.5°), imperceptible at chase distance. No position/collision change, so it is
-  invariant-safe; the load-carrying families use per-forest instance attributes.
-  EZ branches, needles and anchored snow share their host root's phase/load response.
-  Position, lighting normals/tangents and shadow-depth geometry deform together).
-  Audio bed (`sfx.ts`: `windAudioForMotion` uses apparent air speed `|wind - velocity|`
-  plus the shared environmental strength, so a headwind sounds stronger than a
-  following wind. Continuous beds update after camera framing and use gentle stereo
-  panning toward the incoming wind). The audio bed reads the field even under `prefers-reduced-motion` — it
-  is the one consumer that stays audible when *visible* motion is damped (the reduced-motion
-  gate lives in each visual consumer, not in `Wind` itself).
-- **Gust turbulence (audio, `sfx.ts`).** A broad low-band noise layer replaces the
-  earlier narrow high-Q whistle. `Sfx.updateWindHowl(strength, gust, pan)` retains the
-  compatibility API; its gain comes from `howlGainForWind(strength)` and its filter
-  opens from 240 to 560 Hz with the gust. Gain, filter and pan ease over 220 ms.
-  Five noise beds use decorrelated offsets in one private seeded six-second buffer.
-  Keyed on `strength`, which is 0 in a dead-calm field, so the howl is exactly silent with
-  no wind. It reads wind/player/camera state without writing physics.
-- **Snow load & shedding (Phase B, cosmetic).** Every placed tree carries a CURRENT snow
-  load (0..1) in a registry inside `mountains/trees.ts`, exposed as two live-updatable
-  per-instance attributes: `aSnowLoad` (absolute — a laden part sways at
-  `1 − TREE_LOAD_DAMP·load` of the free amplitude and bows `TREE_LOAD_DROOP·load` world
-  units, matched in the shadow-depth materials) and `aSnowRatio` (current/base — the snow
-  caps/shelves scale toward `TREE_SNOW_SHRINK_MIN` as the load sheds). Base loads reuse
-  **existing** randomness only: the stylized path threads `collectTree`'s pre-existing
-  per-tree `snowLoad` draw (the seeded placement `Math.random()` sequence the harnesses
-  baseline is untouched — the new geometry clones mint their uuids under the same private
-  RNG swap as the depth materials), and the EZ path derives load from the placement hash
-  that already sizes its shelves. `src/tree-shed.ts` makes the load DYNAMIC: a gust front
-  (rising edge of `Wind.gust()`, cooldown-limited) picks the most laden trees within a
-  radius of the player, dumps them fast (`keep` fraction survives; puff sprites burst off
-  the crown, document-guarded like the avalanche powder), then re-ladens them slowly.
-  `TreeShed.update()` returns the frame's shed events; the main loop voices each via
-  `Sfx.treeShed(distance)` (a soft low "whump", `shedGainForDistance`), and feeds
-  `Sfx.updateForest(strength, gust, proximity)` — a bright needle-rustle noise bed gated on
-  wind × `forestProximityAt(treePositions, x, z)`, so an open bowl at any wind and a calm
-  glade are both exactly silent. Ground snow collars sit outside every tree's attribute
-  ranges (load 0 / ratio 1), so they never droop, shrink, or shed. Reduced motion keeps the
-  whole shed system inert (static base loads); `TreeShed.reset()` re-ladens the forest on
-  every run reset so the deterministic gust cycle replays identically.
-- **Why this is invariant-safe.** Because no consumer writes `pos`/`velocity`, the
-  no-input coasting path stays byte-identical to the frozen baseline (§6) — adding wind
-  needed **no** baseline regeneration. A wind *force* on the skier would be the opposite: a
-  deliberate §6 physics change requiring a baseline regen + a new harness gate, which is
-  why it is deferred to a separate, opt-in (tier-gated) follow-up.
+The [wind field](../src/wind.ts) advances once per rendered frame during
+the intro and live descent. Trees, powder, flakes, scarf and sound share
+the same sample. They do not move the skier or the collision geometry.
+See [Wind, snow and sound](WIND.md) for current sway, snow-load and
+audio behavior, including reduced motion and verification.

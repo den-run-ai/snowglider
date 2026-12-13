@@ -33,11 +33,11 @@ There are eleven main types of tests:
    - Mute-button UI creation
 
 5. **Auth Tests** (`auth-tests.js`)
-   - Loads the real `src/auth.js` module under jsdom with mocked Firebase
+   - Loads the real `src/auth.ts` module under jsdom with mocked Firebase
    - Tests popup sign-in, touch sign-in, sign-out, and auth error handling
 
 6. **Scores Tests** (`scores-tests.js`)
-   - Loads the real `src/scores.js` module under jsdom with mocked Firestore
+   - Loads the real `src/scores.ts` module under jsdom with mocked Firestore
    - Tests score validation, local best-time storage, leaderboard reconciliation, and leaderboard filtering
 
 7. **Regression Tests** (`regression-tests.js` and `browser-regression-tests.js`)
@@ -74,8 +74,10 @@ There are eleven main types of tests:
 
 ### Command-line Tests
 
-Run the full Node suite:
+Build the production artifacts first so the Node suite can check cached shells and the service worker.
+
 ```bash
+npm run build
 npm test
 ```
 `npm test` runs [`tests/run-node-suite.js`](run-node-suite.js), an
@@ -89,7 +91,6 @@ line and a final summary, and exits non-zero if any suite fails.
 Local runs default to one worker. Use `NODE_SUITE_WORKERS=4 npm run test:coverage`
 to match CI. The range is 1–4. Parallel runs schedule the longest simulations
 first and keep process isolation and the c8 coverage directory for each file.
-Build first to include the cached score shell and service worker artifact checks.
 
 `npm run typecheck:all` uses the locked TypeScript compiler in build mode across
 all four no-emit projects and then audits file inclusion. To force a cold run,

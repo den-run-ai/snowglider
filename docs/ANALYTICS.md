@@ -40,9 +40,10 @@ request has a 30-second deadline.
 
 ### Interpreting the results
 
-- Gameplay scores use the current `PHYSICS_VERSION` and the complete difficulty registry,
-  including Expert. Old seasons are excluded. The server's shared score limits determine
-  plausibility. Unranked-only finishes do not imply a missing global leaderboard entry.
+- Gameplay scores use the current `PHYSICS_VERSION` and the per-level limits in
+  [score-limits.ts](../src/score-limits.ts). All four regular levels have ranked
+  boards. Daily and practice finishes do not appear on them. The report excludes
+  previous seasons.
 - Firestore timelines show latest login/current personal-best dates, **not** visit/run
   counts. The finish distribution includes a player's best in each completed tier; it is
   not a distribution of every attempt. Guests are intentionally absent from Firestore.
@@ -73,8 +74,9 @@ collection. This gate does not change authentication or Firestore availability.
 
 ## Gameplay and performance dimensions
 
-Use `complete_run` as the canonical finish event; `new_high_score` is a separate personal-best
-signal, not another finish. Run events include `difficulty`, `physics_version`, `practice`
+Count finishes with `complete_run`. The separate `new_high_score` signal compares a
+signed-in player's time with their locally known account best before server confirmation.
+Run events include `difficulty`, `physics_version`, `practice`
 and `timing_compromised` context. Register dimensions needed for exploration rather than
 creating a new event for each tier or release.
 
@@ -104,6 +106,16 @@ not later URL edits. Register both as event-scoped dimensions. Daily finishes
 deliberately retain `practice = true` and `score_eligible = false` to isolate them
 from canonical ranking; include them when measuring gameplay, completion and replay.
 These fields emit no challenge date, seed, identifier, nonce or shared target.
+
+`challenge_entry=friend` indicates a run opened from a shared link. A daily link
+qualifies with a valid `beat` target or a single `via=share` marker. Regular and
+practice links use `via=share` with a matching `play` level. Count targetless
+invitations, including shared crashes, when measuring incoming play.
+
+For outgoing actions, `share_result` records the `method` and `stage`. The stage
+distinguishes a platform link (`intent`), a copy (`clipboard`) and a native share
+(`handoff`). None confirms that a post was published or a friend played.
+
 The existing analytics reporter inventories tracked events and summarizes Firestore
 account records; it does not implement a new GA4 replay/cohort report.
 
@@ -145,7 +157,7 @@ Crashlytics setup applies unchanged to this static web application.
 
 The preview's optional breadcrumbs also collect navigation, user-action and network trace
 information. Enabling them changes the data collected; review redaction and delivery before
-using them. This PR's GA4 diagnostics do not claim to activate Crashlytics, Firebase
+using them. The existing GA4 diagnostics do not enable Crashlytics, Firebase
 Performance Monitoring or Cloud Trace.
 
 Official references:
