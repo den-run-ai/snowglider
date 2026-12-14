@@ -65,6 +65,9 @@ async function main() {
     check(`serves shell for ordinary player query ${search}`,
       c.shouldServeAppShell({ pathname: '/', search }) === true);
   }
+  for (const pathname of ['/how-to-play', '/how-to-play/', '/how-to-play/index.html', '/robots.txt', '/sitemap.xml']) {
+    check(`never replace ${pathname} with the game`, !c.shouldServeAppShell({ pathname, search: '?ref=club' }));
+  }
   check('do NOT serve shell for /auth.html', c.shouldServeAppShell({ pathname: '/auth.html', search: '' }) === false);
   check('do NOT serve shell for /tests/...', c.shouldServeAppShell({ pathname: '/tests/x.html', search: '' }) === false);
   check('do NOT serve shell for /src/...', c.shouldServeAppShell({ pathname: '/src/main.js', search: '' }) === false);

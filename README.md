@@ -3,11 +3,9 @@
 [![CI/CD](https://github.com/den-run-ai/snowglider/actions/workflows/ci.yml/badge.svg)](https://github.com/den-run-ai/snowglider/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/den-run-ai/snowglider/branch/main/graph/badge.svg)](https://codecov.io/gh/den-run-ai/snowglider)
 
-A cheerful snowman shredding mountain snow powder in a playful Three.js animation. ⛄️🎿
+Race a snowman down the mountain in a free 3D skiing game. Learn to carve on Bunny, escape the avalanche on Blue or challenge a friend to beat your Daily Mountain time.
 
-www.snowglider.ai
-
-
+[Play SnowGlider](https://snowglider.ai/) · [Controls and skiing tips](https://snowglider.ai/how-to-play/)
 
 https://github.com/user-attachments/assets/6eed3feb-0352-42bc-9768-91654e93b5e1
 

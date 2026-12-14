@@ -1,0 +1,53 @@
+/* Standalone player guide. Keep the game's full-screen layout out of this page. */
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  color: #143745;
+  background: #f4f9fa;
+  font: 1.1rem/1.6 system-ui, sans-serif;
+}
+header, .daily { background: #112f3b; color: #f5ffff; }
+nav, main { width: min(90%, 1000px); margin: auto; }
+nav, .brand, .play { display: flex; align-items: center; gap: .6rem; }
+nav { justify-content: space-between; padding: 10px 0; }
+a { color: #00685f; text-underline-offset: .2em; font-weight: 700; }
+a:hover { text-decoration-thickness: 2px; }
+a:focus-visible { outline: 3px solid #ea6921; outline-offset: 4px; }
+nav a { color: #87e6d9; font-size: 1rem; padding: 10px 0; }
+.brand { color: white; font-size: 1.3rem; letter-spacing: -.04em; text-decoration: none; }
+.brand svg { color: #87e6d9; }
+h1, h2 { margin: 0; line-height: 1.08; letter-spacing: -.04em; text-wrap: balance; }
+h1 { font-size: clamp(2.5rem, 6vw, 4.5rem); }
+h1 span { color: #00736b; }
+h2 { font-size: clamp(1.65rem, 4vw, 2.15rem); }
+p { margin: 1.2rem 0 0; }
+section { max-width: 740px; margin: clamp(2rem, 5vw, 4rem) auto; }
+.intro { max-width: none; display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 5%; }
+.course { display: block; width: 100%; border-radius: 24px; }
+.play {
+  display: inline-flex;
+  gap: 1.3rem;
+  margin-top: 1.3rem;
+  border-radius: 10px;
+  background: #80dbd0;
+  color: #102d35;
+  padding: .7rem 1.25rem;
+  text-decoration: none;
+}
+.play:hover { background: #98efe4; }
+table { margin-top: 1.5rem; border-collapse: collapse; width: 100%; text-align: left; }
+th, td { padding: .75rem; border-bottom: 1px solid #ccdee2; }
+thead { background: #e0eeef; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 1.4rem 2rem; margin: 1.5rem 0; }
+dd { margin: 0; }
+dt a { display: inline-block; padding: 10px 0; margin: -10px 0; }
+.daily { padding: clamp(1.4rem, 4vw, 2.5rem); border-radius: 20px; }
+.daily p { color: #d7eaf1; }
+@media (max-width: 720px) {
+  body { font-size: 1rem; }
+  .intro { grid-template-columns: 1fr; gap: 1.5rem; }
+  .course { max-width: 420px; justify-self: center; }
+  th, td { padding: .65rem .35rem; }
+  dl { display: block; }
+  dt { margin: 1.25rem 0 .3rem; }
+}
