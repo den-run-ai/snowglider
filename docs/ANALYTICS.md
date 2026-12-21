@@ -219,6 +219,11 @@ do not contain raw input, precise positions, a persistent ID or an input timelin
 | `result_shown` | The recap was revealed while visible, after any crash preview. |
 | `replay_requested` | Restart or the daily action was invoked from the result. This belongs to the previous tier. Look for a later `game_start` to check handoff. |
 
+A first desktop run shows the steering keys until the player steers
+([`steer-prompt.ts`](../src/ui/steer-prompt.ts)). It sends no event of its own.
+Compare `run_first_steer` users with `game_start` users on desktop across that
+release, and read `run_first_steer` by `sim_bucket` once it is registered.
+
 For an apparent loss before a result, check first frame, input, five seconds and
 checkpoint reach by tier. Check interruptions and timing flags separately. For a
 loss after a result, inspect reveal, replay intent and subsequent starts. A later

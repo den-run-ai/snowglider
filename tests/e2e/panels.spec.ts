@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { gotoGame, mockFirebase, startGame, type GameWindow } from './helpers';
+import { getPos, gotoGame, mockFirebase, startGame, waitForDownhillTravel, type GameWindow } from './helpers';
 
 const panels = [
   { container: '#controlsInfo', header: '#controlsHeader', toggle: '#toggleControls', content: 'controlsContent' },
@@ -559,6 +559,55 @@ test('expanded guest account leaves Stats scrollable above the camera on narrow 
       await expectHudLayout(page);
     }
   }
+});
+
+test('a first keyboard run shows the keys clear of the HUD until the player steers', async ({ page, hasTouch }, testInfo) => {
+  test.setTimeout(120_000);
+  await gotoGame(page);
+  // The prompt is off under automation, like the intro and crash debris.
+  await page.evaluate(() => { (window.testHooks ??= {}).steerPromptEnabled = true; });
+  await startGame(page);
+  const prompt = page.locator('#steerPrompt');
+  const travel = async (): Promise<void> => {
+    const from = (await getPos(page))!;
+    await waitForDownhillTravel(page, from.z, 0.5);
+  };
+  if (hasTouch) {
+    // Phones and tablets show labelled steer, speed and brake buttons instead.
+    await travel();
+    await expect(prompt).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('snowgliderSteerLearned'))).toBeNull();
+    return;
+  }
+
+  // Brake is not steering: it keeps the prompt up and holds the skier near the
+  // start, so slow software rendering cannot end the run while the layout is measured.
+  await expect(prompt).toBeVisible();
+  await page.keyboard.down('ArrowDown');
+  // Bunny has no jump key. A narrow window wraps the keys onto two lines.
+  for (const viewport of [page.viewportSize()!, { width: 520, height: 700 }, { width: 900, height: 420 }]) {
+    await resizeAndSettle(page, viewport);
+    await expect(prompt).toBeVisible();
+    await expect(prompt).toContainText('Steer through the gates');
+    await expect(page.locator('#steerPromptJump')).toBeHidden();
+    await expectInsideViewport(page, '#steerPrompt');
+    for (const selector of [
+      '#courseHud', '#controlsInfo', '#authContainer', '#gameStatsContainer',
+      '#cameraControls', '#resetBtn', '#cameraToggleBtn', '#audioControlBtn',
+    ]) await expectNoOverlap(page, '#steerPrompt', selector);
+  }
+  await testInfo.attach('key-prompt-short-window', { body: await page.screenshot(), contentType: 'image/png' });
+
+  await page.keyboard.down('ArrowLeft');
+  await expect(prompt).toBeHidden();
+  await page.keyboard.up('ArrowLeft');
+  expect(await page.evaluate(() => localStorage.getItem('snowgliderSteerLearned'))).toBe('1');
+
+  // The device has steered once. The next run starts without the prompt.
+  await page.locator('#resetBtn').click();
+  await page.keyboard.up('ArrowDown');
+  await travel();
+  await expect(prompt).toBeHidden();
 });
 
 test('slope feedback starts in the correct band and resets with the existing scene', async ({ page, hasTouch }, testInfo) => {

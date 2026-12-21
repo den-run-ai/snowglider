@@ -72,6 +72,9 @@ export async function prepareRenderScenario(page: Page): Promise<string[]> {
     }
     Object.defineProperty(navigator, 'webdriver', { configurable: true, get: () => false });
     localStorage.setItem('snowgliderMuted', 'true');
+    // Scene comparisons are for a player who has steered before. The first-run
+    // key prompt is HUD, has its own layout test and would cover every phase.
+    localStorage.setItem('snowgliderSteerLearned', '1');
     // The reference scenes include Blue's jumps and avalanche.
     localStorage.setItem('snowgliderDifficulty', 'blue');
     let seed = 0x9e3779b9;

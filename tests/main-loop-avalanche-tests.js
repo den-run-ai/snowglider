@@ -254,6 +254,54 @@ async function main() {
     }
   }
 
+  // The key prompt is DOM. It goes up on the first frame with progress and comes
+  // down from a render frame once the fixed step has seen steering.
+  {
+    const { Controls } = await import('../src/controls.ts');
+    const prompt = document.createElement('div');
+    prompt.id = 'steerPrompt';
+    prompt.hidden = true;
+    const jump = document.createElement('span');
+    jump.id = 'steerPromptJump';
+    prompt.append(jump);
+    document.body.append(prompt);
+    const h = makeLoop({ avalanche: { active: false, enabled: false } });
+    const keys = Controls.getControls();
+    // Read through a call: the loop changes the attribute between checks.
+    const promptUp = () => !prompt.hidden;
+    try {
+      h.loop.startLoop();
+      check('the spawn frame does not show the key prompt', !promptUp());
+      const origin = performance.now();
+      h.loop.resetLoopState(false, origin);
+      h.loop.animate(origin + 100);
+      check('the first frame with progress shows the key prompt', promptUp());
+      check('the jump key follows the run level', jump.hidden === false);
+      h.loop.animate(origin + 200);
+      check('coasting keeps the key prompt up', promptUp());
+      h.loop.resetLoopState(false, origin + 300);
+      check('a reset puts the key prompt away', !promptUp());
+      h.loop.animate(origin + 400);
+      check('a run restarted before steering shows the key prompt again', promptUp());
+      keys.up = true;
+      h.loop.animate(origin + 500);
+      keys.up = false;
+      check('speeding up alone keeps the key prompt', promptUp());
+      keys.left = true;
+      h.loop.animate(origin + 600);
+      keys.left = false;
+      check('steering puts the key prompt away and the device remembers',
+        !promptUp() && localStorage.getItem('snowgliderSteerLearned') === '1');
+      h.loop.resetLoopState(false, origin + 700);
+      h.loop.animate(origin + 800);
+      check('a later run on this device starts without the key prompt', !promptUp());
+    } finally {
+      Controls.resetControls();
+      prompt.remove();
+      localStorage.removeItem('snowgliderSteerLearned');
+    }
+  }
+
   // The ended run can still own a queued rAF when Replay is pressed. Hold it
   // through 500 ms of results, then deliver it one tick into the next run.
   {
