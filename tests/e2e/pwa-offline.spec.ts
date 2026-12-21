@@ -13,13 +13,12 @@ import { startGame, waitForDownhillTravel, getPos } from './helpers';
 // Playwright. These specs are matched by testMatch: /pwa-.*\.spec\.ts/.
 
 /** Wait until a service worker is active (registered + activated) for this page. */
-async function waitForServiceWorkerActive(page: Page): Promise<void> {
+async function waitForControl(page: Page): Promise<void> {
+  // Registration can exist before the worker claims this page. A promise
+  // returned to waitForFunction can resolve false after the poll has ended.
+  // Check control synchronously before a reload can race first activation.
   await page.waitForFunction(
-    async () => {
-      if (!('serviceWorker' in navigator)) return false;
-      const reg = await navigator.serviceWorker.getRegistration();
-      return !!reg && !!reg.active;
-    },
+    () => navigator.serviceWorker?.controller?.state === 'activated',
     undefined,
     { timeout: 30_000 },
   );
@@ -37,11 +36,8 @@ test.describe('PWA offline mode', () => {
     // warming a cache a first-time-then-offline player would never have (Codex #363).
     await page.goto('/', { waitUntil: 'load' });
     await expect(page.locator('#startGameButton')).toBeVisible();
-    await waitForServiceWorkerActive(page);
     // clients.claim() sets the controller on this page — no online reload needed.
-    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, {
-      timeout: 30_000,
-    });
+    await waitForControl(page);
 
     // 2) Go offline and launch — the next navigation must be served entirely from the SW's
     // precache (only ONE prior online load, never warmed by a second online pass).
@@ -94,7 +90,7 @@ test.describe('PWA offline mode', () => {
       { timeout: 30_000 },
     );
     await expect(page.locator('#startGameButton')).toBeVisible();
-    await waitForServiceWorkerActive(page);
+    await waitForControl(page);
     const registrations = await page.evaluate(() =>
       navigator.serviceWorker.getRegistrations().then((r) => r.length),
     );
@@ -108,11 +104,9 @@ test.describe('PWA offline mode', () => {
     // shell for /?test=..., the deployed in-page suites would silently run against a stale
     // shell instead of the network. Prove the bypass holds WITH an active, controlling worker.
     await page.goto('/', { waitUntil: 'load' });
-    await waitForServiceWorkerActive(page);
+    await waitForControl(page);
     await page.reload({ waitUntil: 'load' });
-    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, {
-      timeout: 30_000,
-    });
+    await waitForControl(page);
 
     // Go offline. Baseline: a normal '/' navigation IS served the cached shell (so we know
     // the worker is genuinely active + serving, not simply absent).
@@ -135,11 +129,9 @@ test.describe('PWA offline mode', () => {
   test('?sw=reset unregisters the worker and clears our caches', async ({ page }) => {
     // Register the SW first.
     await page.goto('/', { waitUntil: 'load' });
-    await waitForServiceWorkerActive(page);
+    await waitForControl(page);
     await page.reload({ waitUntil: 'load' });
-    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, {
-      timeout: 30_000,
-    });
+    await waitForControl(page);
 
     // Seed a sentinel cache under our prefix so we can prove the reset cleared it.
     await page.evaluate(async () => {
