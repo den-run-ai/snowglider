@@ -333,7 +333,7 @@ class Diagnostics {
   private captureDownloadUrl: string | null = null;
   private lastOverlayPaint = 0;
   private clockSec = 0; // accumulated in-game seconds (dt sum); avoids Date.now in tests
-  private sink: DiagSink = () => {}; // structured-event transport (Firebase Analytics)
+  private sink: DiagSink | undefined; // structured-event transport (Firebase Analytics)
   private reportedAnomaly = false;   // physics anomaly reported once per run (debounce)
   private lastHealthEmitSec = 0;     // clock of the last session_health emit (heartbeat dedup)
   private notes: Array<{ atSec: number; category: string; detail: Record<string, unknown> }> = [];
@@ -341,17 +341,17 @@ class Diagnostics {
   // so teardown() can remove them all with one abort (dispose-audit / dev-HMR).
   private ac: AbortController | null = null;
   private errorBudget = new ErrorReportBudget();
-  private reportReady: () => boolean = () => true;
+  private reportReady: (() => boolean) | undefined;
   private privateErrors: Array<{ atSec: number; message: string; stack: string }> = [];
 
   /** Wire up the recorder. Safe to call once at startup. Honors the automation gate and
    *  the ?debug overlay flag; without a DOM it just enables the headless recorder.
    *  `opts.report` injects the structured-event transport (e.g. Firebase Analytics). */
-  init(cfg?: Partial<DiagConfig>, opts?: { report?: DiagSink; reportReady?: () => boolean }): void {
+  init(cfg?: Partial<DiagConfig>, opts: { report?: DiagSink; reportReady?: () => boolean } = {}): void {
     if (!DIAG_ENABLED) return;
     this.cfg = { ...DEFAULT_CONFIG, ...(cfg || {}) };
-    if (opts && opts.report) this.sink = opts.report;
-    this.reportReady = opts?.reportReady || (() => true);
+    this.sink = opts.report;
+    this.reportReady = opts.reportReady;
     if (typeof window === 'undefined') { this.active = true; return; }
 
     const automated = !!window.isTestMode ||
@@ -413,6 +413,9 @@ class Diagnostics {
     this.releaseCaptureDownload();
     this.errorBudget.clear();
     this.privateErrors = [];
+    // The singleton outlives the scene captured by both injected callbacks.
+    this.sink = undefined;
+    this.reportReady = undefined;
     this.active = false;
     if (typeof window !== 'undefined') {
       delete (window as unknown as { __snowgliderDiag?: unknown }).__snowgliderDiag;
@@ -508,7 +511,7 @@ class Diagnostics {
   /** Forward to the injected sink, swallowing any sink error (telemetry must never throw
    *  into the game loop). */
   private emit(event: string, data: Record<string, unknown>): void {
-    try { this.sink(event, data); } catch { /* a broken sink must not break the game */ }
+    try { this.sink?.(event, data); } catch { /* a broken sink must not break the game */ }
   }
 
   /** Report an error caught by a recovery boundary. Caught animation/result failures
@@ -527,10 +530,11 @@ class Diagnostics {
     this.privateErrors.push({ atSec: +this.clockSec.toFixed(2), ...report.local });
     if (this.privateErrors.length > 50) this.privateErrors.shift();
     if (this.notes.length > 50) this.notes.shift();
-    // Startup can precede Firebase initialization. A silent no-op transport must
-    // not consume the signature and suppress the same failure after it is ready.
+    // Keep local evidence while disconnected. Only a mounted transport can
+    // consume the signature and suppress later reports of the same failure.
+    if (!this.sink) return;
     let ready = false;
-    try { ready = this.reportReady(); } catch { /* optional readiness cannot throw */ }
+    try { ready = this.reportReady?.() ?? true; } catch { /* optional readiness cannot throw */ }
     if (ready && this.errorBudget.accept(event, report.params)) {
       this.emit(event, { ...report.params, ...this.errorContext() });
     }

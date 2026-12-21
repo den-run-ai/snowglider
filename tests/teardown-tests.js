@@ -392,6 +392,11 @@ async function testOwnedDomNodeRemoval(THREE, disposeGame) {
 
     const overlay = document.createElement('div');
     overlay.id = 'gameOverOverlay';
+    const actions = document.createElement('div');
+    const restartButton = document.createElement('button');
+    restartButton.id = 'restartButton';
+    actions.appendChild(restartButton);
+    overlay.appendChild(actions);
     document.body.appendChild(overlay);
 
     const toggleBtn = document.createElement('button');
@@ -412,6 +417,7 @@ async function testOwnedDomNodeRemoval(THREE, disposeGame) {
         forceContextLoss: () => {},
       },
       gameOverOverlay: overlay,
+      restartButton,
       state: { gameActive: true, animationRunning: true, debris: null, snowTrails: null, avalanche: null },
     };
 
@@ -421,6 +427,7 @@ async function testOwnedDomNodeRemoval(THREE, disposeGame) {
     check('#gameCanvas wrapper (and its canvas) removed from the document',
       document.getElementById('gameCanvas') === null && !document.body.contains(canvas));
     check('#gameOverOverlay removed from the document', document.getElementById('gameOverOverlay') === null);
+    check('a retained Restart target no longer reaches the retired overlay', restartButton.parentNode === null);
     check('#cameraToggleBtn removed from the document', document.getElementById('cameraToggleBtn') === null);
     check('index.html-authored #resetBtn is NOT removed (not instance-owned)',
       document.getElementById('resetBtn') !== null);
