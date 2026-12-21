@@ -316,6 +316,9 @@ export function frameRateHealth(summary: DiagSummary, cfg: DiagConfig): HealthVe
 
 // --- Stateful recorder + DOM overlay (the live device side) --------------------
 
+const discardReport: DiagSink = () => {};
+const alwaysReady = () => true;
+
 class Diagnostics {
   private cfg: DiagConfig = DEFAULT_CONFIG;
   private active = false;
@@ -333,7 +336,7 @@ class Diagnostics {
   private captureDownloadUrl: string | null = null;
   private lastOverlayPaint = 0;
   private clockSec = 0; // accumulated in-game seconds (dt sum); avoids Date.now in tests
-  private sink: DiagSink = () => {}; // structured-event transport (Firebase Analytics)
+  private sink: DiagSink = discardReport; // structured-event transport (Firebase Analytics)
   private reportedAnomaly = false;   // physics anomaly reported once per run (debounce)
   private lastHealthEmitSec = 0;     // clock of the last session_health emit (heartbeat dedup)
   private notes: Array<{ atSec: number; category: string; detail: Record<string, unknown> }> = [];
@@ -341,7 +344,7 @@ class Diagnostics {
   // so teardown() can remove them all with one abort (dispose-audit / dev-HMR).
   private ac: AbortController | null = null;
   private errorBudget = new ErrorReportBudget();
-  private reportReady: () => boolean = () => true;
+  private reportReady: () => boolean = alwaysReady;
   private privateErrors: Array<{ atSec: number; message: string; stack: string }> = [];
 
   /** Wire up the recorder. Safe to call once at startup. Honors the automation gate and
@@ -350,8 +353,8 @@ class Diagnostics {
   init(cfg?: Partial<DiagConfig>, opts?: { report?: DiagSink; reportReady?: () => boolean }): void {
     if (!DIAG_ENABLED) return;
     this.cfg = { ...DEFAULT_CONFIG, ...(cfg || {}) };
-    if (opts && opts.report) this.sink = opts.report;
-    this.reportReady = opts?.reportReady || (() => true);
+    this.sink = opts?.report ?? discardReport;
+    this.reportReady = opts?.reportReady ?? alwaysReady;
     if (typeof window === 'undefined') { this.active = true; return; }
 
     const automated = !!window.isTestMode ||
@@ -413,6 +416,9 @@ class Diagnostics {
     this.releaseCaptureDownload();
     this.errorBudget.clear();
     this.privateErrors = [];
+    // The singleton outlives the scene captured by both injected callbacks.
+    this.sink = discardReport;
+    this.reportReady = alwaysReady;
     this.active = false;
     if (typeof window !== 'undefined') {
       delete (window as unknown as { __snowgliderDiag?: unknown }).__snowgliderDiag;

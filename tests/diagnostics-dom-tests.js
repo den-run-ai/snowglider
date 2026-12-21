@@ -143,8 +143,11 @@ async function main() {
   check('init: error handlers are installed once', events.length === 1);
 
   let reportReady = false;
-  D.Diag.init(undefined, { report: (event, data) => events.push({ event, data }),
-    reportReady: () => reportReady });
+  const mountedTransport = {
+    report: (event, data) => events.push({ event, data }),
+    reportReady: () => reportReady,
+  };
+  D.Diag.init(undefined, mountedTransport);
   events.length = 0;
   D.Diag.reportError(new SyntaxError('before Firebase'), 'animation_loop');
   check('startup: unavailable transport does not consume the error budget', events.length === 0);
@@ -157,6 +160,11 @@ async function main() {
   // (dispose-audit). After teardown the error capture is gone, the bug-report API is
   // deleted, and the overlay node is removed; a second call is a no-op.
   D.Diag.teardown();
+  // Inactive callbacks still retain their captured scene. Check identity at
+  // final disposal without waiting for nondeterministic garbage collection.
+  check('teardown: drops both callbacks from the disposed scene',
+    !Object.values(D.Diag).includes(mountedTransport.report) &&
+    !Object.values(D.Diag).includes(mountedTransport.reportReady));
   check('teardown: deletes window.__snowgliderDiag', window.__snowgliderDiag === undefined);
   check('teardown: removes the dev overlay node', !document.getElementById('diagOverlay'));
   events.length = 0;
@@ -169,6 +177,11 @@ async function main() {
   events.length = 0;
   D.Diag.reportError(new Error('after teardown'), 'animation_loop');
   check('caught error: disabled after teardown', events.length === 0);
+  D.Diag.init(undefined, mountedTransport);
+  D.Diag.init();
+  D.Diag.note('remount_without_transport');
+  check('init without options never reuses the previous sink', events.length === 0);
+  D.Diag.teardown();
   window.isTestMode = true;
   D.Diag.init(undefined, { report: (event, data) => events.push({ event, data }) });
   D.Diag.reportError(new Error('automated'), 'animation_loop');

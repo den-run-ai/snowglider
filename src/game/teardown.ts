@@ -171,6 +171,9 @@ export function disposeGame(ctx: SceneContext, teardownListeners?: () => void): 
   //    canvas with it.) Reset/start buttons authored in index.html are NOT ours to remove.
   const removeNode = (el: Node | null | undefined): void => { el?.parentNode?.removeChild(el); };
   removeNode(ctx.renderer.domElement.parentNode); // the #gameCanvas wrapper (+ its canvas)
+  // Blink can retain the last tapped button. Detach it from the retired
+  // result controls so that reference cannot keep the scene alive.
+  removeNode(ctx.restartButton);
   removeNode(ctx.gameOverOverlay);
   if (typeof document !== 'undefined') {
     removeNode(document.getElementById('cameraToggleBtn'));
