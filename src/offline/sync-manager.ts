@@ -149,10 +149,15 @@ export async function flushPendingSync(deps: SyncDeps): Promise<Difficulty[]> {
       clearPendingSync(user.uid, tier, deps.storage);
       continue;
     }
+    // The list was read before the previous tier's request. While that request
+    // waited, this marker may have been confirmed and cleared, or replaced by a
+    // faster run. Syncing the old entry would queue and upload a settled score again.
+    const live = getPendingSync(user.uid, tier, deps.storage);
+    if (!live) continue;
     let confirmed = false;
     try {
       // Only an explicit confirmation may remove durable retry intent.
-      confirmed = (await deps.sync(user.uid, entry.time, tier)) === true;
+      confirmed = (await deps.sync(user.uid, live.time, tier)) === true;
     } catch {
       // A rejection leaves the marker for the next flush (reconnect / next sign-in).
       confirmed = false;
@@ -165,7 +170,7 @@ export async function flushPendingSync(deps: SyncDeps): Promise<Difficulty[]> {
       // confirmed. Re-read and match on time so a fresher pending best is preserved for the
       // next flush (Codex #362).
       const current = getPendingSync(user.uid, tier, deps.storage);
-      if (current && current.time === entry.time) {
+      if (current && current.time === live.time) {
         clearPendingSync(user.uid, tier, deps.storage);
         cleared.push(tier);
       }

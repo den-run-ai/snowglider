@@ -190,6 +190,28 @@ async function main() {
   check('the previous account’s remaining tier is preserved for its own retry',
     store.getPendingSync('u1', 'black', ls)?.time === 20 && store.getPendingSync('other-account', 'black', ls) === null);
 
+  // The list of markers is read once, before the first request. While Blue waits,
+  // another path can settle Black or replace it with a faster run. The flush must
+  // sync what is queued now, not what was queued when it began.
+  ls = createLocalStorageMock();
+  store.markPendingSync('blue', 28, 'u1', { recordedAt: 1, storage: ls });
+  store.markPendingSync('black', 23, 'u1', { recordedAt: 2, storage: ls });
+  store.markPendingSync('expert', 40, 'u1', { recordedAt: 3, storage: ls });
+  const liveSyncs = [];
+  const settledFlush = await sm.flushPendingSync(deps({ user: REAL_USER, firestore: true, online: true, storage: ls,
+    sync: async (_uid, time, tier) => {
+      liveSyncs.push(`${tier}:${time}`);
+      if (tier === 'blue') {
+        store.clearPendingSync('u1', 'black', ls); // confirmed by a late response or a manual retry
+        store.markPendingSync('expert', 35, 'u1', { recordedAt: 4, storage: ls }); // a faster finish
+      }
+      return true;
+    } }));
+  check('a marker settled while an earlier tier waited is not uploaded again',
+    liveSyncs.join() === 'blue:28,expert:35' && store.getPendingSync('u1', 'black', ls) === null);
+  check('a marker replaced while an earlier tier waited syncs its current time and clears',
+    settledFlush.join() === 'blue,expert' && store.getPendingSync('u1', 'expert', ls) === null);
+
   // --- resultSyncStatusCopy precedence ---
   const S = (o) => Object.assign({ online: true, firestoreAvailable: true, ranked: true, signedIn: true, anonymous: false }, o);
   check('normal online signed-in sync → no caveat', sm.resultSyncStatusCopy(S({})) === null);

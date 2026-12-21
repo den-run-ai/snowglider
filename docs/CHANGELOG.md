@@ -26,6 +26,9 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 - A failed startup now reports why: `startup_no_graphics`, `startup_load_failed`
   or `startup_error`. One marker previously covered a browser without WebGL, a
   file that did not load and an error in the game.
+- A ranked save that fails while the browser stays online now retries while the
+  page stays open: after 15 seconds, one minute, five minutes and fifteen
+  minutes. It previously waited for a reconnect, a sign-in or a reload.
 
 ## Skiing, replay and sharing — 2026-12-12
 

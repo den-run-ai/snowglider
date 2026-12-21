@@ -20,8 +20,9 @@ timing and physics. Inspect private traces before sharing them.
 2. Check whether the recap shows a device best, a pending save or a confirmed
    account save. A guest can claim the completed run from that screen. Signing
    into another account does not transfer the device best.
-3. If a save is queued, reconnect with the same account. Both the user record
-   and the leaderboard write must succeed. A confirmed personal best may be
+3. If a save is queued, stay signed in to the same account. The game retries
+   while the page stays open, on reconnect and on the next visit. Both the user
+   record and the leaderboard write must succeed. A confirmed personal best may be
    outside the public top ten.
 
 ## Sign-in fails
