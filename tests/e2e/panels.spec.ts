@@ -565,13 +565,23 @@ test('a first keyboard run shows the keys clear of the HUD until the player stee
   test.setTimeout(120_000);
   await mockFirebase(page);
   if (!hasTouch) {
+    await page.clock.install();
     // Suppress idle folding so a slow renderer cannot mask an overlapping tray.
     await page.addInitScript(() => localStorage.setItem('snowglider.panelPinned.cameraControls', 'true'));
   }
   await gotoGame(page);
   // The prompt is off under automation, like the intro and crash debris.
   await page.evaluate(() => { (window.testHooks ??= {}).steerPromptEnabled = true; });
-  await startGame(page);
+  if (!hasTouch) {
+    // Let the real game advance only a few frames per resize. Individual
+    // locator calls can otherwise each wait for a full software-rendered frame.
+    await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 2000));
+    await page.locator('#startGameButton').click();
+    await page.clock.runFor(80);
+  } else {
+    await startGame(page);
+  }
   const prompt = page.locator('#steerPrompt');
   const travel = async (): Promise<void> => {
     const from = (await getPos(page))!;
@@ -589,25 +599,36 @@ test('a first keyboard run shows the keys clear of the HUD until the player stee
   // start, so slow software rendering cannot end the run while the layout is measured.
   await expect(prompt).toBeVisible();
   await page.keyboard.down('ArrowDown');
-  // Check the first frame before a resize or idle timeout can hide the tray.
   for (const id of ['controlsInfo', 'cameraControls', 'gameStatsContainer']) {
     await expect(page.locator(`#${id} .panel-disclosure`)).toHaveAttribute('aria-expanded', 'false');
   }
   // Bunny has no jump key. A narrow window wraps the keys onto two lines.
   for (const viewport of [page.viewportSize()!, { width: 1120, height: 700 }, { width: 800, height: 700 },
     { width: 620, height: 520 }, { width: 520, height: 700 }, { width: 900, height: 420 }]) {
-    await resizeAndSettle(page, viewport);
+    await page.setViewportSize(viewport);
+    await page.clock.runFor(50);
     await expect(prompt).toBeVisible();
     await expect(prompt).toContainText('Steer through the gates');
     await expect(page.locator('#steerPromptJump')).toBeHidden();
     await expectInsideViewport(page, '#steerPrompt');
-    for (const selector of [
-      '#courseHud', '#controlsInfo', '#authContainer', '#gameStatsContainer',
-      '#cameraControls', '#resetBtn', '#cameraToggleBtn', '#audioControlBtn',
-    ]) await expectNoOverlap(page, '#steerPrompt', selector);
+    // Measure all controls against the same rendered frame.
+    const conflicts = await prompt.evaluate(el => {
+      const keys = el.getBoundingClientRect();
+      return [
+        '#courseHud', '#controlsInfo', '#authContainer', '#gameStatsContainer',
+        '#cameraControls', '#resetBtn', '#cameraToggleBtn', '#audioControlBtn',
+      ].filter(selector => {
+        const other = document.querySelector(selector)?.getBoundingClientRect();
+        if (!other?.width || !other.height) throw new Error(`Missing HUD control: ${selector}`);
+        return Math.min(keys.right, other.right) - Math.max(keys.left, other.left) > 1 &&
+          Math.min(keys.bottom, other.bottom) - Math.max(keys.top, other.top) > 1;
+      });
+    });
+    expect(conflicts, `Keyboard prompt overlaps at ${viewport.width}×${viewport.height}`).toEqual([]);
   }
   await testInfo.attach('key-prompt-short-window', { body: await page.screenshot(), contentType: 'image/png' });
 
+  await page.clock.resume();
   await page.keyboard.down('ArrowLeft');
   await expect(prompt).toBeHidden();
   await page.keyboard.up('ArrowLeft');
