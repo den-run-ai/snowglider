@@ -77,8 +77,9 @@ collection. This gate does not change authentication or Firestore availability.
 Count finishes with `complete_run`. The separate `new_high_score` signal compares a
 signed-in player's time with their locally known account best before server confirmation.
 Run events include `difficulty`, `physics_version`, `practice`
-and `timing_compromised` context. Register dimensions needed for exploration rather than
-creating a new event for each tier or release.
+and `timing_compromised` context. Register event-scoped dimensions for filtering and
+comparing releases. The four fixed course markers below also work on GA4 properties
+without custom dimensions. Never construct event names from parameters or release IDs.
 
 ### Playable-run funnel (version 2)
 
@@ -116,17 +117,63 @@ For outgoing actions, `share_result` records the `method` and `stage`. The stage
 distinguishes a platform link (`intent`), a copy (`clipboard`) and a native share
 (`handoff`). None confirms that a post was published or a friend played.
 
-The existing analytics reporter inventories tracked events and summarizes Firestore
-account records; it does not implement a new GA4 replay/cohort report.
+### Investigating gaps after Start
 
-The result boundary owns completion telemetry; score saving and later sign-in/retry do not
-emit another `complete_run`. When Analytics initializes late, up to 16 whole attempts are
-held in memory and flushed in order on active frames or auth readiness, including after a
-finish. No event payload is persisted. Overflow and throwing sinks discard whole attempts
-so a dropped start does not leave an orphan completion. Counts remain best-effort when
-Analytics is blocked, absent or the page closes before delivery. Missing events are not
-proof that a player never started or finished.
-Closing/backgrounding a tab is not automatically a crash or abandonment event.
+The private HTML and JSON reports cover the last seven complete GA4 property days,
+broken down by device and first acquisition channel. Three closed GA4 funnels start
+at `game_start` and count active users who later have a crash or finish, a crash or
+finish within 20 seconds, and a second start within 10 minutes, respectively. The
+second start can follow an in-game reset. GA4 can match across attempts or sessions.
+Use the first step of each funnel as its denominator. This is not a day-one cohort.
+The separate event table uses distinct total users per event. Users can appear in
+multiple groups. Do not subtract these rows to infer a sequence or an exit count.
+A failed funnel query is marked unavailable. The other reports stay usable.
+
+Each page marker fires at most once per document, even when a tier change remounts
+the scene. Menu readiness and loading can occur in either order relative to input.
+
+| Page marker | Observation |
+|---|---|
+| `menu_ready`, `play_requested` | A playable start menu was built, then the menu accepted a play request. |
+| `mountain_ready`, `startup_failed` | The startup status reported ready or failed with the menu still open. Very early script failures can precede telemetry. |
+| `graphics_lost` | A WebGL context loss reached the scene handler. This can happen outside a run. |
+
+Each run marker fires at most once per playable attempt. Some carry a `sim_bucket`
+of `under_5`, `5_to_20` or `20_plus` based on simulated seconds, with cutoffs at
+5 and 20. Register it as an event-scoped dimension to inspect timing. The markers
+do not contain raw input, precise positions, a persistent ID or an input timeline.
+
+| Run marker | Observation |
+|---|---|
+| `run_bunny`, `run_blue`, `run_black`, `run_expert` | One selected course at playable start. |
+| `run_automated` | The client's existing automation check matched. Absence cannot certify a human. |
+| `run_first_frame` | Rendering returned after a physics step. Actual display on the GPU is unverified. |
+| `run_first_steer`, `run_first_tuck` | First sampled single steering direction and first sampled acceleration, independently. |
+| `run_held_steer` | A continuous half second in one steering direction, measured over 30 fixed steps. |
+| `run_5s`, `run_first_checkpoint` | Five simulated seconds and crossing the first checkpoint plane, independently. |
+| `run_slow` | Cumulative dropped simulation time crossed the ranked timing limit. This cannot measure FPS or identify a cause. |
+| `run_hidden`, `run_resumed` | A running page went into the background or received pagehide, then became visible again if it resumed. A hidden tab can return. |
+| `result_shown` | The recap was revealed while visible, after any crash preview. |
+| `replay_requested` | Restart or the daily action was invoked from the result. This belongs to the previous tier. Look for a later `game_start` to check handoff. |
+
+For an apparent loss before a result, check first frame, input, five seconds and
+checkpoint reach by tier. Check interruptions and timing flags separately. For a
+loss after a result, inspect reveal, replay intent and subsequent starts. A later
+result can mean longer survival. Compare checkpoint reach alongside result timing.
+New markers increase raw event totals. Use stable measures like users and starts
+for comparisons across the instrumentation release.
+
+The result boundary owns completion telemetry. Score saving and later sign-in/retry
+do not emit another `complete_run`. Up to 16 batches are held in memory across
+attempts and page markers while Analytics loads. They flush on active frames or
+readiness, including after a finish. No event payload is persisted. Overflow drops
+the oldest batch. A sink throwing on a start discards its remaining attempt, while
+an optional marker failure leaves later outcomes enabled. Delivery is best effort.
+A blocked SDK, closing tab or the end of the reporting window can hide a result.
+Late flushing can compress GA4 event intervals. Missing telemetry cannot prove
+abandonment or a game failure.
+
+### Health and errors
 
 `session_health` contains bounded frame/performance summaries; `physics_anomaly` and
 `diag_note` cover specific failures. Browser errors use `client_error` and

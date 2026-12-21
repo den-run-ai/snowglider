@@ -38,7 +38,7 @@ import { Physics, type PlayerState } from '../player-state.js';
 import { resolveBurialOutcome } from '../avalanche.js';
 import { comboMultiplier, comboLabel, nextComboStep } from './combo.js';
 import { getDifficultyConfig } from '../difficulty.js';
-import { startRunTelemetry, endRunTelemetry } from '../run-telemetry.js';
+import { startRunTelemetry, endRunTelemetry, markRunStep } from '../run-telemetry.js';
 import { updateStatsHud, updateTimerDisplay, updateLevelHud } from '../ui/hud.js';
 import { showFatalErrorOverlay } from '../ui/fatal-error-overlay.js';
 import { type SceneContext } from './scene-setup.js';
@@ -205,9 +205,12 @@ export function createMainLoop(deps: MainLoopDeps) {
 
   // --- Physics advance (one step) -----------------------------------------------
   // The kernel step: advances the player one step at `dt`. Shared by the live loop's
-  // fixed substep and the legacy `updateSnowman(delta)` test seam. Diagnostics are NOT
-  // recorded here — they are recorded once per RENDER frame (see recordDiag) so the FPS /
+  // fixed substep and the legacy `updateSnowman(delta)` test seam. Frame health is not
+  // recorded here — it is measured once per RENDER frame (see recordDiag) so the FPS /
   // clamped-frame signal reflects the real device frame time, not the fixed 1/60 substep.
+  let steerTicks = 0;
+  let renderedProgress = false;
+  let crossedFirstGate = false;
   function stepPhysics(dt: number, stepEndMs = Infinity): UpdateResult {
     const activeShowGameOver = typeof window.showGameOver === 'function'
       ? window.showGameOver
@@ -217,10 +220,20 @@ export function createMainLoop(deps: MainLoopDeps) {
     // unchanged physics kernel) and writes the mutated scalars back into the typed
     // `player` state, returning the per-step result. The kernel itself runs the discrete
     // tree/rock collision + the finish check and calls showGameOver on a crash/finish.
+    const controls = Controls.sampleControls(stepEndMs);
+    if (Number.isFinite(stepEndMs)) {
+      // Only the live step's already-sampled controls. Count sustained steering
+      // on the fixed clock, never per paint or via a second input sample.
+      const steer = Number(controls.right) - Number(controls.left);
+      steerTicks = steer * steerTicks > 0 ? steerTicks + steer : steer;
+      if (Math.abs(steerTicks) === 1) markRunStep(state, 'run_first_steer', state.simElapsed);
+      if (Math.abs(steerTicks) === 30) markRunStep(state, 'run_held_steer', state.simElapsed);
+      if (controls.up) markRunStep(state, 'run_first_tuck', state.simElapsed);
+    }
     const result = Physics.stepPlayer(player, {
       snowman,
       delta: dt,
-      controls: Controls.sampleControls(stepEndMs),
+      controls,
       getTerrainHeight: Snow.getTerrainHeight,
       getTerrainGradient: Snow.getTerrainGradient,
       getDownhillDirection: Snow.getDownhillDirection,
@@ -283,6 +296,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     simTime += dt;
     state.simElapsed = simTime;
 
+    if (simTime >= 5 && simTime - dt < 5) markRunStep(state, 'run_5s', simTime);
     const result = stepPhysics(dt, stepEndMs);
 
     // --- Course progress: split timing, progress HUD, ghost racing ---
@@ -293,6 +307,10 @@ export function createMainLoop(deps: MainLoopDeps) {
     // ranked run can no longer bank wall-clock while frozen).
     if (CourseModule) {
       CourseModule.update(pos, simTime, snowman);
+      if (!crossedFirstGate && pos.z <= CourseModule.firstCheckpointZ) {
+        crossedFirstGate = true;
+        markRunStep(state, 'run_first_checkpoint', simTime);
+      }
     }
 
     // --- Avalanche OUTCOME resolution: ON THE FIXED GRID (#403 review) --------
@@ -698,6 +716,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       // the run as compromised.
       if (!state.timingCompromised && droppedSimTime > DROPPED_TIME_RANKED_LIMIT) {
         state.timingCompromised = true;
+        markRunStep(state, 'run_slow', state.simElapsed);
       }
       lastTime = time;
 
@@ -765,6 +784,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       // accumulator drop for the NEXT frame's substeps.)
       if (!state.timingCompromised && droppedSimTime > DROPPED_TIME_RANKED_LIMIT) {
         state.timingCompromised = true;
+        markRunStep(state, 'run_slow', state.simElapsed);
       }
       const alpha = accumulator / FIXED_DT;
       if (result) lastResult = result;
@@ -874,6 +894,10 @@ export function createMainLoop(deps: MainLoopDeps) {
       // A quality change can resize the shadow map on this very frame.
       shadowTracker.update(sunDirScratch);
       renderer.render(scene, camera);
+      if (!renderedProgress && substeps > 0) {
+        renderedProgress = true;
+        markRunStep(state, 'run_first_frame', simTime);
+      }
       if (_shake) {
         camera.position.x -= _shake.x;
         camera.position.y -= _shake.y;
@@ -902,6 +926,9 @@ export function createMainLoop(deps: MainLoopDeps) {
     // An early Replay or in-game Reset reuses the pending animation frame.
     // Count only time since this reset, including any genuine stall after it.
     lastTime = frameOrigin;
+    steerTicks = 0;
+    renderedProgress = false;
+    crossedFirstGate = false;
     Controls.syncInputHistory();
     renderQuality?.resetTiming();
     shadowTracker.reset();

@@ -16,7 +16,7 @@ import { MIN_VALID_SCORE_TIME, MAX_VALID_SCORE_TIME } from '../score-limits.js';
 // Per-tier best-time key + the active tier (Blue == the original key, unchanged).
 import { DEFAULT_DIFFICULTY, getDifficultyConfig, localBestTimeKey, readStoredDifficulty, stampLocalBestMeta, type Difficulty } from '../difficulty.js';
 import { getRunStamp } from '../run-context.js';
-import { endRunTelemetry } from '../run-telemetry.js';
+import { endRunTelemetry, markRunStep } from '../run-telemetry.js';
 import { resultSyncStatusCopy } from '../offline/sync-manager.js';
 import { isOnline } from '../offline/offline-state.js';
 import { readLocalBest, safeSetItem } from '../offline/offline-store.js';
@@ -559,7 +559,17 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     }
 
     document.body.classList.add('result-active');
-    const preview = effect?.preview ? showCrashPreview(gameOverOverlay, restartButton, effect.preview) : null;
+    // A crash may still be showing the impact animation, with replay
+    // controls hidden. Count the recap only on a visible, actionable reveal.
+    function recordReveal() {
+      if (document.hidden) {
+        document.addEventListener('visibilitychange', recordReveal, { once: true });
+      } else {
+        markRunStep(state, 'result_shown');
+      }
+    }
+    const preview = effect?.preview
+      ? showCrashPreview(gameOverOverlay, restartButton, effect.preview, recordReveal) : null;
     gameOverOverlay.style.display = 'flex';
     content.scrollTop = 0;
     gameOverOverlay.scrollTop = 0;
@@ -587,6 +597,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     openOverlayFocus(gameOverOverlay, {
       get initialFocus() { return preview?.skip.isConnected ? preview.skip : restartButton; },
       onClose: () => {
+        document.removeEventListener('visibilitychange', recordReveal);
         preview?.dispose();
         document.body.classList.remove('result-active');
         gameOverOverlay.classList.remove('options-open');
@@ -617,5 +628,6 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         }
       },
     });
+    if (!preview) recordReveal();
   };
 }

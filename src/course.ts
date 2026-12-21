@@ -1041,6 +1041,7 @@ export const CourseModule = (function () {
     reset,
     update,
     getProgress,
+    firstCheckpointZ: CHECKPOINT_Z[0]!,
     flashAir,
     flashClear,
     flashDodge,

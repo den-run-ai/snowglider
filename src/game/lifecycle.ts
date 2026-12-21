@@ -6,7 +6,7 @@
 
 import { Controls } from '../controls.js';
 import { getDifficultyConfig } from '../difficulty.js';
-import { prepareRunTelemetry } from '../run-telemetry.js';
+import { markRunStep, prepareRunTelemetry } from '../run-telemetry.js';
 import { Snow } from '../snow.js';
 import { Flex } from '../snowman-flex.js';
 import { Expression } from '../snowman-expression.js';
@@ -168,6 +168,7 @@ export function createLifecycle(deps: LifecycleDeps) {
 
   function restartGame() {
     if (signal?.aborted) return;
+    markRunStep(state, 'replay_requested');
     if (maybeRebuildForRunTier?.()) return;
     gameOverOverlay.style.display = 'none';
     closeOverlayFocus(gameOverOverlay, false);

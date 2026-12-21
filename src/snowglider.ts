@@ -34,7 +34,7 @@ import { rockCollisionRadius, ROCK_COLLISION_MIN_SIZE } from './mountains.js';
 import { AudioModule } from './audio.js';
 import { Sfx } from './sfx.js';
 import { Diag } from './diagnostics.js';
-import { flushRunTelemetry } from './run-telemetry.js';
+import { flushRunTelemetry, logPageStep, markRunStep } from './run-telemetry.js';
 import { noop } from './noop.js';
 import { CourseModule } from './course.js';
 import { EffectsModule } from './effects.js';
@@ -220,7 +220,10 @@ function mountGame(requestedTier?: Difficulty): void {
     // Route the finish score/best-time/leaderboard to the run's tier.
     getDifficulty: () => state.difficulty,
     getRunZ: () => pos.z,
-    onPlayDaily: (url, tier) => replaceScene(tier, url),
+    onPlayDaily: (url, tier) => {
+      markRunStep(state, 'replay_requested');
+      replaceScene(tier, url);
+    },
     // Keep the finish-screen tier picker directly above RESTART and reflecting the tier
     // just played, each time the overlay is shown.
     finishDifficultyPicker,
@@ -243,6 +246,20 @@ function mountGame(requestedTier?: Difficulty): void {
   const runClockGuard = automatedRun
     ? undefined
     : createRunClockGuard(state, { signal: listenerAbort.signal });
+
+  // Mobile browsers may freeze or discard the page with no unload. Observe
+  // the interruption, never turn it into a failure or stop a resumed attempt.
+  const onHide = () => markRunStep(state, 'run_hidden', state.simElapsed);
+  const onResume = () => {
+    if (!document.hidden) markRunStep(state, 'run_resumed', state.simElapsed);
+  };
+  const visibilityOptions = { signal: listenerAbort.signal };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) onHide();
+    else onResume();
+  }, visibilityOptions);
+  window.addEventListener('pagehide', onHide, visibilityOptions);
+  window.addEventListener('pageshow', onResume, visibilityOptions);
 
   // --- Per-frame run loop (see game/main-loop.ts) ---
   // Built after showGameOver (a loop dependency) exists. The loop owns `lastTime`;
@@ -799,6 +816,7 @@ function mountGame(requestedTier?: Difficulty): void {
     signal: listenerAbort.signal,
     isContextLost: () => renderer.getContext().isContextLost(),
     onLost: () => {
+      logPageStep('graphics_lost', state.difficulty);
       const startContainer = document.getElementById('startGameContainer');
       const menuVisible = !!startContainer && startContainer.style.display !== 'none';
       state.gameActive = false;

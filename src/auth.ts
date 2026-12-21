@@ -194,6 +194,9 @@ function initializeAuth(firebaseConfig: FirebaseOptions) {
       window.firebaseModules = Object.assign(window.firebaseModules || {}, {
         logEvent: logAnalyticsEvent
       });
+      // Menu events can precede both the scene mount and the auth observer.
+      try { window.dispatchEvent(new window.Event('snowglider:analytics-ready')); }
+      catch { /* An optional notification must never block sign-in. */ }
     }
 
     // Initialize ScoresModule with Firestore and Analytics instances

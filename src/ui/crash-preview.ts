@@ -1,6 +1,6 @@
 // Keep the same modal focus boundary from impact through retry. Closing it
 // (restart, scene replacement, teardown) cancels both ways to reveal the recap.
-export function showCrashPreview(overlay: HTMLElement, restart: HTMLElement, preview: Promise<void>) {
+export function showCrashPreview(overlay: HTMLElement, restart: HTMLElement, preview: Promise<void>, onReveal?: () => void) {
   const skip = document.createElement('button');
   skip.type = 'button';
   skip.id = 'skipCrash';
@@ -23,6 +23,7 @@ export function showCrashPreview(overlay: HTMLElement, restart: HTMLElement, pre
   function reveal() {
     if (!active) return;
     dispose();
+    onReveal?.();
     restart.focus({ preventScroll: true });
   }
 
