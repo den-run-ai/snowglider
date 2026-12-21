@@ -72,7 +72,9 @@ export function buildRunProgress(
   meter.setAttribute('aria-label', 'Course completed');
   const tip = document.createElement('p');
   tip.className = 'run-progress-tip';
-  tip.textContent = coachingTip(reason);
+  tip.textContent = tier === 'bunny' && checkpoints === 0 && /tree/i.test(reason)
+    ? 'Try a short tap, then release before the next turn.'
+    : coachingTip(reason);
   root.append(summary, meter, tip);
   return root;
 }

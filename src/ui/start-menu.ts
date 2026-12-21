@@ -262,14 +262,18 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
 
   // Keep the play button and difficulty choices in place on small screens.
   const defaultIntro = document.getElementById('gameIntro')?.textContent;
-  function updateSharedTarget() {
+  function updateRunIntro() {
     const intro = document.getElementById('gameIntro');
-    if (!intro || !sharedRun) return;
-    const target = sharedRun.targetMs;
-    intro.textContent = selectedDifficulty !== sharedRun.difficulty
-      ? defaultIntro ?? ''
-      : target === null ? 'A friend challenged you to finish this run.'
+    if (!intro) return;
+    if (sharedRun && selectedDifficulty === sharedRun.difficulty) {
+      const target = sharedRun.targetMs;
+      intro.textContent = target === null ? 'A friend challenged you to finish this run.'
         : `Can you beat your friend’s ${(target / 1000).toFixed(2)}s on ${getDifficultyConfig(selectedDifficulty).label}?`;
+      return;
+    }
+    intro.textContent = selectedDifficulty === 'bunny'
+      ? 'Tap left or right to dodge trees.'
+      : defaultIntro ?? '';
   }
 
   // Build (or rebuild) the start-screen difficulty picker via the shared picker
@@ -291,12 +295,12 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
         else refreshStartAccountUI();
         // Keep the controls guide + touch-note honest for the newly-selected tier.
         updateJumpCopy();
-        updateSharedTarget();
+        updateRunIntro();
         renderDailyMountainMenu(id);
       },
     });
     updateJumpCopy();
-    updateSharedTarget();
+    updateRunIntro();
     renderDailyMountainMenu(selectedDifficulty);
   }
 
