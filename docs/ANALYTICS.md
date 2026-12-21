@@ -177,10 +177,16 @@ The private HTML and JSON reports cover the last seven complete GA4 property day
 broken down by device, first acquisition channel, browser, operating system and new
 or returning visitor. A change confined to one browser engine or one platform shows
 in the browser and system groups. New or returning separates first visits from
-players who already knew the game. Three closed GA4 funnels start
-at `game_start` and count active users who later have a crash or finish, a crash or
-finish within 20 seconds, and a second start within 10 minutes, respectively. The
-second start can follow an in-game reset. GA4 can match across attempts or sessions.
+players who already knew the game. Four closed GA4 funnels start at `game_start`
+and count active users who reach the first checkpoint, crash or finish, crash or
+finish within 20 seconds, or start again within 10 minutes. A second start can
+follow Reset. A fast crash can increase the 20-second rate.
+
+A fifth funnel starts at `replay_requested` and checks for `replay_first_frame`
+within two minutes. Its denominator counts requesters. Older clients can report
+requests without this confirmation. Compare complete days after deployment.
+GA4 can match across attempts or sessions, so these are user counts. A later
+successful retry can mask a failed request by the same person.
 Use the first step of each funnel as its denominator. This is not a day-one cohort.
 The separate event table uses distinct total users per event. Users can appear in
 multiple groups. Do not subtract these rows to infer a sequence or an exit count.
@@ -217,7 +223,8 @@ do not contain raw input, precise positions, a persistent ID or an input timelin
 | `run_slow` | Cumulative dropped simulation time crossed the ranked timing limit. This cannot measure FPS or identify a cause. |
 | `run_hidden`, `run_resumed` | A running page went into the background or received pagehide, then became visible again if it resumed. A hidden tab can return. |
 | `result_shown` | The recap was revealed while visible, after any crash preview. |
-| `replay_requested` | Restart or the daily action was invoked from the result. This belongs to the previous tier. Look for a later `game_start` to check handoff. |
+| `replay_requested` | Restart or the daily action followed a visible recap. Earlier clients could also report restarts before the recap appeared. This event uses the previous level. |
+| `replay_first_frame` | The destination run rendered after advancing physics following a visible recap and a replay request. Includes same-level retries, level changes and the daily action. Excludes in-game Reset and menu starts. Uses the destination level. |
 
 For an apparent loss before a result, check first frame, input, five seconds and
 checkpoint reach by tier. Check interruptions and timing flags separately. For a

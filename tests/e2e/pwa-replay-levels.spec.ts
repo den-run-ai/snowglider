@@ -4,7 +4,7 @@ import { canonicalLayouts, layoutFingerprint } from '../helpers/course-layout';
 
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-type ReplayWindow = GameWindow & { simElapsed?: number };
+type ReplayWindow = GameWindow & { simElapsed?: number; replayModes?: unknown[] };
 
 async function verifyRun(page: Page, tier: keyof typeof canonicalLayouts, label: string): Promise<void> {
   await page.clock.runFor(50);
@@ -29,6 +29,15 @@ test('production touch replay changes all four levels through either result sele
   page.on('domcontentloaded', () => { navigations++; });
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await mockFirebase(page, baseURL);
+  await page.addInitScript(() => {
+    const modes: unknown[] = [];
+    (window as ReplayWindow).replayModes = modes;
+    window.firebaseModules = {
+      logEvent: (name, params) => {
+        if (name === 'replay_first_frame') modes.push(params?.run_mode);
+      },
+    };
+  });
   await gotoGame(page, '?intro=off');
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   expect(await page.locator('script[type="module"][src^="/assets/"]').count()).toBeGreaterThan(0);
@@ -95,6 +104,8 @@ test('production touch replay changes all four levels through either result sele
   await page.clock.runFor(50);
   expect(await page.evaluate(() => (window as ReplayWindow).gameActive)).toBe(true);
   expect(new URL(page.url()).searchParams.get('daily')).toBe('2026-01-01');
+  expect(await page.evaluate(() => (window as ReplayWindow).replayModes))
+    .toEqual(['regular', 'regular', 'regular', 'regular', 'regular', 'daily']);
   expect(new URL(page.url()).searchParams.get('level')).toBe('bunny');
   expect(await page.evaluate(() => window.__snowgliderGetRunStamp!())).toMatchObject({ practice: true, nonce: 0 });
   await expect(page.locator('#dailyReturn')).toHaveCount(0);

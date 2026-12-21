@@ -221,7 +221,7 @@ const { join } = require('node:path');
     };
     const emptyTruncated = await fetchGa4({}, syntheticOptions);
     assert(emptyTruncated.available);
-    assert.equal(reportIndex, 25);
+    assert.equal(reportIndex, 35);
     // Distinct reasons are bounded at 20 across the whole export.
     for (let index = 1; index <= 20; index++) {
       assert(emptyTruncated.warnings.some(w => w.includes('DATA_TRUNCATION_TYPE_PROPERTY') &&
@@ -275,25 +275,29 @@ const { join } = require('node:path');
       return Response.json({ funnelTable: {
         metricHeaders: [{ name: 'activeUsers' }, { name: 'funnelStepCompletionRate' },
           { name: 'funnelStepAbandonments' }, { name: 'activeUsers' }],
-        rows: ['1. game_start', '2. result'].map(name => ({
+        rows: [`1. ${body.funnel.steps[0].name}`, `2. ${step.name}`].map(name => ({
           dimensionValues: [{ value: name }, { value: 'desktop' }],
-          metricValues: [{ value: '7' }, { value: '0.1' }, { value: step.name === 'result' ? '3' : '7' }],
+          metricValues: [{ value: '7' }, { value: '0.1' }, { value: step.name === 'result' ? '3' : step.name === 'handoff' ? '1' : '7' }],
         })), metadata: { samplingMetadatas: [{}] },
       } });
     };
     const weekly = await fetchGa4({}, queryOptions);
     assert(weekly.available && weekly.warnings.some(w => w.includes('sampled')));
-    assert.equal(funnelRequests.length, 15);
+    assert.equal(funnelRequests.length, 25);
     assert.deepEqual([...new Set(funnelRequests.map(r => r.body.funnelBreakdown.breakdownDimension.name))],
       ['deviceCategory', 'firstUserDefaultChannelGroup', 'browser', 'operatingSystem', 'newVsReturning']);
     assert(funnelRequests.every(({ url, body }) => url.endsWith('/v1alpha/properties/123:runFunnelReport') &&
-      body.funnel.isOpenFunnel === false && body.funnel.steps[0].filterExpression.funnelEventFilter.eventName === 'game_start'));
-    const steps = funnelRequests.slice(0, 3).map(r => r.body.funnel.steps[1]);
+      body.funnel.isOpenFunnel === false && body.funnel.steps[0].filterExpression.funnelEventFilter.eventName ===
+        (body.funnel.steps[1].name === 'handoff' ? 'replay_requested' : 'game_start')));
+    const steps = funnelRequests.slice(0, 5).map(r => r.body.funnel.steps[1]);
     assert.deepEqual(steps[0].filterExpression.orGroup.expressions.map(e => e.funnelEventFilter.eventName),
       ['complete_run', 'game_over']);
     assert.equal(steps[1].withinDurationFromPriorStep, '20s');
     assert.equal(steps[2].withinDurationFromPriorStep, '600s');
     assert.equal(steps[2].filterExpression.funnelEventFilter.eventName, 'game_start');
+    assert.equal(steps[3].filterExpression.funnelEventFilter.eventName, 'run_first_checkpoint');
+    assert.equal(steps[4].filterExpression.funnelEventFilter.eventName, 'replay_first_frame');
+    assert.equal(steps[4].withinDurationFromPriorStep, '120s');
     const { device, firstChannel, browser, operatingSystem, newVsReturning } = weekly.gameplay;
     for (const added of [browser, operatingSystem, newVsReturning]) {
       assert.equal(added.outcomes.available, false);
@@ -301,13 +305,18 @@ const { join } = require('node:path');
     }
     assert.deepEqual(device.outcomes.rows, [{ group: 'desktop', starters: 7, reached: 4, missing: 3 }]);
     assert.equal(device.replay.rows[0].reached, 0);
+    assert.equal(device.handoff.rows[0].reached, 6);
     assert.equal(firstChannel.outcomes.available, false);
     assert.equal(firstChannel.events.rows.length, 3);
     assert.deepEqual(firstChannel.events.rows[1], { group: 'Direct', event: 'run_first_checkpoint', users: 8 });
     const table = gameplayHtml(weekly.gameplay);
     assert(table.includes('3 / 7') && table.includes('0 / 7') && table.includes('unsupported &lt;channel&gt;'));
     for (const title of ['By browser', 'By operating system', 'By new or returning']) assert(table.includes(title));
-    assert(gameplayHtml({ device, firstChannel }).includes('By device'), 'a saved report without the newer groups still renders');
+    assert(table.includes('First checkpoint') && table.includes('Replay frame within 2m / requesters') && table.includes('6 / 7'));
+    const old = { ...device, checkpoint: undefined, handoff: undefined };
+    const oldTable = gameplayHtml({ device: old, firstChannel: old });
+    assert(oldTable.includes('By device') && !oldTable.includes('Replay frame within 2m / requesters'),
+      'a saved report without the newer groups and funnels still renders');
 
     for (const malformed of [null, {}, 'unexpected', [null, 7, {}, ['unexpected']]]) {
       globalThis.fetch = async () => Response.json({ rows: [], rowCount: 0, metadata: {
