@@ -23,6 +23,9 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 - #514 tags the SDK's own page views and sessions with `is_bot` and `app_build`,
   lists the [GA4 custom definitions](ANALYTICS.md#custom-definitions) the reports
   need and adds browser, system and new-or-returning groups.
+- A failed startup now reports why: `startup_no_graphics`, `startup_load_failed`
+  or `startup_error`. One marker previously covered a browser without WebGL, a
+  file that did not load and an error in the game.
 
 ## Skiing, replay and sharing — 2026-12-12
 

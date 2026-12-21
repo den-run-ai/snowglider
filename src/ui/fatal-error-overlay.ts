@@ -30,6 +30,12 @@ function defaultReload(): void {
   }
 }
 
+/** A WebGL context could not be created, as opposed to one lost later. */
+export function graphicsUnavailable(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  return /WebGL.*context|context.*WebGL/i.test(msg);
+}
+
 export interface FatalErrorOverlayOptions {
   /** Override the reload action (tests). Defaults to `window.location.reload()`. */
   onReload?: () => void;
@@ -93,10 +99,9 @@ export function showFatalErrorOverlay(err?: unknown, opts: FatalErrorOverlayOpti
   if (title) title.textContent = opts.reason === 'context-lost'
     ? 'Graphics interrupted' : 'Something went wrong';
   if (detail) {
-    const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
     detail.textContent = opts.reason === 'context-lost'
       ? 'The game’s graphics stopped responding. Reload to start a new run.'
-      : /WebGL.*context|context.*WebGL/i.test(msg)
+      : graphicsUnavailable(err)
       ? 'Your browser couldn’t start the game’s 3D graphics. Try another browser or turn on hardware acceleration, then reload.'
       : 'An unexpected error stopped the game. Reload to start a new run.';
   }

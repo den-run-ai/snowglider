@@ -701,7 +701,16 @@ async function main() {
 
   console.log('\n--- startup failure recovery ---');
   startContainer.style.display = 'flex';
+  /** @type {string[]} */
+  const pageEvents = [];
+  const analyticsBefore = window.firebaseModules;
+  window.firebaseModules = { logEvent: (/** @type {string} */ name) => { pageEvents.push(name); } };
+  const { flushRunTelemetry } = await import('../src/run-telemetry.ts');
+  flushRunTelemetry();
+  pageEvents.length = 0;
   setStartupStatus('error', new Error('Error creating WebGL context.'));
+  check('a failed startup reports its cause beside the failure',
+    pageEvents.join() === 'startup_failed,startup_no_graphics');
   check('background failure preserves the welcome screen without a modal',
     document.getElementById('fatalErrorOverlay') === null
     && startContainer.style.display !== 'none'
@@ -723,6 +732,10 @@ async function main() {
   setStartupStatus('error', new Error('Failed to fetch game module'));
   check('failure after an early Play clears pending wait and shows recovery',
     !btn.disabled && !btn.hasAttribute('aria-busy') && !!document.getElementById('fatalErrorReloadBtn'));
+  check('a later failure in the same document adds no second cause',
+    pageEvents.filter(name => name.startsWith('startup_')).join() === 'startup_failed,startup_no_graphics');
+  if (analyticsBefore === undefined) delete window.firebaseModules;
+  else window.firebaseModules = analyticsBefore;
   check('failed early Play stops both music and the procedural wind bed', stoppedMusic && stoppedEffects);
   AudioModule.enableSound = originalEnableSound;
   Sfx.teardown = originalSfxTeardown;
