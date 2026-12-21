@@ -8,6 +8,7 @@ const { join } = require('node:path');
 (async () => {
   const { setupDom } = await import('./mocks/dom.mjs');
   const HTML = `<!doctype html><body class="game-active">
+    <div id="cameraControls" class="panel-pinned"><button class="panel-disclosure" aria-expanded="true"></button></div>
     <div id="steerPrompt" role="status" hidden><span>Steer</span><span id="steerPromptJump">Jump</span></div></body>`;
   const savedNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const setNavigator = (value) => Object.defineProperty(globalThis, 'navigator', { value, configurable: true });
@@ -28,6 +29,9 @@ const { join } = require('node:path');
     let { prompt, jump } = parts();
     assert.equal(ui.showSteerPrompt(false), true);
     assert.equal(prompt.hidden, false);
+    const camera = document.getElementById('cameraControls');
+    assert.ok(camera.classList.contains('collapsed'), 'expanded camera must not obscure the prompt');
+    assert.ok(camera.classList.contains('panel-pinned'), 'folding preserves the pin');
     assert.equal(jump.hidden, true, 'a level without a jump does not advertise the key');
     assert.equal(ui.showSteerPrompt(true), true);
     assert.equal(jump.hidden, false);
@@ -43,7 +47,9 @@ const { join } = require('node:path');
     assert.equal(ui.showSteerPrompt(true), false);
     assert.equal(prompt.hidden, true);
     ui = await load();
+    camera.classList.remove('collapsed');
     assert.equal(ui.showSteerPrompt(true), false, 'a later visit on this device stays quiet');
+    assert.ok(!camera.classList.contains('collapsed'), 'returning players keep the standard layout');
     assert.equal(prompt.hidden, true);
     env.localStorage.setItem('snowgliderSteerLearned', 'yes');
     assert.equal(ui.showSteerPrompt(true), true, 'only the value this module writes counts');

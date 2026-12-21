@@ -10,6 +10,7 @@
 // stay as they were. A test opts in with window.testHooks.steerPromptEnabled.
 import { isAutomatedClient } from '../analytics-env.js';
 import { Controls } from '../controls.js';
+import { setPanelCollapsed } from './collapsible-panel.js';
 
 const LEARNED_KEY = 'snowgliderSteerLearned';
 // Page memory. It is also the only record when browser storage is blocked.
@@ -38,6 +39,16 @@ export function showSteerPrompt(canJump: boolean): boolean {
   const prompt = element('steerPrompt');
   if (!prompt) return false;
   const show = wanted();
+  // A freshly expanded camera tray obscures the keys for the first four
+  // seconds on smaller laptops. Fold once at handoff, preserving pin settings
+  // and letting players reopen any panel immediately.
+  if (show) {
+    for (const id of ['controlsInfo', 'cameraControls', 'gameStatsContainer']) {
+      const panel = element(id);
+      const toggle = panel?.querySelector<HTMLElement>('.panel-disclosure');
+      if (panel && toggle) setPanelCollapsed(panel, toggle, true);
+    }
+  }
   const jump = element('steerPromptJump');
   if (jump) jump.hidden = !canJump;
   prompt.hidden = !show;

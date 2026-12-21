@@ -563,6 +563,11 @@ test('expanded guest account leaves Stats scrollable above the camera on narrow 
 
 test('a first keyboard run shows the keys clear of the HUD until the player steers', async ({ page, hasTouch }, testInfo) => {
   test.setTimeout(120_000);
+  await mockFirebase(page);
+  if (!hasTouch) {
+    // Suppress idle folding so a slow renderer cannot mask an overlapping tray.
+    await page.addInitScript(() => localStorage.setItem('snowglider.panelPinned.cameraControls', 'true'));
+  }
   await gotoGame(page);
   // The prompt is off under automation, like the intro and crash debris.
   await page.evaluate(() => { (window.testHooks ??= {}).steerPromptEnabled = true; });
@@ -584,8 +589,13 @@ test('a first keyboard run shows the keys clear of the HUD until the player stee
   // start, so slow software rendering cannot end the run while the layout is measured.
   await expect(prompt).toBeVisible();
   await page.keyboard.down('ArrowDown');
+  // Check the first frame before a resize or idle timeout can hide the tray.
+  for (const id of ['controlsInfo', 'cameraControls', 'gameStatsContainer']) {
+    await expect(page.locator(`#${id} .panel-disclosure`)).toHaveAttribute('aria-expanded', 'false');
+  }
   // Bunny has no jump key. A narrow window wraps the keys onto two lines.
-  for (const viewport of [page.viewportSize()!, { width: 520, height: 700 }, { width: 900, height: 420 }]) {
+  for (const viewport of [page.viewportSize()!, { width: 1120, height: 700 }, { width: 800, height: 700 },
+    { width: 620, height: 520 }, { width: 520, height: 700 }, { width: 900, height: 420 }]) {
     await resizeAndSettle(page, viewport);
     await expect(prompt).toBeVisible();
     await expect(prompt).toContainText('Steer through the gates');
