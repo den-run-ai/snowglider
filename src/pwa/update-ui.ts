@@ -3,7 +3,7 @@
 //
 // The service worker never activates a new version on its own (sw.ts does not
 // skipWaiting on install), so a fresh bundle can't swap in mid-run. register-sw calls
-// onUpdateReady exactly ONCE, so if the update arrives while no safe screen is visible
+// onUpdateReady once per release it finds, so if the update arrives while no safe screen is visible
 // (mid-run) the callback must NOT be dropped: we stash it and re-surface the banner the
 // moment a safe screen appears. The safe screens are the start overlay AND the
 // game-over/result overlay — the player returns to one of them after any run — so we

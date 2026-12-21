@@ -56,7 +56,9 @@ devtools. `?no-sw=1` loads once without registering the worker.
 - **Production-build E2E:** `npm run test:pwa` builds `dist/` and drives the **real**
   service worker under `vite preview` with Playwright (`tests/e2e/pwa-offline.spec.ts`):
   offline launch after one online load, `?test=` never registers the SW, and the
-  `?sw=reset` hatch clears caches. CI runs `npm run test:pwa:built`
+  `?sw=reset` hatch clears caches. `tests/e2e/pwa-update.spec.ts` serves copies of
+  `dist/` as successive releases and checks that Reload applies an update, including
+  one that superseded a waiting update. CI runs `npm run test:pwa:built`
   against the artifact from `test`. The `pwa` job must pass before rules and Pages deploy.
 
 The service worker registers under real browsers but **self-gates off `?test=`**, so the

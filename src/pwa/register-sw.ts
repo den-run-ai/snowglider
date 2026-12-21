@@ -119,32 +119,39 @@ export function wireUpdateFlow(
   win: Window,
   onUpdateReady?: UpdateReadyHandler
 ): void {
-  const notify = (worker: ServiceWorker | null) => {
-    if (!worker || !onUpdateReady) return;
-    onUpdateReady(() => {
+  const reload = () => {
+    try { win.location.reload(); } catch { /* headless */ }
+  };
+  let awaitingTakeover = false;
+  // The banner keeps this callback for the life of the page, and a later release can
+  // replace the waiting worker before the player presses Reload. Read the worker at
+  // that moment: a message to the superseded one does nothing.
+  const apply = () => {
+    const worker = registration.waiting;
+    if (!worker) {
+      // Another tab applied the update. This page still runs the old bundle.
+      reload();
+      return;
+    }
+    if (!awaitingTakeover) {
+      awaitingTakeover = true;
       // Reload once the new worker has taken control (controllerchange fires post-activate).
-      let reloaded = false;
-      win.navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (reloaded) return;
-        reloaded = true;
-        try { win.location.reload(); } catch { /* headless */ }
-      });
-      worker.postMessage({ type: 'SKIP_WAITING' });
-    });
+      win.navigator.serviceWorker.addEventListener('controllerchange', reload, { once: true });
+    }
+    worker.postMessage({ type: 'SKIP_WAITING' });
+  };
+  const notify = () => {
+    if (onUpdateReady && registration.waiting) onUpdateReady(apply);
   };
 
   // Already waiting when we registered (update downloaded on a prior visit).
-  if (registration.waiting && win.navigator.serviceWorker.controller) {
-    notify(registration.waiting);
-  }
+  if (win.navigator.serviceWorker.controller) notify();
   registration.addEventListener('updatefound', () => {
     const installing = registration.installing;
     if (!installing) return;
     installing.addEventListener('statechange', () => {
       // `installed` + an existing controller ⇒ this is an update, not the first install.
-      if (installing.state === 'installed' && win.navigator.serviceWorker.controller) {
-        notify(registration.waiting ?? installing);
-      }
+      if (installing.state === 'installed' && win.navigator.serviceWorker.controller) notify();
     });
   });
 }

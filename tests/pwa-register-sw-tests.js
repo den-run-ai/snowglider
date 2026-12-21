@@ -22,7 +22,7 @@ function fakeWorker() {
   const listeners = {};
   return {
     state: 'installing',
-    postMessage() { this._posted = true; },
+    postMessage() { this._posted = true; this._posts = (this._posts || 0) + 1; },
     addEventListener(type, cb) { (listeners[type] ||= []).push(cb); },
     _fire(type) { (listeners[type] || []).forEach((cb) => cb()); },
   };
@@ -49,7 +49,8 @@ function makeFakeWin(opts = {}) {
     location: {
       protocol, hostname, pathname, search,
       href: `${protocol}//${hostname}${pathname}${search}`,
-      replace() { this._replaced = true; }, reload() { this._reloaded = true; },
+      replace() { this._replaced = true; },
+      reload() { this._reloaded = true; this._reloads = (this._reloads || 0) + 1; },
     },
     navigator: hasSW ? { serviceWorker } : {},
     document: { readyState },
@@ -110,31 +111,78 @@ async function main() {
   check('resetServiceWorker is safe without SW/caches', resetThrew === false);
 
   // --- Update flow: an installed worker with an existing controller notifies ---
+  /** Finish installing `worker` the way a browser does: it replaces any waiting one. */
+  const finishInstall = (reg, worker) => {
+    reg.installing = worker;
+    reg._found.forEach((cb) => cb()); // updatefound
+    if (reg.waiting) reg.waiting.state = 'redundant';
+    reg.waiting = worker;
+    reg.installing = null;
+    worker.state = 'installed';
+    worker._fire('statechange');
+  };
   const u = makeFakeWin({ controller: {} });
-  /** @type {any} */
-  let applyFn = null;
-  rs.wireUpdateFlow(u.reg, u.win, (apply) => { applyFn = apply; });
+  /** @type {any[]} */
+  const applies = [];
+  rs.wireUpdateFlow(u.reg, u.win, (apply) => { applies.push(apply); });
   const worker = fakeWorker();
-  u.reg.installing = worker;
-  u.reg._found.forEach((cb) => cb()); // updatefound
-  worker.state = 'installed';
-  worker._fire('statechange');
-  check('update flow surfaced an apply() callback', typeof applyFn === 'function');
-  applyFn();
+  finishInstall(u.reg, worker);
+  check('update flow surfaced an apply() callback', applies.length === 1 && typeof applies[0] === 'function');
+  applies[0]();
   check('apply() posted SKIP_WAITING to the waiting worker', worker._posted === true);
+  // A second press before the new worker takes over must not queue a second reload.
+  applies[0]();
   // controllerchange after activation reloads.
   u.serviceWorker._fire('controllerchange');
-  check('controllerchange reloaded the page', u.win.location._reloaded === true);
+  check('controllerchange reloaded the page once, however often Reload was pressed',
+    u.win.location._reloads === 1);
+
+  // A later release replaces the waiting worker while the banner is still showing.
+  // The banner keeps the first callback, so that callback must reach the new worker.
+  const s = makeFakeWin({ controller: {} });
+  /** @type {any[]} */
+  const kept = [];
+  rs.wireUpdateFlow(s.reg, s.win, (apply) => { kept.push(apply); });
+  const second = fakeWorker();
+  const third = fakeWorker();
+  finishInstall(s.reg, second);
+  finishInstall(s.reg, third);
+  kept[0]();
+  check('Reload from the first banner applies the release that superseded it',
+    second.state === 'redundant' && second._posted === undefined && third._posts === 1);
+  s.serviceWorker._fire('controllerchange');
+  check('and reloads once that release takes over', s.win.location._reloads === 1);
+
+  // Another tab applied the update: nothing waits, and this page runs the old bundle.
+  const o = makeFakeWin({ controller: {} });
+  /** @type {any} */
+  let otherTabApply = null;
+  rs.wireUpdateFlow(o.reg, o.win, (apply) => { otherTabApply = apply; });
+  const applied = fakeWorker();
+  finishInstall(o.reg, applied);
+  o.reg.waiting = null;
+  applied.state = 'activated';
+  otherTabApply();
+  check('Reload with no waiting worker reloads without messaging the active one',
+    o.win.location._reloads === 1 && applied._posted === undefined);
+
+  // An update downloaded on an earlier visit is already waiting at registration.
+  const w = makeFakeWin({ controller: {} });
+  const already = fakeWorker();
+  already.state = 'installed';
+  w.reg.waiting = already;
+  /** @type {any} */
+  let waitingApply = null;
+  rs.wireUpdateFlow(w.reg, w.win, (apply) => { waitingApply = apply; });
+  check('a worker already waiting at registration surfaces the prompt', typeof waitingApply === 'function');
+  waitingApply();
+  check('and its Reload messages that worker', already._posts === 1);
 
   // First install (no existing controller) does NOT notify — not an update.
   const first = makeFakeWin({ controller: null });
   let firstNotified = false;
   rs.wireUpdateFlow(first.reg, first.win, () => { firstNotified = true; });
-  const w2 = fakeWorker();
-  first.reg.installing = w2;
-  first.reg._found.forEach((cb) => cb());
-  w2.state = 'installed';
-  w2._fire('statechange');
+  finishInstall(first.reg, fakeWorker());
   check('first install does NOT show an update prompt', firstNotified === false);
 
   console.log(`\nPWA REGISTER-SW TEST TOTAL: ${pass} passed, ${fail} failed`);
