@@ -18,7 +18,9 @@ import { isOnline, watchConnectivity } from '../offline/offline-state.js';
 import { ensureOfflineBadge, setOfflineBadgeVisible } from '../offline/offline-ui.js';
 import { initInstallPrompt, type InstallPromptController } from '../pwa/install-prompt.js';
 import { closeOverlayFocus, focusGameCanvas, isOverlayCovered, openOverlayFocus } from './accessibility.js';
-import { getStartupStatus, showStartupError, subscribeStartupStatus, type StartupStatus } from '../boot/startup-status.js';
+import {
+  getStartupStatus, showStartupError, startupFailureCause, subscribeStartupStatus, type StartupStatus,
+} from '../boot/startup-status.js';
 import { parseDailyChallenge } from '../daily-challenge.js';
 import { readSharedRun } from '../shared-run.js';
 import { renderDailyMountainMenu } from './daily-mountain.js';
@@ -56,7 +58,11 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
     const menu = document.getElementById('startGameContainer');
     if (menu && menu.style.display !== 'none') {
       if (status.stage === 'ready') logPageStep('mountain_ready', selectedDifficulty);
-      if (status.stage === 'error') logPageStep('startup_failed', selectedDifficulty);
+      // One cause per document, for the failure that `startup_failed` counted.
+      if (status.stage === 'error' && logPageStep('startup_failed', selectedDifficulty)) {
+        const cause = startupFailureCause(status);
+        if (cause) logPageStep(cause, selectedDifficulty);
+      }
     }
     const loading = document.getElementById('startLoadingStatus');
     const text = document.getElementById('startLoadingText');

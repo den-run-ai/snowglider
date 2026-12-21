@@ -7,11 +7,32 @@ const assert = require('node:assert/strict');
   await new Promise(resolve => setTimeout(resolve, 0));
   const { resetFatalErrorOverlay } = await import('../src/ui/fatal-error-overlay.ts');
   window.__loadSnowGliderOrchestrator = () => Promise.reject(new Error('Error creating WebGL context.'));
-  const { getStartupStatus, setStartupStatus, showStartupError } = await import('../src/boot/startup-status.ts');
+  const { getStartupStatus, setStartupStatus, showStartupError, startupFailureCause } = await import('../src/boot/startup-status.ts');
   await import('../src/boot/script-loader.ts');
   window.SnowGliderScriptLoader.initializeGameScripts();
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(getStartupStatus().stage, 'error');
+  assert.equal(startupFailureCause(getStartupStatus()), 'startup_no_graphics');
+
+  // Each browser words a module that did not load differently. The report must
+  // separate those from a device without WebGL and from an error in the game.
+  /** @param {unknown} error @param {'context-lost'} [reason] */
+  const failed = (error, reason) => startupFailureCause({ stage: 'error', error, ...(reason ? { reason } : {}) });
+  for (const message of [
+    'Failed to fetch dynamically imported module: https://snowglider.ai/assets/snowglider-abc123.js',
+    'error loading dynamically imported module: https://snowglider.ai/assets/snowglider-abc123.js',
+    'Importing a module script failed.',
+    'Unable to preload CSS for /assets/index-abc123.css',
+    'Failed to load script: tests/unified-test-runner.js',
+    'SnowGlider orchestrator loader unavailable (src/main.js did not run)',
+  ]) assert.equal(failed(new TypeError(message)), 'startup_load_failed', message);
+  assert.equal(failed('THREE.WebGLRenderer: Error creating WebGL context.'), 'startup_no_graphics', 'a thrown string is read too');
+  for (const error of [new RangeError('Invalid typed array length'), new Error(''), undefined, null, { message: 'not an Error' }]) {
+    assert.equal(failed(error), 'startup_error');
+  }
+  assert.equal(failed(new Error('WebGL context lost during startup.'), 'context-lost'), null,
+    'graphics_lost already reports a lost context');
+  assert.equal(startupFailureCause({ stage: 'ready' }), null);
   assert.equal(document.querySelector('#fatalErrorOverlay'), null, 'background failure keeps the onboarding artwork visible');
   assert.equal(showStartupError(), true, 'Start can open actionable recovery');
   assert.match(document.querySelector('#fatalErrorMessage').textContent, /3D graphics.*hardware acceleration/);

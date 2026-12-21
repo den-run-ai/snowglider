@@ -429,7 +429,8 @@ const PARAMETER_VIEWS = [
 ];
 
 const GAMEPLAY_EVENTS = [
-  'menu_ready', 'play_requested', 'mountain_ready', 'startup_failed', 'game_start',
+  'menu_ready', 'play_requested', 'mountain_ready', 'startup_failed',
+  'startup_no_graphics', 'startup_load_failed', 'startup_error', 'game_start',
   'run_bunny', 'run_blue', 'run_black', 'run_expert',
   'run_first_frame', 'run_first_steer', 'run_held_steer', 'run_first_tuck', 'run_input_skew', 'run_5s', 'run_first_checkpoint', 'run_hidden', 'run_resumed',
   'run_slow', 'run_automated', 'graphics_lost', 'session_health', 'game_over',

@@ -30,7 +30,8 @@ export function runTelemetryContext(
 
 type RunAttempt = 'first' | 'second' | 'later';
 type RunEventName = 'game_start' | 'game_reset' | 'complete_run' | 'game_over';
-type PageStep = 'menu_ready' | 'play_requested' | 'mountain_ready' | 'startup_failed' | 'graphics_lost';
+type PageStep = 'menu_ready' | 'play_requested' | 'mountain_ready' | 'startup_failed'
+  | 'startup_no_graphics' | 'startup_load_failed' | 'startup_error' | 'graphics_lost';
 type RunStep = 'run_automated' | 'run_bunny' | 'run_blue' | 'run_black' | 'run_expert'
   | 'run_first_frame' | 'run_first_tuck' | 'run_held_steer'
   | 'run_first_steer' | 'run_input_skew' | 'run_5s' | 'run_first_checkpoint' | 'run_slow'
@@ -119,10 +120,12 @@ function logRunEvent(run: Batch, name: PendingEvent['name'],
 // One document can mount many scenes. Keep initial menu steps independent of
 // attempts and queue them through the same bounded, late-Analytics path.
 const pageSteps = new Set<PageStep>();
-export function logPageStep(name: PageStep, difficulty: Difficulty): void {
-  if (pageSteps.has(name)) return;
+/** Returns whether this document had not yet reported the step. */
+export function logPageStep(name: PageStep, difficulty: Difficulty): boolean {
+  if (pageSteps.has(name)) return false;
   pageSteps.add(name);
   logRunEvent({ queued: [], discarded: false }, name, { difficulty, funnel_version: 2 });
+  return true;
 }
 
 /** One observation of each boundary per playable attempt. The outcome and

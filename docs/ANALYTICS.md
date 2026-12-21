@@ -204,6 +204,7 @@ the scene. Menu readiness and loading can occur in either order relative to inpu
 |---|---|
 | `menu_ready`, `play_requested` | A playable start menu was built, then the menu accepted a play request. |
 | `mountain_ready`, `startup_failed` | The startup status reported ready or failed with the menu still open. Very early script failures can precede telemetry. |
+| `startup_no_graphics`, `startup_load_failed`, `startup_error` | Why the startup counted by `startup_failed` failed, at most one per document. The browser could not create a WebGL context, a script or module did not load, or the game raised another error. A lost context reports `graphics_lost` instead. |
 | `graphics_lost` | A WebGL context loss reached the scene handler. This can happen outside a run. |
 
 Each run marker fires at most once per playable attempt. Some carry a `sim_bucket`
