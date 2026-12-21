@@ -29,6 +29,9 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 - A ranked save that fails while the browser stays online now retries while the
   page stays open: after 15 seconds, one minute, five minutes and fifteen
   minutes. It previously waited for a reconnect, a sign-in or a reload.
+- Reload on the "New version available" banner applies the release that is
+  waiting when it is pressed. After a second release replaced the first waiting
+  one, the button did nothing.
 
 ## Skiing, replay and sharing — 2026-12-12
 
