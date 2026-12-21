@@ -1055,6 +1055,205 @@ async function main() {
     window.removeEventListener('snowglider:score-synced', onSync);
   }
 
+  console.log('\n--- A queued save retries while the page stays open ---');
+  // A request that fails while the browser stays online raises no `online`
+  // event. Hold the retry timers here and fire them by hand.
+  /** @type {Array<{ run: () => void, delay: number, cancelled: boolean, unref: () => void }>} */
+  const retryTimers = [];
+  const armed = () => retryTimers.filter(timer => !timer.cancelled);
+  const armedDelays = () => armed().map(timer => timer.delay).join();
+  /** Fire the armed retry. Its request fails when `failPath` names the profile read. */
+  const fireRetry = async (/** @type {string} */ failPath = '') => {
+    const [timer] = armed();
+    // With nothing armed, the checks that follow report the missing retry.
+    if (!timer) return;
+    retryTimers.splice(retryTimers.indexOf(timer), 1);
+    const dropped = failPath ? fb.setPendingRead(failPath) : null;
+    timer.run();
+    await flushAll();
+    dropped?.reject(new Error('unavailable'));
+    await flushAll();
+  };
+  /** Sign in on a clean device with the retry log empty. */
+  const signInFresh = (/** @type {string} */ uid) => {
+    resetState(ScoresModule);
+    ScoresModule.initializeScores(firestoreInstance, null);
+    retryTimers.length = 0;
+    currentAuthUser = { uid };
+    ScoresModule.setCurrentUser(currentAuthUser);
+  };
+  /** Finish a Blue run whose request fails while the browser stays online. */
+  const failedSave = async (/** @type {number} */ time) => {
+    const dropped = fb.setPendingRead(`users/${currentAuthUser.uid}`);
+    const save = ScoresModule.saveScore(time);
+    dropped.reject(new Error('unavailable'));
+    const result = await save;
+    await flushAll();
+    return result;
+  };
+  /** Fail every scheduled retry and return the waits that were armed. */
+  const exhaustRetries = async (/** @type {string} */ uid) => {
+    const waits = [];
+    for (let step = 0; step < 6 && armed().length === 1; step++) {
+      waits.push(armed()[0].delay);
+      await fireRetry(`users/${uid}`);
+    }
+    return waits.join();
+  };
+  const originalClear = globalForTimer.clearTimeout;
+  globalForTimer.setTimeout = (callback, delay, ...args) => {
+    if (delay < 15000) return originalTimeout(callback, delay === 4000 ? 0 : delay, ...args);
+    const timer = { run: () => callback(...args), delay, cancelled: false, unref() {} };
+    retryTimers.push(timer);
+    return timer;
+  };
+  globalForTimer.clearTimeout = handle => {
+    if (retryTimers.includes(handle)) handle.cancelled = true;
+    else originalClear(handle);
+  };
+  window.addEventListener('snowglider:score-synced', onSync);
+  try {
+    signInFresh('stay-open');
+    syncEvents.length = 0;
+    const openResult = await failedSave(27);
+    check('a save that fails online is queued with one retry armed for 15 seconds',
+      openResult.status === 'queued' && pendingTime('stay-open', 'blue') === 27 &&
+      read(LB, 'stay-open') === undefined && armedDelays() === '15000');
+    await fireRetry();
+    check('the retry saves the score with no reconnect, sign-in or reload',
+      read('users', 'stay-open')?.[F_BLUE] === 27 && read(LB, 'stay-open')?.time === 27 &&
+      pendingTime('stay-open', 'blue') === undefined &&
+      syncEvents.length === 1 && syncEvents[0].userId === 'stay-open' && syncEvents[0].time === 27);
+    check('a confirmed retry leaves no timer armed', armed().length === 0);
+
+    signInFresh('slow-link');
+    const slowWrite = setPendingWrite('users/slow-link');
+    const slowResult = await ScoresModule.saveScore(28);
+    await flushAll();
+    const [slowTimer] = armed();
+    check('a save still waiting at its deadline is queued with a retry armed',
+      slowResult.status === 'queued' && pendingTime('slow-link', 'blue') === 28 && armedDelays() === '15000');
+    slowWrite.resolve();
+    await flushAll();
+    check('a confirmation after the deadline empties the queue and cancels that retry',
+      read(LB, 'slow-link')?.time === 28 && pendingTime('slow-link', 'blue') === undefined &&
+      slowTimer.cancelled && armed().length === 0);
+
+    signInFresh('still-failing');
+    await failedSave(29);
+    check('repeated failures back off, then stop',
+      await exhaustRetries('still-failing') === '15000,60000,300000,900000' &&
+      armed().length === 0 && pendingTime('still-failing', 'blue') === 29);
+    const reconnectRead = fb.setPendingRead('users/still-failing');
+    window.dispatchEvent(new window.Event('online'));
+    await flushAll();
+    reconnectRead.reject(new Error('unavailable'));
+    await flushAll();
+    check('a reconnect that fails again starts the schedule over at 15 seconds',
+      armedDelays() === '15000' && pendingTime('still-failing', 'blue') === 29);
+    await fireRetry();
+    check('and that retry saves the score',
+      read(LB, 'still-failing')?.time === 29 && pendingTime('still-failing', 'blue') === undefined &&
+      armed().length === 0);
+
+    signInFresh('two-levels');
+    await failedSave(29);
+    await exhaustRetries('two-levels');
+    const blackResult = await ScoresModule.saveScore(23, 'black');
+    await flushAll();
+    check('a finish saved on another level restarts the stopped schedule for the queued one',
+      blackResult.status === 'saved' && read(LB_BLACK, 'two-levels')?.time === 23 &&
+      pendingTime('two-levels', 'blue') === 29 && armedDelays() === '15000');
+    await fireRetry();
+    check('and that retry saves the queued level',
+      read(LB, 'two-levels')?.time === 29 && pendingTime('two-levels', 'blue') === undefined &&
+      armed().length === 0);
+
+    signInFresh('no-client');
+    await failedSave(35);
+    ScoresModule.initializeScores(null, null);
+    const readsWithoutClient = calls.getDoc.length;
+    await fireRetry();
+    check('a retry that finds no Firestore client makes no request and arms the next one',
+      calls.getDoc.length === readsWithoutClient && calls.reinitializeFirestore > 0 &&
+      armedDelays() === '60000' && pendingTime('no-client', 'blue') === 35);
+    reinitializeSucceeds = true;
+    await fireRetry();
+    check('the next retry saves once the client is back',
+      read(LB, 'no-client')?.time === 35 && pendingTime('no-client', 'blue') === undefined &&
+      armed().length === 0);
+
+    signInFresh('finish-no-client');
+    ScoresModule.initializeScores(null, null);
+    const noClientResult = await ScoresModule.saveScore(37);
+    await flushAll();
+    check('a finish that finds no Firestore client is queued with a retry armed',
+      noClientResult.status === 'queued' && calls.getDoc.length === 0 &&
+      pendingTime('finish-no-client', 'blue') === 37 && armedDelays() === '15000');
+    reinitializeSucceeds = true;
+    await fireRetry();
+    check('and that retry saves it once the client is back',
+      read(LB, 'finish-no-client')?.time === 37 && pendingTime('finish-no-client', 'blue') === undefined &&
+      armed().length === 0);
+
+    signInFresh('arrives');
+    await failedSave(32);
+    currentAuthUser = { uid: 'leaves' };
+    ScoresModule.setCurrentUser(currentAuthUser);
+    check('signing in to an account with nothing queued cancels the previous account’s retry',
+      armed().length === 0);
+    await failedSave(31);
+    const [leftTimer] = armed();
+    const arrivingRead = fb.setPendingRead('users/arrives');
+    currentAuthUser = { uid: 'arrives' };
+    ScoresModule.setCurrentUser(currentAuthUser);
+    await flushAll();
+    arrivingRead.reject(new Error('unavailable'));
+    await flushAll();
+    const [arrivedTimer] = armed();
+    check('an account change cancels the old retry and arms one for the new account’s queue',
+      leftTimer.cancelled && armed().length === 1 && arrivedTimer !== leftTimer && arrivedTimer.delay === 15000);
+    const readsBeforeStale = calls.getDoc.length;
+    leftTimer.run();
+    await flushAll();
+    check('a cancelled retry that still fires makes no request and leaves the new account’s retry armed',
+      calls.getDoc.length === readsBeforeStale && armed().length === 1 && armed()[0] === arrivedTimer &&
+      pendingTime('leaves', 'blue') === 31 && pendingTime('arrives', 'blue') === 32 &&
+      read(LB, 'leaves') === undefined && read(LB, 'arrives') === undefined);
+    await fireRetry('users/arrives');
+    check('the new account’s schedule continues from its own step', armedDelays() === '60000');
+
+    signInFresh('next-queue');
+    await failedSave(34);
+    currentAuthUser = { uid: 'outlived' };
+    ScoresModule.setCurrentUser(currentAuthUser);
+    const outlivedSave = ScoresModule.saveScore(36);
+    const nextRead = fb.setPendingRead('users/next-queue');
+    currentAuthUser = { uid: 'next-queue' };
+    ScoresModule.setCurrentUser(currentAuthUser);
+    const outlivedResult = await outlivedSave;
+    await flushAll();
+    nextRead.reject(new Error('unavailable'));
+    await flushAll();
+    check('a save that outlives its account stays queued for it, and the next account’s queue gets one retry',
+      outlivedResult.status === 'queued' && pendingTime('outlived', 'blue') === 36 &&
+      read(LB, 'outlived') === undefined && pendingTime('next-queue', 'blue') === 34 && armedDelays() === '15000');
+    await fireRetry('users/next-queue');
+    check('and that queue’s schedule advanced by one step only', armedDelays() === '60000');
+
+    signInFresh('no-signal');
+    env.setOnline(false);
+    const offlineResult = await ScoresModule.saveScore(33);
+    await flushAll();
+    check('an offline finish waits for the reconnect event, not a timer',
+      offlineResult.status === 'queued' && pendingTime('no-signal', 'blue') === 33 && armed().length === 0);
+  } finally {
+    globalForTimer.setTimeout = originalTimeout;
+    globalForTimer.clearTimeout = originalClear;
+    window.removeEventListener('snowglider:score-synced', onSync);
+    env.setOnline(true);
+  }
+
   console.log('\n--- Account switching cannot redirect in-flight work ---');
   resetState(ScoresModule);
   ScoresModule.initializeScores(firestoreInstance, null);

@@ -25,6 +25,11 @@ let analytics: Analytics | null = null;
 let currentUser: User | null = null;
 let offlineSyncOnlineListenerBound = false;
 const inFlightSyncs = new Map<string, Promise<boolean>>();
+// A request that fails while the browser stays online raises no `online` event.
+// Try a queued save again on this schedule while the page stays open.
+const QUEUE_RETRY_DELAYS_MS = [15_000, 60_000, 300_000, 900_000];
+let queueRetryTimer: ReturnType<typeof setTimeout> | undefined;
+let queueRetries = 0;
 
 /** Blue remains the default for existing callers. Every persistence path passes its tier. */
 function isValidScoreTime(time: unknown, tier: Difficulty = DEFAULT_DIFFICULTY): time is number {
@@ -128,7 +133,7 @@ function initializeScores(firestoreInstance: Firestore | null, analyticsInstance
   analytics = analyticsInstance;
   if (!offlineSyncOnlineListenerBound && typeof window?.addEventListener === 'function') {
     offlineSyncOnlineListenerBound = true;
-    window.addEventListener('online', drainPendingSyncQueue);
+    window.addEventListener('online', reconnected);
   }
   if (firestore) flushOfflineScoreQueue();
 }
@@ -150,6 +155,8 @@ function ownsSession(uid: string): boolean {
 
 function setCurrentUser(user: User | null): void {
   currentUser = user;
+  // The schedule belongs to one account's queue.
+  cancelQueueRetry();
   if (user && !user.isAnonymous) drainPendingSyncQueue();
 }
 
@@ -200,6 +207,42 @@ function drainPendingSyncQueue(): void {
   const user = getActiveUser();
   if (!isOnline() || !user || !hasPendingSync(user.uid)) return;
   if (ensureFirestore()) flushOfflineScoreQueue();
+  // Nothing was attempted, so no failed request will arm the next retry.
+  else scheduleQueueRetry();
+}
+
+function cancelQueueRetry(): void {
+  if (queueRetryTimer !== undefined) clearTimeout(queueRetryTimer);
+  queueRetryTimer = undefined;
+  queueRetries = 0;
+}
+
+function reconnected(): void {
+  cancelQueueRetry();
+  drainPendingSyncQueue();
+}
+
+/** Arm the next retry while the active account still has a queued save, and
+ * stop once its queue is empty. A new finish, an account change or a reconnect
+ * starts the schedule over. Past its last step, one of those or a page load
+ * makes the next attempt. */
+function scheduleQueueRetry(): void {
+  const user = getActiveUser();
+  if (!user || !hasPendingSync(user.uid)) { cancelQueueRetry(); return; }
+  if (queueRetryTimer !== undefined) return;
+  // Offline, the `online` event drains the queue.
+  const delay = QUEUE_RETRY_DELAYS_MS[queueRetries];
+  if (delay === undefined || !isOnline()) return;
+  queueRetries++;
+  const timer = setTimeout(() => {
+    // A cancelled timer does not fire. This covers a callback already queued.
+    if (queueRetryTimer !== timer) return;
+    queueRetryTimer = undefined;
+    drainPendingSyncQueue();
+  }, delay);
+  queueRetryTimer = timer;
+  // Node suites must not wait for a pending retry.
+  (timer as { unref?: () => void }).unref?.();
 }
 
 /** A server confirmation, including a completion after the save UI has returned queued. */
@@ -232,6 +275,8 @@ function syncBestTimeWithRetry(uid: string, time: number, tier: Difficulty): Pro
         // A retry may have already confirmed this score and removed its marker.
         // Still notify when storage was unavailable from the start.
         if (pending || !tracked) notifyScoreSynced(uid, tier, time);
+        // A confirmation after the deadline may have emptied the queue.
+        if (ownsSession(uid)) scheduleQueueRetry();
       }
       return confirmed;
     }).catch(error => {
@@ -242,7 +287,13 @@ function syncBestTimeWithRetry(uid: string, time: number, tier: Difficulty): Pro
   // write holds this key forever and blocks every subsequent tier in the flush.
   // A late confirmation can still clear its own marker, but releasing the key
   // belongs only to this deadline, never to the eventual SDK completion.
-  const attempt = waitForConfirmation(operation).finally(() => { inFlightSyncs.delete(key); });
+  const attempt = waitForConfirmation(operation).finally(() => { inFlightSyncs.delete(key); })
+    .then(confirmed => {
+      // Arm the next retry, or stop once the queue is empty. A request that
+      // outlives its account must not touch the next account's schedule.
+      if (ownsSession(uid)) scheduleQueueRetry();
+      return confirmed;
+    });
   inFlightSyncs.set(key, attempt);
   return attempt;
 }
@@ -478,6 +529,8 @@ async function persistScore(time: number, tier: Difficulty, stamp: ReturnType<ty
   const user = getActiveUser();
   if (!user || !getDifficultyConfig(tier).ranked) return { status: 'local', localSaved };
   const uid = user.uid;
+  // A new finish starts the schedule over for every queued level of this account.
+  cancelQueueRetry();
   // Only this account's own best may improve the submitted run. The shared
   // device record stays visible, but is never silently claimed on sign-in.
   const accountBest = getLocalBestForUser(tier, uid);
@@ -489,6 +542,8 @@ async function persistScore(time: number, tier: Difficulty, stamp: ReturnType<ty
     if (confirmed) return { status: 'saved', localSaved, userId: uid };
   }
   const queued = getPendingSync(uid, tier);
+  // No request was made, or it failed and has already armed this.
+  if (ownsSession(uid)) scheduleQueueRetry();
   return { status: queued && queued.time <= timeToSave ? 'queued' : 'unavailable', localSaved, userId: uid };
 }
 

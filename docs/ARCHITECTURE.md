@@ -459,6 +459,8 @@ account best and its public leaderboard mirror must be server-confirmed before
 the result says saved. Cached/pending snapshots cannot establish confirmation;
 slower out-of-order saves cannot replace a faster best. A four-second confirmation
 deadline returns a queued state while the SDK operation can finish later.
+A queued save retries on reconnect, on sign-in and, while the page stays open
+and online, after 15 seconds, one minute, five minutes and fifteen minutes.
 `snowglider:score-synced` updates a still-open result when confirmation arrives.
 
 **Persistence and retrieval.** Namespace helpers in `difficulty.ts` include the

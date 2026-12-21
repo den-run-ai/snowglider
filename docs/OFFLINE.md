@@ -15,9 +15,11 @@ real-device checklist that the CI can't run.
    samples, but visible playback is disabled.
 5. Online-only features degrade clearly: Firebase login, the global leaderboard, GitHub
    feedback, and analytics are unavailable and say so.
-6. A queued ranked save retries when the same player reconnects and signs in.
-   Guest and device bests stay local. A guest can explicitly claim the completed
-   run from the recap. Daily Mountain records stay on the device.
+6. A queued ranked save retries when the same player reconnects or signs in.
+   While the page stays open and online, it also retries after 15 seconds, one
+   minute, five minutes and fifteen minutes. Guest and device bests stay local.
+   A guest can explicitly claim the completed run from the recap. Daily Mountain
+   records stay on the device.
 
 We do **not** promise: an offline global leaderboard, offline login, or direct
 `file://` play.
