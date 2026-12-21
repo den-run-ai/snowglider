@@ -41,6 +41,7 @@ import { createSign, createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, isAbsolute } from 'node:path';
+import { planDefinitions, registeredFromMetadata } from './ga4-definitions.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
@@ -68,7 +69,7 @@ function die(msg) {
 const log = (m) => console.log(`  ${m}`);
 
 // ---------------------------------------------------------- service-account discovery ----
-function findServiceAccount() {
+export function findServiceAccount() {
   if (OPTS.sa) {
     const p = isAbsolute(OPTS.sa) ? OPTS.sa : resolve(process.cwd(), OPTS.sa);
     if (!existsSync(p)) die(`service-account key not found at ${p}`);
@@ -99,7 +100,7 @@ function findServiceAccount() {
       '    *-firebase-adminsdk-*.json in the SnowGlider checkout.');
 }
 
-function loadServiceAccount(path) {
+export function loadServiceAccount(path) {
   let sa;
   try { sa = JSON.parse(readFileSync(path, 'utf8')); }
   catch (e) { die(`could not read/parse service-account key ${path}: ${(e instanceof Error ? e.message : String(e))}`); }
@@ -119,7 +120,7 @@ function fetchWithTimeout(url, options = {}) {
   return fetch(url, { ...options, signal: AbortSignal.timeout(30_000) });
 }
 
-async function getAccessToken(sa, scope) {
+export async function getAccessToken(sa, scope) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
   const claims = {
@@ -227,6 +228,7 @@ export async function fetchGa4(sa, {
     `Find the numeric property id (Admin → Property Settings) and re-run with:`,
     `  GA4_PROPERTY_ID=<id> node scripts/analytics-report.mjs`,
     `For --traffic human/bot, register is_bot as an event-scoped custom dimension; untagged events are excluded.`,
+    `List and register the custom definitions the game needs with: npm run analytics:definitions`,
   ];
   if (!propertyId) {
     return { available: false, reason: 'No GA4_PROPERTY_ID provided.', howTo };
@@ -249,6 +251,18 @@ export async function fetchGa4(sa, {
   }
   const property = `properties/${propertyId}`;
   const warnings = new Set();
+  // Reports can read only registered event parameters. Check first, so a missing
+  // registration is named instead of surfacing as an unknown-field query error.
+  const definitions = await fetchDefinitions(property, token);
+  if (!definitions.available) warnings.add(`Custom definition check unavailable: ${definitions.reason}`);
+  else {
+    const missing = [...definitions.dimensions.missing, ...definitions.metrics.missing];
+    if (missing.length) warnings.add(`${missing.length} event parameters are not registered as GA4 custom definitions and cannot be reported: ${missing.join(', ')}. Registration is not retroactive. Run npm run analytics:definitions.`);
+    if (traffic !== 'all' && !definitions.dimensions.present.includes('is_bot')) {
+      return { available: false, howTo,
+        reason: 'The is_bot custom dimension is not registered on this property, so --traffic human/bot has nothing to filter on.' };
+    }
+  }
   let truncationWarningCount = 0;
   const expressions = [];
   if (traffic !== 'all') expressions.push({ filter: {
@@ -258,8 +272,11 @@ export async function fetchGa4(sa, {
   if (hostname) expressions.push({ filter: {
     fieldName: 'hostName', stringFilter: { matchType: 'EXACT', value: hostname, caseSensitive: false },
   } });
-  const filter = expressions.length ? { dimensionFilter: expressions.length === 1
-    ? expressions[0] : { andGroup: { expressions } } } : {};
+  // A report's own filter narrows the shared traffic and hostname filters.
+  const scoped = (own) => {
+    const all = own ? [...expressions, own] : expressions;
+    return all.length ? { dimensionFilter: all.length === 1 ? all[0] : { andGroup: { expressions: all } } } : {};
+  };
   if (!hostname) warnings.add('GA4 hostname is unfiltered; reports may include development or preview sites.');
   if (traffic === 'all') warnings.add('Traffic includes automation and untagged events.');
   else warnings.add('Only explicitly tagged events are included; untagged SDK events and historical data are excluded.');
@@ -268,7 +285,7 @@ export async function fetchGa4(sa, {
     const res = await fetchWithTimeout(
       `https://analyticsdata.googleapis.com/${method}`,
       { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, ...filter }) });
+        body: JSON.stringify({ ...body, ...scoped(body.dimensionFilter) }) });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error?.message || `HTTP ${res.status}`);
     const report = body.funnel ? json.funnelTable : json;
@@ -369,10 +386,11 @@ export async function fetchGa4(sa, {
       anomalies = { available: false, reason: (e instanceof Error ? e.message : String(e)), days: [], spikes: [] };
     }
 
-    const gameplay = await fetchGameplay(runReport);
+    const gameplay = await fetchGameplay(runReport, definitions);
     return {
       available: true, propertyId, window: '28daysAgo → yesterday',
       traffic, hostname: hostname || null, timeZone: totals.metadata?.timeZone || null, warnings: [...warnings],
+      definitions,
       totals: {
         activeUsers: +m[0] || 0, newUsers: +m[1] || 0, sessions: +m[2] || 0,
         engagedSessions: +m[3] || 0, engagementRate: +m[4] || 0,
@@ -385,6 +403,31 @@ export async function fetchGa4(sa, {
   }
 }
 
+async function fetchDefinitions(property, token) {
+  try {
+    const res = await fetchWithTimeout(`https://analyticsdata.googleapis.com/v1beta/${property}/metadata`,
+      { headers: { Authorization: `Bearer ${token}` } });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || `HTTP ${res.status}`);
+    if (!Array.isArray(json.dimensions)) throw new Error('GA4 omitted the dimension list.');
+    const plan = planDefinitions(registeredFromMetadata(json));
+    const names = kind => ({ present: plan[kind].present, missing: plan[kind].missing.map(d => d.parameterName) });
+    return { available: true, dimensions: names('dimensions'), metrics: names('metrics') };
+  } catch (e) {
+    return { available: false, reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+// Each view reads one event through one registered parameter. An unregistered
+// parameter has nothing to read, even for events that carried it.
+const PARAMETER_VIEWS = [
+  { title: 'Crashes by reason', event: 'game_over', parameter: 'reason' },
+  { title: 'Starts by run attempt in the tab', event: 'game_start', parameter: 'run_attempt' },
+  { title: 'First steering input by run time', event: 'run_first_steer', parameter: 'sim_bucket' },
+  { title: 'Interruptions by run time', event: 'run_hidden', parameter: 'sim_bucket' },
+  { title: 'Starts by app build', event: 'game_start', parameter: 'app_build' },
+];
+
 const GAMEPLAY_EVENTS = [
   'menu_ready', 'play_requested', 'mountain_ready', 'startup_failed', 'game_start',
   'run_bunny', 'run_blue', 'run_black', 'run_expert',
@@ -396,7 +439,7 @@ const GAMEPLAY_EVENTS = [
 // A crash and a finish may belong to the same player. Ask GA4 for the ordered
 // union, and use each funnel's own first-step users and abandonments. A replay
 // can happen without a result (e.g. Reset), so it has a separate funnel.
-async function fetchGameplay(runReport) {
+async function fetchGameplay(runReport, definitions) {
   const dateRanges = [{ startDate: '7daysAgo', endDate: 'yesterday' }];
   const event = eventName => ({ funnelEventFilter: { eventName } });
   const result = { orGroup: { expressions: [event('complete_run'), event('game_over')] } };
@@ -447,8 +490,30 @@ async function fetchGameplay(runReport) {
     ]);
     return { events, outcomes, earlyOutcomes, replay };
   }
-  return { window: '7daysAgo → yesterday', device: await breakdown('deviceCategory'),
-    firstChannel: await breakdown('firstUserDefaultChannelGroup') };
+  async function parameterView({ title, event: name, parameter }) {
+    if (!definitions.available) return { title, available: false, reason: 'Custom definition check unavailable.' };
+    if (!definitions.dimensions.present.includes(parameter)) {
+      return { title, available: false, reason: `${parameter} is not registered as a custom dimension.` };
+    }
+    return { title, ...await optional(async () => {
+      const report = await runReport({
+        dateRanges, dimensions: [{ name: `customEvent:${parameter}` }],
+        metrics: [{ name: 'totalUsers' }, { name: 'eventCount' }],
+        dimensionFilter: { filter: { fieldName: 'eventName', stringFilter: { matchType: 'EXACT', value: name } } },
+        orderBys: [{ metric: { metricName: 'eventCount' }, desc: true }], limit: 25,
+      });
+      return (report.rows || []).map(r => ({ value: r.dimensionValues[0].value,
+        users: Number(r.metricValues[0].value), events: Number(r.metricValues[1].value) }));
+    }) };
+  }
+  // Browser and system separate one engine or platform from the rest. New versus
+  // returning separates first visits from people who already knew the game.
+  const gameplay = { window: '7daysAgo → yesterday', device: await breakdown('deviceCategory'),
+    firstChannel: await breakdown('firstUserDefaultChannelGroup'),
+    browser: await breakdown('browser'), operatingSystem: await breakdown('operatingSystem'),
+    newVsReturning: await breakdown('newVsReturning'), parameters: [] };
+  for (const view of PARAMETER_VIEWS) gameplay.parameters.push(await parameterView(view));
+  return gameplay;
 }
 
 // GA4 defaults to a limited page. Never analyze a silently truncated event history.
@@ -954,7 +1019,23 @@ export function gameplayHtml(gameplay) {
     <p class="muted">Ordered steps show active users out of starters in each GA4 funnel. The first start in the window can belong to a returning player. Later steps can cross runs and sessions. Timed steps use GA4 event times. Delayed delivery may compress intervals. Missing results can reflect lost events or the end of the window.</p>
     <p class="muted">Each event below counts users separately. Groups can overlap. A dash means no reported row. Overall comes from GA4 funnels only. Each funnel lists up to 15 groups. New milestones increase total event counts even at constant traffic. Compare users and starts across releases.</p>
     ${breakdown('By device', gameplay.device)}
-    ${breakdown('By first acquisition channel', gameplay.firstChannel)}`;
+    ${breakdown('By first acquisition channel', gameplay.firstChannel)}
+    ${gameplay.browser ? breakdown('By browser', gameplay.browser) : ''}
+    ${gameplay.operatingSystem ? breakdown('By operating system', gameplay.operatingSystem) : ''}
+    ${gameplay.newVsReturning ? breakdown('By new or returning', gameplay.newVsReturning) : ''}
+    ${parameterViewsHtml(gameplay.parameters)}`;
+}
+
+function parameterViewsHtml(views) {
+  if (!views?.length) return '';
+  return `<h3>Registered event parameters · last 7 complete days</h3>
+    <p class="muted">Each table reads one event through one custom dimension. Values exist only from the day the dimension was registered. "(not set)" covers events sent without the parameter or before registration.</p>
+    ${views.map(view => `<details open><summary>${esc(view.title)}</summary>${!view.available
+      ? `<p class="empty">Unavailable · ${esc(view.reason)}</p>`
+      : !view.rows.length ? '<p class="empty">No reported rows.</p>'
+      : `<table class="tbl"><thead><tr><th>Value</th><th>Users</th><th>Events</th></tr></thead><tbody>${
+        view.rows.map(r => `<tr><td>${esc(r.value)}</td><td class="mono">${esc(r.users)}</td><td class="mono">${esc(r.events)}</td></tr>`).join('')
+      }</tbody></table>`}</details>`).join('')}`;
 }
 
 function ga4Html(ga) {

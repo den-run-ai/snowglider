@@ -18,7 +18,12 @@ const assert = require('node:assert/strict');
   const { setupDom } = await import('./mocks/dom.mjs');
   const env = setupDom();
   const events = [];
-  window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
+  const sentParams = new Set();
+  const record = (name, params) => {
+    for (const key of Object.keys(params)) sentParams.add(key);
+    events.push({ name, params });
+  };
+  window.firebaseModules = { logEvent: record };
   const state = {};
   prepareRunTelemetry(state);
   prepareRunTelemetry(state);
@@ -80,7 +85,7 @@ const assert = require('node:assert/strict');
   startRunTelemetry(lateRun, 'expert');
   assert.equal(events.length, 0, 'a missing optional sink never delays playable starts');
   setRunSeed(null);
-  window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
+  window.firebaseModules = { logEvent: record };
   startRunTelemetry(lateRun, 'blue');
   assert.deepEqual(events.map(e => e.name), ['game_start', 'run_expert'], 'a later active frame flushes the original start once');
   assert.equal(events[0].params.difficulty, 'expert');
@@ -97,7 +102,7 @@ const assert = require('node:assert/strict');
   prepareRunTelemetry(lateFinished);
   startRunTelemetry(lateFinished, 'black');
   endRunTelemetry(lateFinished, { outcome: 'crash', time: 4, reason: 'Tree Collision' });
-  window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
+  window.firebaseModules = { logEvent: record };
   flushRunTelemetry();
   flushRunTelemetry();
   assert.deepEqual(events.map(e => e.name), ['game_start', 'run_blue', 'complete_run', 'game_reset', 'game_start', 'run_black', 'game_over'],
@@ -115,7 +120,7 @@ const assert = require('node:assert/strict');
     endRunTelemetry(pending, { outcome: 'finish', time: 30 + i });
     prepareRunTelemetry(pending);
   }
-  window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
+  window.firebaseModules = { logEvent: record };
   endRunTelemetry(evicted, { outcome: 'finish', time: 55 });
   flushRunTelemetry();
   assert.equal(events.length, 16 * 4, 'late telemetry memory is bounded to 16 whole attempts');
@@ -129,7 +134,7 @@ const assert = require('node:assert/strict');
   const failedStart = {};
   window.firebaseModules.logEvent = () => { throw new Error('Analytics unavailable'); };
   startRunTelemetry(failedStart, 'blue');
-  window.firebaseModules.logEvent = (name, params) => events.push({ name, params });
+  window.firebaseModules.logEvent = record;
   endRunTelemetry(failedStart, { outcome: 'finish', time: 30 });
   flushRunTelemetry();
   assert.equal(events.length, 0, 'a throwing start sink cannot later produce an orphan completion');
@@ -152,7 +157,7 @@ const assert = require('node:assert/strict');
   markRunStep(progress, 'result_shown');
   markRunStep(progress, 'result_shown');
   markRunStep(progress, 'replay_requested');
-  window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
+  window.firebaseModules = { logEvent: record };
   flushRunTelemetry();
   assert.deepEqual(events.map(e => e.name), [
     'menu_ready', 'play_requested', 'game_start', 'run_blue', 'run_first_steer',
@@ -182,6 +187,12 @@ const assert = require('node:assert/strict');
     startRunTelemetry(state, 'blue');
     endRunTelemetry(state, { outcome: 'finish', time: 25 });
   }, 'storage and Analytics failures cannot block start, replay or finish');
+  // GA4 reports read only registered parameters. A new one needs a definition.
+  const { CUSTOM_DIMENSIONS, CUSTOM_METRICS } = await import('../scripts/ga4-definitions.mjs');
+  const defined = new Set([...CUSTOM_DIMENSIONS, ...CUSTOM_METRICS].map(d => d.parameterName));
+  assert(sentParams.size >= 10, 'the run events above must have been observed');
+  assert.deepEqual([...sentParams].filter(key => !defined.has(key)), [],
+    'add new run event parameters to scripts/ga4-definitions.mjs');
   env.teardown();
   console.log('Run telemetry: playable starts, bounded replay context, single terminals, late delivery and service failures passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

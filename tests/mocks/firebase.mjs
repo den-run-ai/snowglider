@@ -66,6 +66,7 @@ export const db = {
  *   getDocs: Query[],
  *   logEvent: Array<{ name: string, params: any }>,
  *   getAnalytics: number,
+ *   initializeAnalytics: any[],
  *   signInWithPopup: number,
  *   signInWithCredential: number,
  *   authUnsubscribe: number,
@@ -82,6 +83,7 @@ export const calls = {
   getDocs: [],
   logEvent: [],
   getAnalytics: 0,
+  initializeAnalytics: [],
   // firebase-auth.js call counters (used by the auth harness)
   signInWithPopup: 0,
   signInWithCredential: 0,
@@ -201,6 +203,7 @@ export function reset() {
   calls.getDocs = [];
   calls.logEvent = [];
   calls.getAnalytics = 0;
+  calls.initializeAnalytics = [];
   calls.signInWithPopup = 0;
   calls.signInWithCredential = 0;
   calls.authUnsubscribe = 0;
@@ -449,6 +452,26 @@ export function getDocs(q) {
 // ---- firebase-analytics.js surface ----
 export function getAnalytics() {
   calls.getAnalytics++;
+  return analyticsInstance;
+}
+
+/** One-shot: the next initializeAnalytics() throws, as the SDK does when
+ * Analytics was already started for the app with different settings. */
+let nextInitializeAnalyticsError = null;
+/** @param {unknown} error */
+export function setNextInitializeAnalyticsError(error) { nextInitializeAnalyticsError = error; }
+
+/**
+ * @param {unknown} _app
+ * @param {any} [options]
+ */
+export function initializeAnalytics(_app, options) {
+  if (nextInitializeAnalyticsError !== null) {
+    const error = nextInitializeAnalyticsError;
+    nextInitializeAnalyticsError = null;
+    throw error;
+  }
+  calls.initializeAnalytics.push(options);
   return analyticsInstance;
 }
 

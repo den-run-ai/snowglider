@@ -748,12 +748,13 @@ async function main() {
 
   // Preview/LAN deployments must not initialize the production Analytics SDK,
   // while the existing authentication and Firestore behavior remains available.
-  const analyticsInitializations = calls.getAnalytics;
+  const analyticsInitializations = calls.initializeAnalytics.length + calls.getAnalytics;
+  const analyticsStarts = () => calls.initializeAnalytics.length + calls.getAnalytics;
   dom.reconfigure({ url: 'https://preview.local/' });
   AuthModule.initializeAuth(config);
   const previewAvailability = AuthModule.isFirebaseAvailable();
   check('preview host does not initialize Analytics or collect automatic SDK events',
-    calls.getAnalytics === analyticsInitializations && previewAvailability.analytics === false);
+    analyticsStarts() === analyticsInitializations && previewAvailability.analytics === false);
   check('preview host retains Auth and Firestore availability',
     previewAvailability.auth === true && previewAvailability.firestore === true);
   const previewEvents = calls.logEvent.length;
@@ -764,7 +765,18 @@ async function main() {
   dom.reconfigure({ url: 'https://www.snowglider.ai/' });
   AuthModule.initializeAuth(config);
   check('public www host initializes Analytics',
-    calls.getAnalytics === analyticsInitializations + 1 && AuthModule.isFirebaseAvailable().analytics === true);
+    analyticsStarts() === analyticsInitializations + 1 && AuthModule.isFirebaseAvailable().analytics === true);
+  // The SDK sends page views, sessions and engagement itself. The tag
+  // configuration is the only place that reaches those events.
+  const tagConfig = calls.initializeAnalytics.at(-1)?.config;
+  check('Analytics starts with the traffic tag in the tag configuration',
+    tagConfig && (tagConfig.is_bot === 'true' || tagConfig.is_bot === 'false')
+    && typeof tagConfig.app_build === 'string' && Object.keys(tagConfig).length === 2);
+  fb.setNextInitializeAnalyticsError(new Error('analytics/already-initialized'));
+  const startsBeforeFallback = calls.getAnalytics;
+  AuthModule.initializeAuth(config);
+  check('an Analytics instance started with other settings is reused',
+    calls.getAnalytics === startsBeforeFallback + 1 && AuthModule.isFirebaseAvailable().analytics === true);
 
   fb.emitAuthState({ uid: 'reinitialized-online', displayName: 'Online again', photoURL: null });
   await new Promise(r => setTimeout(r, 160));

@@ -94,10 +94,16 @@ const { join } = require('node:path');
 
     // Stub only the HTTP boundary: no credentials are read and no requests leave tests.
     const requests = [];
-    globalThis.fetch = async (_url, options) => {
+    const isMetadata = url => String(url).endsWith('/properties/123/metadata');
+    const definitions = (...names) => Response.json({
+      dimensions: [{ apiName: 'eventName' }, ...names.map(name => ({ apiName: `customEvent:${name}`, customDefinition: true }))],
+      metrics: [{ apiName: 'totalUsers' }],
+    });
+    globalThis.fetch = async (url, options) => {
+      assert(options.signal instanceof AbortSignal, 'requests must have a deadline');
+      if (isMetadata(url)) return definitions('is_bot');
       const body = JSON.parse(String(options.body));
       requests.push(body);
-      assert(options.signal instanceof AbortSignal, 'requests must have a deadline');
       return Response.json({ rows: [], rowCount: 0,
         metadata: { timeZone: 'America/Los_Angeles', subjectToThresholding: true } });
     };
@@ -109,6 +115,11 @@ const { join } = require('node:path');
     assert(ga.warnings.some(w => w.includes('threshold')));
     assert(requests.every(r => r.dateRanges[0].endDate === 'yesterday'));
     assert(requests.every(r => r.dimensionFilter.filter.stringFilter.value === 'false'));
+    assert.deepEqual(ga.definitions.dimensions.present, ['is_bot']);
+    assert(ga.definitions.dimensions.missing.includes('reason') && ga.definitions.metrics.missing.includes('fps'));
+    assert(ga.warnings.some(w => w.includes('not registered') && w.includes('reason') && w.includes('analytics:definitions')),
+      'unreadable parameters must be named in the report');
+    assert(ga.gameplay.parameters.length > 0 && ga.gameplay.parameters.every(v => !v.available && /not registered/.test(v.reason)));
     requests.length = 0;
     const production = await fetchGa4({}, { ...queryOptions, hostname: 'SNOWGLIDER.AI' });
     assert(production.available);
@@ -138,6 +149,51 @@ const { join } = require('node:path');
       await assert.rejects(fetchGa4({}, { ...queryOptions, hostname }), /--hostname/);
     }
 
+    {
+      const registeredFetch = globalThis.fetch;
+      let reports = 0;
+      globalThis.fetch = async (url, options) => {
+        if (isMetadata(url)) return definitions('difficulty');
+        reports++;
+        return registeredFetch(url, options);
+      };
+      for (const traffic of ['human', 'bot']) {
+        const blocked = await fetchGa4({}, { ...queryOptions, traffic });
+        assert.equal(blocked.available, false);
+        assert.match(blocked.reason, /is_bot custom dimension is not registered/);
+      }
+      assert.equal(reports, 0, 'a filter on an unregistered dimension must not be sent');
+      assert((await fetchGa4({}, queryOptions)).available, 'unfiltered reports do not need the dimension');
+
+      // A registered parameter gets its own view, inside the shared filters.
+      const views = [];
+      globalThis.fetch = async (url, options) => {
+        if (isMetadata(url)) return definitions('is_bot', 'reason');
+        const body = JSON.parse(String(options.body));
+        if (body.dimensions?.[0]?.name !== 'customEvent:reason') {
+          return Response.json(String(url).endsWith(':runFunnelReport') ? { funnelTable: { rows: [] } } : { rows: [], rowCount: 0 });
+        }
+        views.push(body);
+        return Response.json({ rows: [{ dimensionValues: [{ value: 'BANG!!! <tree>' }], metricValues: [{ value: '4' }, { value: '9' }] }] });
+      };
+      const viewed = await fetchGa4({}, { ...queryOptions, traffic: 'human', hostname: 'snowglider.ai' });
+      assert.equal(views.length, 1);
+      assert.deepEqual(views[0].dimensionFilter.andGroup.expressions.map(e => e.filter.fieldName),
+        ['customEvent:is_bot', 'hostName', 'eventName'], 'the event filter narrows the traffic and hostname filters');
+      assert.equal(views[0].dimensionFilter.andGroup.expressions[2].filter.stringFilter.value, 'game_over');
+      assert.deepEqual(views[0].metrics, [{ name: 'totalUsers' }, { name: 'eventCount' }]);
+      const crashView = viewed.gameplay.parameters.find(v => v.title === 'Crashes by reason');
+      assert.deepEqual(crashView.rows, [{ value: 'BANG!!! <tree>', users: 4, events: 9 }]);
+      const viewHtml = gameplayHtml(viewed.gameplay);
+      assert(viewHtml.includes('BANG!!! &lt;tree&gt;') && !viewHtml.includes('<tree>'));
+      assert(viewHtml.includes('sim_bucket is not registered as a custom dimension.'));
+      views.length = 0;
+      await fetchGa4({}, queryOptions);
+      assert.deepEqual(views[0].dimensionFilter, { filter: { fieldName: 'eventName',
+        stringFilter: { matchType: 'EXACT', value: 'game_over' } } }, 'an unfiltered report keeps only the event filter');
+      globalThis.fetch = registeredFetch;
+    }
+
     await assert.rejects(fetchGa4({}, { ...queryOptions, traffic: 'invalid' }), /--traffic/);
     await assert.rejects(fetchGa4({}, { ...queryOptions, propertyId: '../invalid' }), /numeric/);
     globalThis.fetch = async () => Response.json({ error: { message: 'API disabled' } }, { status: 403 });
@@ -154,6 +210,7 @@ const { join } = require('node:path');
     const syntheticOptions = { ...queryOptions, nowMs: Date.parse('2025-01-07T12:00:00Z') };
     let reportIndex = 0;
     globalThis.fetch = async url => {
+      if (isMetadata(url)) return definitions();
       const report = { rows: [], rowCount: 0, metadata: {
         timeZone: 'UTC', dataTruncationReasons: [{
           dataTruncationType: 'DATA_TRUNCATION_TYPE_PROPERTY', dataTruncationDate: '2025-01-01',
@@ -164,12 +221,15 @@ const { join } = require('node:path');
     };
     const emptyTruncated = await fetchGa4({}, syntheticOptions);
     assert(emptyTruncated.available);
-    assert.equal(reportIndex, 13);
-    for (let index = 1; index <= reportIndex; index++) {
+    assert.equal(reportIndex, 25);
+    // Distinct reasons are bounded at 20 across the whole export.
+    for (let index = 1; index <= 20; index++) {
       assert(emptyTruncated.warnings.some(w => w.includes('DATA_TRUNCATION_TYPE_PROPERTY') &&
         w.includes('before 2025-01-01') && w.includes(`Synthetic report ${index} retention limit.`)),
       'each empty report must retain its truncation reason');
     }
+    assert(emptyTruncated.warnings.some(w => w.includes('additional reasons omitted')),
+      'reasons past the bound must be acknowledged');
 
     const pageOffsets = [];
     globalThis.fetch = async (_url, options) => {
@@ -197,6 +257,7 @@ const { join } = require('node:path');
     // The ordered union comes from GA4. An individual can both crash and win.
     const funnelRequests = [];
     globalThis.fetch = async (url, options) => {
+      if (isMetadata(url)) return definitions();
       const body = JSON.parse(String(options.body));
       if (body.dateRanges[0].startDate !== '7daysAgo') return Response.json({ metadata: { timeZone: 'UTC' } });
       if (!body.funnel) {
@@ -222,7 +283,9 @@ const { join } = require('node:path');
     };
     const weekly = await fetchGa4({}, queryOptions);
     assert(weekly.available && weekly.warnings.some(w => w.includes('sampled')));
-    assert.equal(funnelRequests.length, 6);
+    assert.equal(funnelRequests.length, 15);
+    assert.deepEqual([...new Set(funnelRequests.map(r => r.body.funnelBreakdown.breakdownDimension.name))],
+      ['deviceCategory', 'firstUserDefaultChannelGroup', 'browser', 'operatingSystem', 'newVsReturning']);
     assert(funnelRequests.every(({ url, body }) => url.endsWith('/v1alpha/properties/123:runFunnelReport') &&
       body.funnel.isOpenFunnel === false && body.funnel.steps[0].filterExpression.funnelEventFilter.eventName === 'game_start'));
     const steps = funnelRequests.slice(0, 3).map(r => r.body.funnel.steps[1]);
@@ -231,7 +294,11 @@ const { join } = require('node:path');
     assert.equal(steps[1].withinDurationFromPriorStep, '20s');
     assert.equal(steps[2].withinDurationFromPriorStep, '600s');
     assert.equal(steps[2].filterExpression.funnelEventFilter.eventName, 'game_start');
-    const { device, firstChannel } = weekly.gameplay;
+    const { device, firstChannel, browser, operatingSystem, newVsReturning } = weekly.gameplay;
+    for (const added of [browser, operatingSystem, newVsReturning]) {
+      assert.equal(added.outcomes.available, false);
+      assert.equal(added.events.rows.length, 3);
+    }
     assert.deepEqual(device.outcomes.rows, [{ group: 'desktop', starters: 7, reached: 4, missing: 3 }]);
     assert.equal(device.replay.rows[0].reached, 0);
     assert.equal(firstChannel.outcomes.available, false);
@@ -239,6 +306,8 @@ const { join } = require('node:path');
     assert.deepEqual(firstChannel.events.rows[1], { group: 'Direct', event: 'run_first_checkpoint', users: 8 });
     const table = gameplayHtml(weekly.gameplay);
     assert(table.includes('3 / 7') && table.includes('0 / 7') && table.includes('unsupported &lt;channel&gt;'));
+    for (const title of ['By browser', 'By operating system', 'By new or returning']) assert(table.includes(title));
+    assert(gameplayHtml({ device, firstChannel }).includes('By device'), 'a saved report without the newer groups still renders');
 
     for (const malformed of [null, {}, 'unexpected', [null, 7, {}, ['unexpected']]]) {
       globalThis.fetch = async () => Response.json({ rows: [], rowCount: 0, metadata: {
