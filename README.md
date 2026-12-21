@@ -28,7 +28,7 @@ to keep the evening sky for the whole run.
 
 | Action | Keyboard | Touch |
 |---|---|---|
-| Steer | ← / → or A / D | Hold the left or right arrow |
+| Steer | ← / → or A / D | Tap left or right to steer. Hold for a long carve. |
 | Tuck | ↑ or W | Hold Tuck without steering |
 | Brake | ↓ or S | Hold Brake |
 | Jump on Blue, Black or Expert | Space | Tap Jump |

@@ -79,7 +79,7 @@ async function expectCoreMenu(page: Page): Promise<void> {
   expect(await page.evaluate(() => window.scrollY), 'the backdrop must not scroll the document').toBe(0);
 }
 
-async function expectWelcomeArt(page: Page): Promise<void> {
+async function expectWelcomeArt(page: Page, tier: 'bunny' | 'blue'): Promise<void> {
   const hero = page.locator('.start-visual');
   await expect(hero).toBeVisible();
   await expect(hero, 'decorative artwork must not contain a text overlay').toHaveText('');
@@ -156,7 +156,8 @@ async function expectWelcomeArt(page: Page): Promise<void> {
   // phone banner must not satisfy the character-presence regression.
   expect(character.height, 'snowman remains recognizable').toBeGreaterThanOrEqual(Math.min(120, art.height * 0.7));
   expect(character.width, 'skis and arms remain recognizable').toBeGreaterThanOrEqual(Math.min(96, Math.min(art.width, art.height) * 0.65));
-  await expect(page.locator('#gameIntro')).toHaveText('Dodge the trees. Beat your best time.');
+  await expect(page.locator('#gameIntro')).toHaveText(tier === 'bunny'
+    ? 'Tap left or right to dodge trees.' : 'Dodge the trees. Beat your best time.');
   if (viewport.height > viewport.width || viewport.height > 500) {
     await expect(page.locator('#gameIntro'), 'the intro is visible outside compact landscape').toBeVisible();
   }
@@ -247,7 +248,7 @@ test('first-load artwork and menu controls fit every viewport without overlappin
   });
   await expect(page.locator('#startSignInHint')).toBeVisible();
   await expectCoreMenu(page);
-  await expectWelcomeArt(page);
+  await expectWelcomeArt(page, 'bunny');
   await expectAccountSpace(page);
   for (const provider of ['#loginBtn', '#githubLoginBtn', '#guestLoginBtn']) {
     await expectReachable(page, provider, true);
@@ -275,7 +276,7 @@ test('first-load artwork and menu controls fit every viewport without overlappin
     ]) {
       await resizeAndSettle(page, viewport);
       await expectCoreMenu(page);
-      await expectWelcomeArt(page);
+      await expectWelcomeArt(page, 'blue');
       await expectAccountSpace(page);
       for (const provider of ['#loginBtn', '#githubLoginBtn', '#guestLoginBtn']) {
         await expectReachable(page, provider, true);
@@ -288,8 +289,10 @@ test('first-load artwork and menu controls fit every viewport without overlappin
 });
 
 test('help and offline disclosures work by touch and keyboard and return to a reachable menu', async ({ page, hasTouch }) => {
+  await expect(page.locator('#startGameButton')).toHaveAccessibleDescription('Tap left or right to dodge trees.');
   // Exercise the longer help panel, including hop instructions absent on Bunny.
   await activate(page.locator('#difficultyPicker [data-difficulty="blue"]'), hasTouch);
+  await expect(page.locator('#gameIntro')).toHaveText('Dodge the trees. Beat your best time.');
   for (const selector of disclosures) {
     const details = page.locator(selector);
     const summary = details.locator(':scope > summary');
@@ -304,6 +307,7 @@ test('help and offline disclosures work by touch and keyboard and return to a re
     await expect(content).toBeVisible();
     await content.scrollIntoViewIfNeeded();
     if (selector === '#startHelpDetails') {
+      await expect(page.locator('.touch-note')).toContainText('Tap left or right, then release.');
       await page.locator('#hopControlRow').scrollIntoViewIfNeeded();
       await expectReachable(page, '#hopControlRow');
     }

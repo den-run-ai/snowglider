@@ -13,7 +13,7 @@ screen refreshes still registers as a jump. Camera controls work separately.
 
 | Keyboard or mouse | Touch | Effect | Authoritative detail |
 |---|---|---|---|
-| **← / →** or **A / D** | Hold ← / → | **Steer.** A parallel turn becomes a carve as you hold a smooth line. | [Physics §3.3](PHYSICS.md#33-ski-technique-the-skill-layer) |
+| **← / →** or **A / D** | Tap ← / → | **Steer.** Start with short taps and release between turns. Hold for a longer carve. | [Physics §3.3](PHYSICS.md#33-ski-technique-the-skill-layer) |
 | **↑ / W** | Hold Tuck (top center) | **Speed up.** The skier tucks when you accelerate without steering or braking. | [Physics §3.3](PHYSICS.md#33-ski-technique-the-skill-layer) |
 | **↓ / S** | Hold Brake (bottom center) | **Brake.** Tap to slow down. Hold to stop on moderate slopes. | [Physics §3.4](PHYSICS.md#34-snowplow-brake-stop-slow-down-and-steep-slope-failure) |
 | **Space** | Tap Jump (center) | **Jump.** A clean landing can earn a speed boost. | [Jump rewards](MEANINGFUL_JUMPS.md) |
