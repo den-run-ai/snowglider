@@ -171,9 +171,25 @@ function buildSyncDeps(): SyncDeps {
   return {
     getActiveUser,
     isFirestoreReady: isFirestoreAvailable,
-    sync: syncBestTimeWithRetry,
+    sync: retryPendingScore,
     isOnline,
   };
+}
+
+function syncKey(uid: string, tier: Difficulty, time: number): string {
+  return JSON.stringify([uid, tier, time]);
+}
+
+// A reconnect can beat the original request's deadline. Join it first. If it
+// fails, give this still-pending score one fresh attempt on the new connection.
+// Concurrent drains share that attempt through the same bounded in-flight map.
+async function retryPendingScore(uid: string, time: number, tier: Difficulty): Promise<boolean> {
+  const existing = inFlightSyncs.get(syncKey(uid, tier, time));
+  if (existing) {
+    if (await existing) return true;
+    if (!isOnline() || !isFirestoreAvailable() || getPendingSync(uid, tier)?.time !== time) return false;
+  }
+  return syncBestTimeWithRetry(uid, time, tier);
 }
 
 function flushOfflineScoreQueue(): void {
@@ -203,24 +219,32 @@ function syncBestTimeWithRetry(uid: string, time: number, tier: Difficulty): Pro
     return Promise.resolve(false);
   }
   queueFailedSync(uid, tier, time, buildSyncDeps());
-  const key = JSON.stringify([uid, tier, time]);
+  const key = syncKey(uid, tier, time);
   const existing = inFlightSyncs.get(key);
   if (existing) return existing;
+  const tracked = getPendingSync(uid, tier) !== null;
   const operation = Promise.resolve().then(() => updateUserBestTime(uid, time, tier))
     .then(confirmed => {
       if (confirmed) {
         const pending = getPendingSync(uid, tier);
         // A faster result may have replaced this marker while the write awaited.
         if (pending && pending.time >= time) clearPendingSync(uid, tier);
-        notifyScoreSynced(uid, tier, time);
+        // A retry may have already confirmed this score and removed its marker.
+        // Still notify when storage was unavailable from the start.
+        if (pending || !tracked) notifyScoreSynced(uid, tier, time);
       }
       return confirmed;
     }).catch(error => {
       console.warn('Score sync did not complete:', error);
       return false;
-    }).finally(() => { inFlightSyncs.delete(key); });
-  inFlightSyncs.set(key, operation);
-  return operation;
+    });
+  // Bound the shared wait, not the SDK operation. Otherwise a stalled read or
+  // write holds this key forever and blocks every subsequent tier in the flush.
+  // A late confirmation can still clear its own marker, but releasing the key
+  // belongs only to this deadline, never to the eventual SDK completion.
+  const attempt = waitForConfirmation(operation).finally(() => { inFlightSyncs.delete(key); });
+  inFlightSyncs.set(key, attempt);
+  return attempt;
 }
 
 /** Reconcile this account's current-version personal best before its board entry. */
@@ -461,7 +485,7 @@ async function persistScore(time: number, tier: Difficulty, stamp: ReturnType<ty
   rememberAccountBest(uid, timeToSave, tier);
   queueFailedSync(uid, tier, timeToSave, buildSyncDeps());
   if (isOnline() && ensureFirestore() && ownsSession(uid)) {
-    const confirmed = await waitForConfirmation(syncBestTimeWithRetry(uid, timeToSave, tier));
+    const confirmed = await syncBestTimeWithRetry(uid, timeToSave, tier);
     if (confirmed) return { status: 'saved', localSaved, userId: uid };
   }
   const queued = getPendingSync(uid, tier);

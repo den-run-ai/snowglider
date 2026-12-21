@@ -988,6 +988,73 @@ async function main() {
   check('late confirmation finishes the board save and clears the durable marker',
     read(LB, 'hanging-write')?.time === 27 && pendingTime('hanging-write', 'blue') === undefined);
 
+  console.log('\n--- Reconnect and retry after a stalled Firebase request ---');
+  resetState(ScoresModule);
+  ScoresModule.initializeScores(firestoreInstance, null);
+  currentAuthUser = { uid: 'retry-stalled' };
+  ScoresModule.setCurrentUser(currentAuthUser);
+  const stuckRead = fb.setPendingRead('users/retry-stalled');
+  syncEvents.length = 0;
+  window.addEventListener('snowglider:score-synced', onSync);
+  // Accelerate only the SDK confirmation deadline. Hold the first read until
+  // after the retry succeeds, just like a network response arriving late.
+  globalForTimer.setTimeout = (callback, delay, ...args) => originalTimeout(callback, delay === 4000 ? 0 : delay, ...args);
+  try {
+    const saves = await Promise.all([ScoresModule.saveScore(27), ScoresModule.saveScore(27)]);
+    check('concurrent saves share one pending request and both return queued',
+      saves.every(result => result.status === 'queued') && calls.getDoc.length === 1);
+    window.dispatchEvent(new window.Event('online'));
+    await flushAll();
+    check('reconnect retries the timed-out score while the old read is still pending',
+      read('users', 'retry-stalled')?.[F_BLUE] === 27 && read(LB, 'retry-stalled')?.time === 27 &&
+      pendingTime('retry-stalled', 'blue') === undefined);
+    stuckRead.resolve();
+    await flushAll();
+    check('a delayed confirmation cannot announce the already saved run twice',
+      syncEvents.length === 1 && syncEvents[0].userId === 'retry-stalled' && syncEvents[0].time === 27);
+
+    resetState(ScoresModule);
+    ScoresModule.initializeScores(firestoreInstance, null);
+    currentAuthUser = { uid: 'quick-reconnect' };
+    ScoresModule.setCurrentUser(currentAuthUser);
+    const interrupted = fb.setPendingRead('users/quick-reconnect');
+    const interruptedSave = ScoresModule.saveScore(26);
+    window.dispatchEvent(new window.Event('online'));
+    window.dispatchEvent(new window.Event('online'));
+    await interruptedSave;
+    await flushAll();
+    check('overlapping reconnects wait for a pending attempt then share one fresh retry',
+      calls.getDoc.filter(path => path === 'users/quick-reconnect').length === 2 &&
+      read(LB, 'quick-reconnect')?.time === 26 && pendingTime('quick-reconnect', 'blue') === undefined);
+    interrupted.reject(new Error('connection dropped'));
+    await flushAll();
+    check('late failure cannot requeue an already confirmed score',
+      pendingTime('quick-reconnect', 'blue') === undefined);
+
+    resetState(ScoresModule);
+    ScoresModule.initializeScores(firestoreInstance, null);
+    currentAuthUser = { uid: 'multi-tier' };
+    ScoresModule.setCurrentUser(currentAuthUser);
+    seedPending('multi-tier', 'blue', 28);
+    seedPending('multi-tier', 'black', 23);
+    const stalledProfile = setPendingWrite('users/multi-tier');
+    window.dispatchEvent(new window.Event('online'));
+    await flushAll();
+    check('a hanging Blue upload leaves its marker and lets Black finish on the same reconnect',
+      pendingTime('multi-tier', 'blue') === 28 && read(LB, 'multi-tier') === undefined &&
+      pendingTime('multi-tier', 'black') === undefined && read(LB_BLACK, 'multi-tier')?.time === 23);
+    currentAuthUser = { uid: 'next-player' };
+    ScoresModule.setCurrentUser(currentAuthUser);
+    stalledProfile.resolve();
+    await flushAll();
+    check('after timeout and account switch no late board save is attributed to either player',
+      pendingTime('multi-tier', 'blue') === 28 && read(LB, 'multi-tier') === undefined &&
+      read(LB, 'next-player') === undefined && pendingTime('next-player', 'blue') === undefined);
+  } finally {
+    globalForTimer.setTimeout = originalTimeout;
+    window.removeEventListener('snowglider:score-synced', onSync);
+  }
+
   console.log('\n--- Account switching cannot redirect in-flight work ---');
   resetState(ScoresModule);
   ScoresModule.initializeScores(firestoreInstance, null);
