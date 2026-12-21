@@ -12,6 +12,8 @@ Neither is a complete census when collection is blocked or unavailable.
 npm run analytics -- --sa /private/path/service-account.json --ga-property <numeric-id> --hostname snowglider.ai
 # After registering the is_bot custom dimension:
 npm run analytics -- --sa /private/path/service-account.json --ga-property <numeric-id> --hostname snowglider.ai --traffic human
+# List the custom definitions the property lacks. Add --apply to register them:
+npm run analytics:definitions -- --sa /private/path/service-account.json --ga-property <numeric-id>
 ```
 
 The output is `analytics-out/report.html` and `report.json`. On POSIX systems, report files
@@ -59,9 +61,12 @@ request has a 30-second deadline.
   subdomains automatically. It applies together with any traffic filter. This only changes
   the GA4 report; Firestore is still the selected project's current score/profile snapshot.
 - Traffic filters require an event-scoped custom dimension named `is_bot`. They include
-  **only explicit tags**: old data and SDK-generated events such as page views may be
-  untagged and disappear from either filtered view. Filtered session/user metrics must
-  not be treated as a complete human audience. GA4 custom dimensions are not retroactive.
+  **only explicit tags**. The Analytics tag configuration carries `is_bot` and `app_build`,
+  so the SDK's own page views, sessions and engagement events are tagged like gameplay
+  events. Events from older clients, and everything sent before the dimension was
+  registered, stay untagged and disappear from either filtered view. Filtered
+  session/user metrics must not be treated as a complete human audience. A filtered
+  report stops with the cause when `is_bot` is not registered.
 - The report surfaces thresholding, sampling, `(other)` aggregation and data-truncation
   warnings from every response, including empty reports and later pages. Historical
   retention or other truncation can omit events: zero rows do not prove there were none.
@@ -71,6 +76,55 @@ request has a 30-second deadline.
 Analytics initializes only on `snowglider.ai` and `www.snowglider.ai`. Local, LAN,
 preview and fork hosts skip the Analytics SDK, including its automatic page-view/session
 collection. This gate does not change authentication or Firestore availability.
+
+### Custom definitions
+
+GA4 reports can read an event parameter only after it is registered on the property as
+an event-scoped custom dimension or metric. **Registration is not retroactive.** Events
+sent before it keep the parameter in storage that reports cannot reach. Until a
+parameter is registered, the fixed event names (`run_bunny`, `run_automated` and the
+other markers) and GA4's built-in dimensions are the only way to split results.
+
+[`scripts/ga4-definitions.mjs`](../scripts/ga4-definitions.mjs) holds the list the
+client needs. `npm run analytics:definitions` compares it with the property and
+changes nothing. Add `--apply` to register what is missing. Both use the Google
+Analytics Admin API, which must be enabled on the service account's project. Listing
+needs the Viewer role on the property and `--apply` needs Editor. The same list can
+be entered by hand under GA4 → Admin → Custom definitions.
+
+Every private report repeats this check through the Data API, which needs no extra
+access. It names the unregistered parameters in a warning. A test fails when a run
+event sends a parameter the list lacks.
+
+| Dimension | Parameter of | Values |
+|---|---|---|
+| `is_bot`, `app_build` | Every event | `true`/`false`; the deployed build label |
+| `difficulty` | Run events and page markers | `bunny`, `blue`, `black`, `expert` |
+| `run_attempt`, `run_mode`, `challenge_entry`, `funnel_version` | Run events | See the funnel below |
+| `sim_bucket` | Run markers | `under_5`, `5_to_20`, `20_plus` |
+| `reason` | `game_over` | The fixed message for what ended the run |
+| `score_eligible`, `timing_compromised`, `practice`, `physics_version` | Run events | Ranking context |
+| `level` | `session_health`, `physics_anomaly` | Frame-rate verdict |
+| `error_type`, `error_code`, `error_source` | `client_error`, `unhandled_rejection` | Allowlisted values |
+| `stage` | `share_result` | `intent`, `clipboard`, `handoff` |
+| `category` | `feedback_submitted`, `diag_note` | Form or note category |
+
+The custom metrics are `time` (seconds at the result) and `fps` (average frame rate
+of a health sample). `method` on `share_result` and `login` needs no registration.
+GA4 reports it through a built-in dimension.
+
+### Campaign links
+
+GA4 reads `utm_source`, `utm_medium` and `utm_campaign` from the landing address.
+A visitor who types the address, or follows a link without these, is reported as
+Direct and cannot be told apart from a returning player's bookmark. Give every
+video description, post and profile link its own tagged address.
+
+`?play=<level>` preselects a level on the start menu and still waits for the
+player to press Start. Use it when the linked material shows one level, for
+example `https://snowglider.ai/?play=expert&utm_source=<site>&utm_medium=video&utm_campaign=<name>`.
+The level key does not start a run by itself and does not mark the run as a
+friend invitation.
 
 ## Gameplay and performance dimensions
 
@@ -120,7 +174,10 @@ distinguishes a platform link (`intent`), a copy (`clipboard`) and a native shar
 ### Investigating gaps after Start
 
 The private HTML and JSON reports cover the last seven complete GA4 property days,
-broken down by device and first acquisition channel. Three closed GA4 funnels start
+broken down by device, first acquisition channel, browser, operating system and new
+or returning visitor. A change confined to one browser engine or one platform shows
+in the browser and system groups. New or returning separates first visits from
+players who already knew the game. Three closed GA4 funnels start
 at `game_start` and count active users who later have a crash or finish, a crash or
 finish within 20 seconds, and a second start within 10 minutes, respectively. The
 second start can follow an in-game reset. GA4 can match across attempts or sessions.
@@ -128,6 +185,11 @@ Use the first step of each funnel as its denominator. This is not a day-one coho
 The separate event table uses distinct total users per event. Users can appear in
 multiple groups. Do not subtract these rows to infer a sequence or an exit count.
 A failed funnel query is marked unavailable. The other reports stay usable.
+
+Five further tables read one event through one registered parameter: crashes by
+`reason`, starts by `run_attempt` and by `app_build`, and the first steering input
+and interruptions by `sim_bucket`. Each is marked unavailable until its parameter
+is registered.
 
 Each page marker fires at most once per document, even when a tier change remounts
 the scene. Menu readiness and loading can occur in either order relative to input.

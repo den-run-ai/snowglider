@@ -93,7 +93,7 @@ import {
   serverTimestamp,
   type Firestore
 } from "https://www.gstatic.com/firebasejs/11.5.0/firebase-firestore.js";
-import { getAnalytics, logEvent, type Analytics } from "https://www.gstatic.com/firebasejs/11.5.0/firebase-analytics.js";
+import { getAnalytics, initializeAnalytics, logEvent, type Analytics } from "https://www.gstatic.com/firebasejs/11.5.0/firebase-analytics.js";
 import { initializeApp, type FirebaseApp, type FirebaseOptions, type FirebaseError } from "https://www.gstatic.com/firebasejs/11.5.0/firebase-app.js";
 import ScoresModule from "./scores.js";
 import { DIFFICULTIES, userBestTimeField, type Difficulty } from "./difficulty.js";
@@ -116,6 +116,15 @@ function readAuthError(error: unknown): { code: string | null; message: string }
 function logAnalyticsEvent(name: string, params?: Record<string, unknown>): void {
   try { if (analytics) logEvent(analytics, name, withTrafficTag(params)); }
   catch { /* the optional analytics service must never interrupt authentication */ }
+}
+
+/** Parameters in the tag configuration go out with every event on the page. Put
+ * the traffic tag there, so the SDK's own page views, sessions and engagement
+ * carry it like the gameplay events do. */
+function startAnalytics(app: FirebaseApp): Analytics {
+  try { return initializeAnalytics(app, { config: withTrafficTag() }); }
+  // Analytics was already started for this app with other settings. Reuse it.
+  catch { return getAnalytics(app); }
 }
 
 // Initialize Firebase Auth
@@ -170,7 +179,7 @@ function initializeAuth(firebaseConfig: FirebaseOptions) {
     // initialize it (including the SDK's automatic page-view/session collection).
     if (!isTrulyLocal && shouldCollectAnalytics(window.location.hostname)) {
       try {
-        analytics = getAnalytics(firebaseApp);
+        analytics = startAnalytics(firebaseApp);
         console.log("Firebase Analytics service obtained.");
       } catch (e) {
         console.error("Failed to initialize Analytics:", e);
