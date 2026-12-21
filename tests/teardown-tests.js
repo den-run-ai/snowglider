@@ -3,9 +3,8 @@
 // (src/game/teardown.ts): the dedup-safe scene-resource sweep and the idempotent
 // disposeGame() entry point.
 //
-// There is NO production leak — the run/restart flow reuses the scene (see the plan
-// §1). disposeGame() is the NEW path used by unmount + dev-HMR, so these tests guard
-// its two load-bearing properties:
+// Same-course retries reuse the scene. Level and Daily Mountain changes replace
+// it, so these tests guard the teardown used by both players and dev HMR:
 //   1. disposeSceneResources disposes each UNIQUE geometry/material/texture exactly
 //      once even when many meshes share a pooled singleton (a naive per-mesh traverse
 //      would double-free).
@@ -31,6 +30,7 @@ async function main() {
 
   await testDedupSweep(THREE, disposeSceneResources);
   await testDisposeGameIdempotent(THREE, disposeGame);
+  testSharedLookupTexture(THREE, disposeGame);
   await testOwnedDomNodeRemoval(THREE, disposeGame);
   await testSnowflakePoolTeardown(THREE, disposeGame);
   await testAudioToastTeardown();
@@ -293,6 +293,36 @@ function makeFakeContext(THREE) {
   };
   const teardownListeners = () => { calls.listenersTorndown++; };
   return { ctx, calls, teardownListeners };
+}
+
+// The r184 DFG lookup is a singleton uniform, not a material map. The renderer
+// unregisters its own listener on texture disposal, before renderer.dispose().
+function testSharedLookupTexture(THREE, disposeGame) {
+  const lut = new THREE.DataTexture();
+  lut.name = 'DFG_LUT';
+  const other = new THREE.DataTexture();
+  let count = 0;
+  let unrelated = 0;
+  lut.addEventListener('dispose', () => count++);
+  other.addEventListener('dispose', () => unrelated++);
+  for (let i = 1; i <= 3; i++) {
+    const { ctx, calls } = makeFakeContext(THREE);
+    const second = new THREE.MeshStandardMaterial();
+    ctx.scene.add(new THREE.Mesh(new THREE.BoxGeometry(), second));
+    const custom = new THREE.ShaderMaterial();
+    ctx.scene.add(new THREE.Mesh(new THREE.BoxGeometry(), custom));
+    Object.assign(ctx.renderer, {
+      properties: { get: (mat) => ({ uniforms: { dfgLUT: { value: mat === custom ? other : lut } } }) },
+    });
+    const release = () => {
+      check('lookup texture released before renderer shutdown', calls.rendererDispose === 0);
+      lut.removeEventListener('dispose', release);
+    };
+    lut.addEventListener('dispose', release);
+    disposeGame(ctx);
+    check('shared lookup disposed once per scene', count === i);
+  }
+  check('unrelated shader texture untouched', unrelated === 0);
 }
 
 // ---- disposeGame: stops the loop, disposes each subsystem once, drops renderer +
