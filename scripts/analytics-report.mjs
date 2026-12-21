@@ -433,7 +433,7 @@ const GAMEPLAY_EVENTS = [
   'run_bunny', 'run_blue', 'run_black', 'run_expert',
   'run_first_frame', 'run_first_steer', 'run_held_steer', 'run_first_tuck', 'run_input_skew', 'run_5s', 'run_first_checkpoint', 'run_hidden', 'run_resumed',
   'run_slow', 'run_automated', 'graphics_lost', 'session_health', 'game_over',
-  'complete_run', 'result_shown', 'replay_requested', 'game_reset', 'client_error', 'unhandled_rejection',
+  'complete_run', 'result_shown', 'replay_requested', 'replay_first_frame', 'game_reset', 'client_error', 'unhandled_rejection',
 ];
 
 // A crash and a finish may belong to the same player. Ask GA4 for the ordered
@@ -458,19 +458,19 @@ async function fetchGameplay(runReport, definitions) {
         .map(r => ({ group: r.dimensionValues[0].value, event: r.dimensionValues[1].value,
           users: Number(r.metricValues[0].value) }));
     });
-    function funnel(step) {
+    function funnel(step, from = 'game_start') {
       return optional(async () => {
         const table = await runReport({
           dateRanges, funnelBreakdown: { breakdownDimension: { name }, limit: '15' },
           funnel: { isOpenFunnel: false, steps: [
-            { name: 'game_start', filterExpression: event('game_start') }, step,
+            { name: from, filterExpression: event(from) }, step,
           ] },
         });
         const metric = key => table.metricHeaders?.findIndex(h => h.name === key);
         const entry = metric('activeUsers');
         const drop = metric('funnelStepAbandonments');
         const rows = table.rows || [];
-        const first = rows.filter(r => r.dimensionValues[0].value === '1. game_start');
+        const first = rows.filter(r => r.dimensionValues[0].value === `1. ${from}`);
         if (rows.length && !first.length) throw new Error('GA4 omitted the first funnel step.');
         return first.map(r => {
           const starters = Number(r.metricValues[entry]?.value);
@@ -482,13 +482,16 @@ async function fetchGameplay(runReport, definitions) {
         });
       });
     }
-    const [events, outcomes, earlyOutcomes, replay] = await Promise.all([
+    const [events, outcomes, earlyOutcomes, replay, checkpoint, handoff] = await Promise.all([
       milestones,
       funnel({ name: 'result', filterExpression: result }),
       funnel({ name: 'early_result', filterExpression: result, withinDurationFromPriorStep: '20s' }),
       funnel({ name: 'replay', filterExpression: event('game_start'), withinDurationFromPriorStep: '600s' }),
+      funnel({ name: 'checkpoint', filterExpression: event('run_first_checkpoint') }),
+      funnel({ name: 'handoff', filterExpression: event('replay_first_frame'),
+        withinDurationFromPriorStep: '120s' }, 'replay_requested'),
     ]);
-    return { events, outcomes, earlyOutcomes, replay };
+    return { events, outcomes, earlyOutcomes, replay, checkpoint, handoff };
   }
   async function parameterView({ title, event: name, parameter }) {
     if (!definitions.available) return { title, available: false, reason: 'Custom definition check unavailable.' };
@@ -988,12 +991,14 @@ function leaderboardTable(rows, tiers = []) {
 export function gameplayHtml(gameplay) {
   function breakdown(title, data) {
     const metrics = [
+      ['First checkpoint', data.checkpoint, 'reached'],
       ['Crash or finish', data.outcomes, 'reached'],
       ['No recorded result', data.outcomes, 'missing'],
       ['Result within 20s', data.earlyOutcomes, 'reached'],
       ['Second start within 10m', data.replay, 'reached'],
-    ];
-    const reports = [data.outcomes, data.earlyOutcomes, data.replay, data.events];
+      ['Replay frame within 2m / requesters', data.handoff, 'reached'],
+    ].filter(([, report]) => report); // Saved reports may predate checkpoint and handoff.
+    const reports = [data.outcomes, data.earlyOutcomes, data.replay, data.checkpoint, data.handoff, data.events].filter(Boolean);
     const groups = [...new Set(reports.flatMap(report => (report.rows || []).map(r => r.group)))];
     if (!groups.length) {
       const reasons = [...new Set(reports.filter(r => !r.available).map(r => r.reason))];
@@ -1004,7 +1009,7 @@ export function gameplayHtml(gameplay) {
       : `<td colspan="${groups.length}">Unavailable · ${esc(report.reason)}</td>`}</tr>`;
     return `<details open><summary>${esc(title)}</summary>
       <div style="overflow-x:auto"><table class="tbl">
-      <thead><tr><th>After starting</th>${groups.map(g => `<th>${g === 'RESERVED_TOTAL' ? 'Overall' : esc(g)}</th>`).join('')}</tr></thead>
+      <thead><tr><th>Ordered steps</th>${groups.map(g => `<th>${g === 'RESERVED_TOTAL' ? 'Overall' : esc(g)}</th>`).join('')}</tr></thead>
       <tbody>${metrics.map(([label, report, field]) => row(label, report, (rows, g) => {
         const r = rows.find(x => x.group === g);
         return r ? `${r[field]} / ${r.starters}` : null;
@@ -1016,7 +1021,7 @@ export function gameplayHtml(gameplay) {
       </tbody></table></div></details>`;
   }
   return `<h3>Gameplay · last 7 complete days</h3>
-    <p class="muted">Ordered steps show active users out of starters in each GA4 funnel. The first start in the window can belong to a returning player. Later steps can cross runs and sessions. Timed steps use GA4 event times. Delayed delivery may compress intervals. Missing results can reflect lost events or the end of the window.</p>
+    <p class="muted">Counts show active users out of starters, except the replay frame row, which counts users who requested a replay. Second starts include Reset. Only new builds confirm replay frames. Mixed rollout dates can undercount them. The first start in the window can belong to a returning player. Later steps can cross runs and sessions. Timed steps use GA4 event times. Delayed delivery may compress intervals. Missing results can reflect lost events or the end of the window.</p>
     <p class="muted">Each event below counts users separately. Groups can overlap. A dash means no reported row. Overall comes from GA4 funnels only. Each funnel lists up to 15 groups. New milestones increase total event counts even at constant traffic. Compare users and starts across releases.</p>
     ${breakdown('By device', gameplay.device)}
     ${breakdown('By first acquisition channel', gameplay.firstChannel)}

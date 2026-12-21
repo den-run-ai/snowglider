@@ -38,7 +38,7 @@ async function milestones(page: Page): Promise<string[]> {
     .map(event => event.name)
     .filter(name => ['menu_ready', 'mountain_ready', 'play_requested', 'game_start',
       'run_bunny', 'run_blue', 'run_black', 'run_first_frame', 'game_over',
-      'result_shown', 'replay_requested'].includes(name)));
+      'result_shown', 'replay_requested', 'replay_first_frame'].includes(name)));
 }
 
 async function activate(control: Locator, hasTouch: boolean): Promise<void> {
@@ -119,6 +119,8 @@ test.describe('start and replay audio gestures', () => {
     page.on('pageerror', error => errors.push(error.message));
     let navigations = 0;
     page.on('domcontentloaded', () => { navigations++; });
+    // Keep page errors fatal, but isolate audio and input from the live Auth iframe.
+    await mockFirebase(page);
     await collectRunEvents(page);
     await gotoGame(page, '?intro=off');
     await expect(page.locator('#difficultyPicker [data-difficulty="bunny"]')).toHaveAttribute('aria-checked', 'true');
@@ -156,8 +158,8 @@ test.describe('start and replay audio gestures', () => {
     expect(await milestones(page)).toEqual([
       'menu_ready', 'mountain_ready', 'play_requested',
       'game_start', 'run_blue', 'run_first_frame', 'game_over', 'result_shown', 'replay_requested',
-      'game_start', 'run_blue', 'run_first_frame', 'game_over', 'result_shown', 'replay_requested',
-      'game_start', 'run_black', 'run_first_frame',
+      'game_start', 'run_blue', 'run_first_frame', 'replay_first_frame', 'game_over', 'result_shown', 'replay_requested',
+      'game_start', 'run_black', 'run_first_frame', 'replay_first_frame',
     ]);
     // Read the actual terrain-line module: Black must have its winding scene,
     // not just a new result label on the previous Blue mountain.
@@ -303,6 +305,11 @@ test.describe('start and replay audio gestures', () => {
         const priorResets = (await runEvents(page)).filter(e => e.name === 'game_reset').length;
         await activate(page.locator('#resetBtn'), hasTouch);
         expect((await runEvents(page)).filter(e => e.name === 'game_reset')).toHaveLength(priorResets + 1);
+        await page.clock.runFor(50);
+        await waitForRun(page);
+        const steps = await milestones(page);
+        expect(steps.filter(s => s === 'run_first_frame')).toHaveLength(3);
+        expect(steps.filter(s => s === 'replay_first_frame')).toHaveLength(1);
       } finally {
         release();
       }

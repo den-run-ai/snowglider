@@ -6,7 +6,7 @@
 
 import { Controls } from '../controls.js';
 import { getDifficultyConfig } from '../difficulty.js';
-import { markRunStep, prepareRunTelemetry } from '../run-telemetry.js';
+import { prepareRunTelemetry, requestReplay } from '../run-telemetry.js';
 import { Snow } from '../snow.js';
 import { Flex } from '../snowman-flex.js';
 import { Expression } from '../snowman-expression.js';
@@ -43,7 +43,7 @@ export interface LifecycleDeps extends
   resetLoopState: () => void;
   resizeScene?: () => void;
   // A level change hands off to another scene instead of resetting this one.
-  maybeRebuildForRunTier?: () => boolean;
+  maybeRebuildForRunTier?: (replay: boolean) => boolean;
   // Optional AbortSignal tying the game-lifetime DOM listeners wired in initLifecycleUI
   // (reset / camera-toggle / restart buttons) to disposeGame's teardown. Omitted by the
   // lifecycle unit test, which never tears down.
@@ -59,9 +59,9 @@ export function createLifecycle(deps: LifecycleDeps) {
   const touchOpts: AddEventListenerOptions = signal ? { passive: false, signal } : { passive: false };
   signal?.addEventListener('abort', () => closeOverlayFocus(gameOverOverlay, false), { once: true });
 
-  function resetSnowman() {
+  function resetSnowman(replay = false) {
     if (signal?.aborted) return;
-    prepareRunTelemetry(state, state.timingCompromised);
+    prepareRunTelemetry(state, state.timingCompromised, replay);
     // Rewind the run's RNG streams for the new run (#400/#403 review). WORLD
     // streams (hazards/course) replay from the world seed. The RUN-scoped
     // streams (physics auto-turns, avalanche boulders) re-derive from
@@ -168,8 +168,8 @@ export function createLifecycle(deps: LifecycleDeps) {
 
   function restartGame() {
     if (signal?.aborted) return;
-    markRunStep(state, 'replay_requested');
-    if (maybeRebuildForRunTier?.()) return;
+    const replay = requestReplay(state);
+    if (maybeRebuildForRunTier?.(replay)) return;
     gameOverOverlay.style.display = 'none';
     closeOverlayFocus(gameOverOverlay, false);
     focusGameCanvas();
@@ -196,7 +196,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       }
     }
 
-    resetSnowman();
+    resetSnowman(replay);
 
     // Resume the background music for the new run (audio is ENABLED — see audio.ts;
     // this is a no-op only if AUDIO_ENABLED is ever set false there).
@@ -291,7 +291,7 @@ export function createLifecycle(deps: LifecycleDeps) {
   // camera-toggle button (created + appended here), and the restart button.
   function initLifecycleUI() {
     // Initialize controls but don't reset the snowman yet
-    document.getElementById('resetBtn')!.addEventListener('click', resetSnowman, listenerOpts);
+    document.getElementById('resetBtn')!.addEventListener('click', () => resetSnowman(), listenerOpts);
 
     // Add camera toggle button
     const cameraToggleBtn = document.createElement('button');

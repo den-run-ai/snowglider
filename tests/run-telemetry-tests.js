@@ -1,7 +1,7 @@
 // @ts-check
 const assert = require('node:assert/strict');
 (async () => {
-  const { logPageStep, markRunStep, runTelemetryContext, prepareRunTelemetry, startRunTelemetry, endRunTelemetry, flushRunTelemetry } = await import('../src/run-telemetry.js');
+  const { logPageStep, markRunStep, requestReplay, runTelemetryContext, prepareRunTelemetry, startRunTelemetry, endRunTelemetry, flushRunTelemetry } = await import('../src/run-telemetry.js');
   const { setWorldContext, setRunSeed, PHYSICS_VERSION } = await import('../src/run-context.js');
   setWorldContext(1234, true);
   assert.deepEqual(runTelemetryContext('expert', true), {
@@ -154,9 +154,12 @@ const assert = require('node:assert/strict');
   markRunStep(progress, 'run_slow', 21);
   endRunTelemetry(progress, { outcome: 'crash', time: 24, timingCompromised: true });
   markRunStep(progress, 'run_first_checkpoint');
+  assert.equal(requestReplay(progress), false, 'a programmatic restart before the recap is not a replay');
   markRunStep(progress, 'result_shown');
   markRunStep(progress, 'result_shown');
-  markRunStep(progress, 'replay_requested');
+  const replay = requestReplay(progress);
+  assert.equal(replay, true);
+  assert.equal(requestReplay(progress), false, 'duplicate requests do not arm a second replay');
   window.firebaseModules = { logEvent: record };
   flushRunTelemetry();
   assert.deepEqual(events.map(e => e.name), [
@@ -166,6 +169,29 @@ const assert = require('node:assert/strict');
   assert.equal(events[2].params.timing_compromised, 'false', 'stall cannot mutate a queued start');
   assert.deepEqual(events.slice(4, 8).map(e => e.params.sim_bucket), ['under_5', '5_to_20', '5_to_20', '20_plus']);
   assert.ok(events.every(e => !('uid' in e.params) && !('seed' in e.params) && !('nonce' in e.params)));
+  events.length = 0;
+  const destination = {};
+  prepareRunTelemetry(destination, false, replay);
+  prepareRunTelemetry(destination); // Reset during the intro must preserve the pending replay.
+  startRunTelemetry(destination, 'black');
+  assert.deepEqual(events.map(e => e.name), ['game_start', 'run_black']);
+  markRunStep(destination, 'run_first_frame', 0.03);
+  markRunStep(destination, 'run_first_frame', 0.04);
+  assert.deepEqual(events.slice(2).map(e => e.name), ['run_first_frame', 'replay_first_frame']);
+  assert.equal(events.at(-1).params.difficulty, 'black', 'a replay uses its destination level');
+  prepareRunTelemetry(destination);
+  startRunTelemetry(destination, 'black');
+  markRunStep(destination, 'run_first_frame');
+  const failed = {};
+  prepareRunTelemetry(failed, false, true);
+  startRunTelemetry(failed, 'blue');
+  endRunTelemetry(failed, { outcome: 'crash', time: 0, reason: 'runtime_error' });
+  markRunStep(failed, 'run_first_frame');
+  const unrelated = {};
+  startRunTelemetry(unrelated, 'bunny');
+  markRunStep(unrelated, 'run_first_frame');
+  assert.equal(events.filter(e => e.name === 'replay_first_frame').length, 1,
+    'Reset, failed replay and later menu start cannot manufacture a confirmation');
   events.length = 0;
   window.firebaseModules.logEvent = (name, params) => {
     if (name === 'run_bunny') throw new Error('optional probe failed');
