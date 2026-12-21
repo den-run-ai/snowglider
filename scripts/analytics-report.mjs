@@ -388,7 +388,7 @@ export async function fetchGa4(sa, {
 const GAMEPLAY_EVENTS = [
   'menu_ready', 'play_requested', 'mountain_ready', 'startup_failed', 'game_start',
   'run_bunny', 'run_blue', 'run_black', 'run_expert',
-  'run_first_frame', 'run_first_steer', 'run_held_steer', 'run_first_tuck', 'run_5s', 'run_first_checkpoint', 'run_hidden', 'run_resumed',
+  'run_first_frame', 'run_first_steer', 'run_held_steer', 'run_first_tuck', 'run_input_skew', 'run_5s', 'run_first_checkpoint', 'run_hidden', 'run_resumed',
   'run_slow', 'run_automated', 'graphics_lost', 'session_health', 'game_over',
   'complete_run', 'result_shown', 'replay_requested', 'game_reset', 'client_error', 'unhandled_rejection',
 ];

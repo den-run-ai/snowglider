@@ -284,6 +284,28 @@ async function main() {
     && !Controls.sampleControls(3 * tick).jump);
   Controls.resetControls();
 
+  console.log('\n--- input stamped ahead of the frame clock ---');
+  // Safari's event clock can drift ahead of performance.now() (WebKit bug 217099).
+  // The press must reach the next physics tick, not wait out the drift.
+  const ahead = performance.now() + 60_000;
+  Controls.takeInputClockSkew();
+  dispatchTouch('touchstart', document, [turn], ahead);
+  check('a press stamped a minute ahead steers on the next tick',
+    Controls.sampleControls(performance.now() + tick).left === true);
+  dispatchTouch('touchend', document, [turn], ahead + 400);
+  check('its release arrives on the next tick too',
+    Controls.sampleControls(performance.now() + tick).left === false);
+  check('the skewed clock is reported once until it happens again',
+    Controls.takeInputClockSkew() === true && Controls.takeInputClockSkew() === false);
+  Controls.resetControls();
+  // A stamp in the past keeps its historical tick and raises no report.
+  dispatchTouch('touchstart', document, [turn], 20);
+  check('an ordinary stamp keeps its own tick and reports nothing',
+    !Controls.sampleControls(tick).left && Controls.sampleControls(2 * tick).left
+    && Controls.takeInputClockSkew() === false);
+  dispatchTouch('touchend', document, [turn], 40);
+  Controls.resetControls();
+
   console.log('\n--- scrollable controls guide: touch passthrough (mobile) ---');
   // A touch that begins inside #controlsContent (the Ski Techniques scroller) must be
   // left to the browser: NOT preventDefaulted (so the panel scrolls natively) and NOT

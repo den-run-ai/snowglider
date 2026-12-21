@@ -33,7 +33,7 @@ type RunEventName = 'game_start' | 'game_reset' | 'complete_run' | 'game_over';
 type PageStep = 'menu_ready' | 'play_requested' | 'mountain_ready' | 'startup_failed' | 'graphics_lost';
 type RunStep = 'run_automated' | 'run_bunny' | 'run_blue' | 'run_black' | 'run_expert'
   | 'run_first_frame' | 'run_first_tuck' | 'run_held_steer'
-  | 'run_first_steer' | 'run_5s' | 'run_first_checkpoint' | 'run_slow'
+  | 'run_first_steer' | 'run_input_skew' | 'run_5s' | 'run_first_checkpoint' | 'run_slow'
   | 'run_hidden' | 'run_resumed' | 'result_shown' | 'replay_requested';
 interface PendingEvent {
   name: RunEventName | RunStep | PageStep;
