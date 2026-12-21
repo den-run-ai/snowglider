@@ -47,7 +47,7 @@ const disposedContexts = new WeakSet<object>();
  * does NOT free — only `InstancedMesh.dispose()` does. They are disposed here too so the
  * sweep actually releases every GPU buffer, not just the shared geometry/material.
  */
-export function disposeSceneResources(scene: THREE.Scene): void {
+export function disposeSceneResources(scene: THREE.Scene, renderer?: THREE.WebGLRenderer): void {
   const geoms = new Set<THREE.BufferGeometry>();
   const mats = new Set<THREE.Material>();
   const texes = new Set<THREE.Texture>();
@@ -73,6 +73,13 @@ export function disposeSceneResources(scene: THREE.Scene): void {
 
   // Collect textures off each material before disposing it (map/normalMap/etc.).
   for (const mat of mats) {
+    // Three r184 shares its DFG lookup texture across WebGLRenderer instances.
+    // Each upload registers a dispose listener that otherwise retains the old
+    // renderer and its canvas. SnowGlider retires its only game renderer before
+    // rebuilding. The next renderer can upload the same texture again.
+    const props = renderer?.properties?.get(mat) as { uniforms?: { dfgLUT?: { value?: unknown } } } | undefined;
+    const lut = props?.uniforms?.dfgLUT?.value;
+    if (lut instanceof THREE.Texture && lut.name === 'DFG_LUT') texes.add(lut as THREE.Texture);
     const fields = mat as unknown as Record<string, unknown>;
     for (const k of Object.keys(fields)) {
       const v = fields[k];
@@ -118,7 +125,7 @@ export function disposeGame(ctx: SceneContext, teardownListeners?: () => void): 
   TreeShed.teardown();
 
   // 2. Dispose every unique GPU resource reachable from the scene, once.
-  disposeSceneResources(ctx.scene);
+  disposeSceneResources(ctx.scene, ctx.renderer);
 
   // 3. Subsystems that own buffers/meshes (mirror their existing patterns). debris
   //    disposes its owned fragments via reset(); snowTrails detaches its
