@@ -150,6 +150,7 @@ do not contain raw input, precise positions, a persistent ID or an input timelin
 | `run_first_frame` | Rendering returned after a physics step. Actual display on the GPU is unverified. |
 | `run_first_steer`, `run_first_tuck` | First sampled single steering direction and first sampled acceleration, independently. |
 | `run_held_steer` | A continuous half second in one steering direction, measured over 30 fixed steps. |
+| `run_input_skew` | A control event was stamped more than 100 ms ahead of the frame clock, so it was applied on arrival. Compare its users with `run_first_steer` by browser. It does not measure the size of the gap. |
 | `run_5s`, `run_first_checkpoint` | Five simulated seconds and crossing the first checkpoint plane, independently. |
 | `run_slow` | Cumulative dropped simulation time crossed the ranked timing limit. This cannot measure FPS or identify a cause. |
 | `run_hidden`, `run_resumed` | A running page went into the background or received pagehide, then became visible again if it resumed. A hidden tab can return. |

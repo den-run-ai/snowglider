@@ -229,6 +229,9 @@ export function createMainLoop(deps: MainLoopDeps) {
       if (Math.abs(steerTicks) === 1) markRunStep(state, 'run_first_steer', state.simElapsed);
       if (Math.abs(steerTicks) === 30) markRunStep(state, 'run_held_steer', state.simElapsed);
       if (controls.up) markRunStep(state, 'run_first_tuck', state.simElapsed);
+      // A press stamped ahead of the frame clock was applied on arrival. Without
+      // this marker a skewed browser reads the same as a player who never steered.
+      if (Controls.takeInputClockSkew()) markRunStep(state, 'run_input_skew', state.simElapsed);
     }
     const result = Physics.stepPlayer(player, {
       snowman,

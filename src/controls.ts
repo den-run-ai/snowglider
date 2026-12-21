@@ -122,11 +122,34 @@ function cancelPendingJump(): void {
   for (let i = start; i < pendingInputs.length; i++) pendingInputs[i]!.state.jump = false;
 }
 
+// An input cannot happen after it is delivered. Safari can stamp events on a
+// clock that drifts ahead of the frame clock while a page stays open (WebKit
+// bug 217099). Left alone, such a press waits for the frame clock to catch up:
+// steering lags by the drift or never arrives. Apply it on arrival instead.
+// Report only a gap beyond timer coarsening, where the stamp is unusable.
+const INPUT_CLOCK_SKEW_MS = 100;
+let inputClockSkewed = false;
+
+function inputTime(event: Event): number {
+  // Older WebKit timestamps may be epoch-based, while rAF uses timeOrigin.
+  const stamp = event.timeStamp > 1e12 ? event.timeStamp - performance.timeOrigin : event.timeStamp;
+  const now = performance.now();
+  if (stamp <= now) return stamp;
+  if (!(stamp - now <= INPUT_CLOCK_SKEW_MS)) inputClockSkewed = true; // also a non-finite stamp
+  return now;
+}
+
+/** True once since the last call if an input arrived stamped well ahead of the frame clock. */
+function takeInputClockSkew(): boolean {
+  const skewed = inputClockSkewed;
+  inputClockSkewed = false;
+  return skewed;
+}
+
 function recordInput(event: Event): void {
   const previous = pendingInputs.at(-1)?.state ?? sampledControls;
   if (CONTROL_NAMES.every(name => previous[name] === gameControls[name])) return;
-  // Older WebKit timestamps may be epoch-based, while rAF uses timeOrigin.
-  const time = event.timeStamp > 1e12 ? event.timeStamp - performance.timeOrigin : event.timeStamp;
+  const time = inputTime(event);
   // Bound memory even during a suspended loop. Keep the most recent changes.
   if (pendingInputs.length >= 32) sampledControls = pendingInputs.shift()!.state;
   pendingInputs.push({ time, state: { ...gameControls } });
@@ -753,6 +776,7 @@ export const Controls = {
   getControls: () => gameControls,
   sampleControls,
   syncInputHistory,
+  takeInputClockSkew,
   // Per-tier jump availability seam (workstream A): called at run start with the
   // tier's `ski.manualJump`. Gates the CENTER touch region out of hit-testing and
   // hides/shows the visual jump indicator; clears any latched jump state when
