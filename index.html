@@ -467,6 +467,15 @@
 
   <button id="resetBtn">Reset</button>
 
+  <!-- Keyboard keys for a first desktop run. steer-prompt.ts shows them at the first
+       playable frame and puts them away for good once the player steers. -->
+  <div id="steerPrompt" role="status" hidden>
+    <span><kbd>←</kbd><kbd>→</kbd> Steer through the gates</span>
+    <span><kbd>↑</kbd> Speed up</span>
+    <span><kbd>↓</kbd> Brake</span>
+    <span id="steerPromptJump"><kbd>Space</kbd> Jump</span>
+  </div>
+
   <!-- Leaderboard Container (will be added to game over overlay) -->
   <div id="leaderboard" style="display:none;"></div>
 

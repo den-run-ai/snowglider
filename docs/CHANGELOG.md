@@ -11,6 +11,19 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## First-run diagnostics and steering — 2026-12-21
+
+- A first desktop run shows the steering, speed and brake keys until the player
+  steers once. The device then remembers. Phones already show these as buttons.
+- #513 applies a control event stamped ahead of the frame clock when it arrives.
+  Safari can stamp events on a clock that drifts ahead while a page stays open,
+  which delayed steering by the drift or dropped it. `run_input_skew` reports it.
+- #512 added run markers from the first frame to the replay request, and three
+  funnels after Start in the [private report](ANALYTICS.md).
+- #514 tags the SDK's own page views and sessions with `is_bot` and `app_build`,
+  lists the [GA4 custom definitions](ANALYTICS.md#custom-definitions) the reports
+  need and adds browser, system and new-or-returning groups.
+
 ## Skiing, replay and sharing — 2026-12-12
 
 - #487 and #496 moved ranked runs through v5 to v6. Steering follows an arc,

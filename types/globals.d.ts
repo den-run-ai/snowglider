@@ -189,6 +189,7 @@ declare global {
     debrisEnabled?: boolean;
     diagnosticsEnabled?: boolean;
     sfxEnabled?: boolean;
+    steerPromptEnabled?: boolean;
   }
 
   // Window members below are the remaining boot/auth/test seams. They are not

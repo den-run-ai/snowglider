@@ -194,6 +194,43 @@ body.start-screen-active #gameStatsContainer { visibility: hidden; }
   touch-action: manipulation;
   z-index: 100;
 }
+/* Keyboard keys for a first desktop run (steer-prompt.ts). Centered below the
+   skier and above the collapsed camera panel, so a narrow window that wraps the
+   keys onto two lines still clears it. Shown only while a run is active. */
+#steerPrompt { display: none; }
+body.game-active #steerPrompt:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 18px;
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--hud-bottom) + 112px);
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 10px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  background: rgba(15, 25, 40, 0.78);
+  color: white;
+  font: 600 14px/1.4 Arial, sans-serif;
+  pointer-events: none;
+  z-index: 90;
+}
+#steerPrompt span { white-space: nowrap; }
+#steerPrompt span[hidden] { display: none; }
+#steerPrompt kbd {
+  display: inline-block;
+  min-width: 26px;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #4a69bd;
+  font: 700 15px/1.35 Arial, sans-serif;
+  text-align: center;
+}
 /* Keep the development notice off the play surface and its action buttons. */
 body.game-active #localModeNotice { display: none; }
 #resetBtn { left: var(--hud-left); width: 80px; background: #26753b; }

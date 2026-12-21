@@ -41,6 +41,7 @@ import { getDifficultyConfig } from '../difficulty.js';
 import { startRunTelemetry, endRunTelemetry, markRunStep } from '../run-telemetry.js';
 import { updateStatsHud, updateTimerDisplay, updateLevelHud } from '../ui/hud.js';
 import { showFatalErrorOverlay } from '../ui/fatal-error-overlay.js';
+import { showSteerPrompt, hideSteerPrompt, steerPromptSteered } from '../ui/steer-prompt.js';
 import { type SceneContext } from './scene-setup.js';
 import { type RunClockGuard } from './run-clock.js';
 import type { RenderQualityController } from './render-quality.js';
@@ -209,6 +210,10 @@ export function createMainLoop(deps: MainLoopDeps) {
   // recorded here — it is measured once per RENDER frame (see recordDiag) so the FPS /
   // clamped-frame signal reflects the real device frame time, not the fixed 1/60 substep.
   let steerTicks = 0;
+  // The fixed step only records that steering happened. The key prompt is DOM
+  // and is put away from the render frame.
+  let steerSeen = false;
+  let steerPromptUp = false;
   let renderedProgress = false;
   let crossedFirstGate = false;
   function stepPhysics(dt: number, stepEndMs = Infinity): UpdateResult {
@@ -226,6 +231,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       // on the fixed clock, never per paint or via a second input sample.
       const steer = Number(controls.right) - Number(controls.left);
       steerTicks = steer * steerTicks > 0 ? steerTicks + steer : steer;
+      if (steer !== 0) steerSeen = true;
       if (Math.abs(steerTicks) === 1) markRunStep(state, 'run_first_steer', state.simElapsed);
       if (Math.abs(steerTicks) === 30) markRunStep(state, 'run_held_steer', state.simElapsed);
       if (controls.up) markRunStep(state, 'run_first_tuck', state.simElapsed);
@@ -900,6 +906,11 @@ export function createMainLoop(deps: MainLoopDeps) {
       if (!renderedProgress && substeps > 0) {
         renderedProgress = true;
         markRunStep(state, 'run_first_frame', simTime);
+        steerPromptUp = showSteerPrompt(getDifficultyConfig(state.difficulty).ski.manualJump);
+      }
+      if (steerPromptUp && steerSeen) {
+        steerPromptUp = false;
+        steerPromptSteered();
       }
       if (_shake) {
         camera.position.x -= _shake.x;
@@ -930,6 +941,9 @@ export function createMainLoop(deps: MainLoopDeps) {
     // Count only time since this reset, including any genuine stall after it.
     lastTime = frameOrigin;
     steerTicks = 0;
+    steerSeen = false;
+    steerPromptUp = false;
+    hideSteerPrompt();
     renderedProgress = false;
     crossedFirstGate = false;
     Controls.syncInputHistory();
