@@ -11,7 +11,7 @@ const { join } = require('node:path');
   const savedFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('Analytics unit tests must not access the network'); };
   try {
-    const { readTiers, buildInsights, completeDays, fetchAllReportRows, fetchGa4,
+    const { readTiers, buildInsights, completeDays, fetchAllReportRows, fetchGa4, gameplayHtml,
       detectAnomalies, scanTrackedEvents, auditCoverage, writePrivateReport, readScoreLimits } = await import('../scripts/analytics-report.mjs');
     const D = await import('../src/difficulty.ts');
     const { PHYSICS_VERSION } = await import('../src/run-context.ts');
@@ -153,15 +153,18 @@ const { join } = require('node:path');
     // Retention/truncation warnings survive empty results from every report.
     const syntheticOptions = { ...queryOptions, nowMs: Date.parse('2025-01-07T12:00:00Z') };
     let reportIndex = 0;
-    globalThis.fetch = async () => Response.json({ rows: [], rowCount: 0, metadata: {
-      timeZone: 'UTC', dataTruncationReasons: [{
-        dataTruncationType: 'DATA_TRUNCATION_TYPE_PROPERTY', dataTruncationDate: '2025-01-01',
-        dataTruncationMessage: `Synthetic report ${++reportIndex} retention limit.`,
-      }],
-    } });
+    globalThis.fetch = async url => {
+      const report = { rows: [], rowCount: 0, metadata: {
+        timeZone: 'UTC', dataTruncationReasons: [{
+          dataTruncationType: 'DATA_TRUNCATION_TYPE_PROPERTY', dataTruncationDate: '2025-01-01',
+          dataTruncationMessage: `Synthetic report ${++reportIndex} retention limit.`,
+        }],
+      } };
+      return Response.json(String(url).endsWith(':runFunnelReport') ? { funnelTable: report } : report);
+    };
     const emptyTruncated = await fetchGa4({}, syntheticOptions);
     assert(emptyTruncated.available);
-    assert.equal(reportIndex, 5);
+    assert.equal(reportIndex, 13);
     for (let index = 1; index <= reportIndex; index++) {
       assert(emptyTruncated.warnings.some(w => w.includes('DATA_TRUNCATION_TYPE_PROPERTY') &&
         w.includes('before 2025-01-01') && w.includes(`Synthetic report ${index} retention limit.`)),
@@ -171,7 +174,7 @@ const { join } = require('node:path');
     const pageOffsets = [];
     globalThis.fetch = async (_url, options) => {
       const body = JSON.parse(String(options.body));
-      if (body.dimensions?.length !== 2) return Response.json({ rows: [], rowCount: 0,
+      if (body.dimensions?.length !== 2 || body.dimensions[0].name !== 'date') return Response.json({ rows: [], rowCount: 0,
         metadata: { timeZone: 'UTC', dataTruncationReasons: [] } });
       pageOffsets.push(body.offset);
       return Response.json({ rowCount: 2, rows: [{
@@ -190,6 +193,52 @@ const { join } = require('node:path');
       assert(pagedTruncated.warnings.some(w => w.includes(`Synthetic page ${offset}.`) &&
         w.includes('2025-01-01 → 2025-01-02')), 'earlier and later page metadata must survive');
     }
+
+    // The ordered union comes from GA4. An individual can both crash and win.
+    const funnelRequests = [];
+    globalThis.fetch = async (url, options) => {
+      const body = JSON.parse(String(options.body));
+      if (body.dateRanges[0].startDate !== '7daysAgo') return Response.json({ metadata: { timeZone: 'UTC' } });
+      if (!body.funnel) {
+        assert.deepEqual(body.metrics, [{ name: 'totalUsers' }]);
+        const group = body.dimensions[0].name === 'deviceCategory' ? 'desktop' : 'Direct';
+        return Response.json({ rows: ['game_start', 'run_first_checkpoint', 'replay_requested', 'other'].map(name => ({
+          dimensionValues: [{ value: group }, { value: name }], metricValues: [{ value: '8' }],
+        })) });
+      }
+      funnelRequests.push({ url: String(url), body });
+      const step = body.funnel.steps[1];
+      if (body.funnelBreakdown.breakdownDimension.name !== 'deviceCategory') {
+        return Response.json({ error: { message: 'unsupported <channel>' } }, { status: 400 });
+      }
+      return Response.json({ funnelTable: {
+        metricHeaders: [{ name: 'activeUsers' }, { name: 'funnelStepCompletionRate' },
+          { name: 'funnelStepAbandonments' }, { name: 'activeUsers' }],
+        rows: ['1. game_start', '2. result'].map(name => ({
+          dimensionValues: [{ value: name }, { value: 'desktop' }],
+          metricValues: [{ value: '7' }, { value: '0.1' }, { value: step.name === 'result' ? '3' : '7' }],
+        })), metadata: { samplingMetadatas: [{}] },
+      } });
+    };
+    const weekly = await fetchGa4({}, queryOptions);
+    assert(weekly.available && weekly.warnings.some(w => w.includes('sampled')));
+    assert.equal(funnelRequests.length, 6);
+    assert(funnelRequests.every(({ url, body }) => url.endsWith('/v1alpha/properties/123:runFunnelReport') &&
+      body.funnel.isOpenFunnel === false && body.funnel.steps[0].filterExpression.funnelEventFilter.eventName === 'game_start'));
+    const steps = funnelRequests.slice(0, 3).map(r => r.body.funnel.steps[1]);
+    assert.deepEqual(steps[0].filterExpression.orGroup.expressions.map(e => e.funnelEventFilter.eventName),
+      ['complete_run', 'game_over']);
+    assert.equal(steps[1].withinDurationFromPriorStep, '20s');
+    assert.equal(steps[2].withinDurationFromPriorStep, '600s');
+    assert.equal(steps[2].filterExpression.funnelEventFilter.eventName, 'game_start');
+    const { device, firstChannel } = weekly.gameplay;
+    assert.deepEqual(device.outcomes.rows, [{ group: 'desktop', starters: 7, reached: 4, missing: 3 }]);
+    assert.equal(device.replay.rows[0].reached, 0);
+    assert.equal(firstChannel.outcomes.available, false);
+    assert.equal(firstChannel.events.rows.length, 3);
+    assert.deepEqual(firstChannel.events.rows[1], { group: 'Direct', event: 'run_first_checkpoint', users: 8 });
+    const table = gameplayHtml(weekly.gameplay);
+    assert(table.includes('3 / 7') && table.includes('0 / 7') && table.includes('unsupported &lt;channel&gt;'));
 
     for (const malformed of [null, {}, 'unexpected', [null, 7, {}, ['unexpected']]]) {
       globalThis.fetch = async () => Response.json({ rows: [], rowCount: 0, metadata: {
@@ -230,12 +279,15 @@ const { join } = require('node:path');
         logEvent(analytics, 'direct_event', {});
         logAnalyticsEvent('login', {});
         logScoreEvent('new_high_score', 30);
+        logPageStep('menu_ready', {});
+        markRunStep(state, 'run_first_checkpoint', {});
         this.captureError('client_error', error, 'test');
         this.captureError('unhandled_rejection', reason, 'test');
         this.emit('session_health', {});
       `);
       assert.deepEqual(scanTrackedEvents(temp).map(e => e.event), [
-        'client_error', 'direct_event', 'login', 'new_high_score', 'session_health', 'unhandled_rejection',
+        'client_error', 'direct_event', 'login', 'menu_ready', 'new_high_score',
+        'run_first_checkpoint', 'session_health', 'unhandled_rejection',
       ]);
 
       const reportPath = join(temp, 'report.json');

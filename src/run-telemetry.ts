@@ -1,3 +1,4 @@
+import { isAutomatedClient } from './analytics-env.js';
 import type { Difficulty } from './difficulty.js';
 import { getDailySelection, getSharedRun, isSharedDaily } from './daily-session.js';
 import { getRunStamp } from './run-context.js';
@@ -29,16 +30,24 @@ export function runTelemetryContext(
 
 type RunAttempt = 'first' | 'second' | 'later';
 type RunEventName = 'game_start' | 'game_reset' | 'complete_run' | 'game_over';
+type PageStep = 'menu_ready' | 'play_requested' | 'mountain_ready' | 'startup_failed' | 'graphics_lost';
+type RunStep = 'run_automated' | 'run_bunny' | 'run_blue' | 'run_black' | 'run_expert'
+  | 'run_first_frame' | 'run_first_tuck' | 'run_held_steer'
+  | 'run_first_steer' | 'run_5s' | 'run_first_checkpoint' | 'run_slow'
+  | 'run_hidden' | 'run_resumed' | 'result_shown' | 'replay_requested';
 interface PendingEvent {
-  name: RunEventName;
+  name: RunEventName | RunStep | PageStep;
   params: Record<string, string | number>;
 }
-interface TrackedRun {
+interface Batch {
+  queued: PendingEvent[];
+  discarded: boolean;
+}
+interface TrackedRun extends Batch {
+  steps: Set<RunStep>;
   started: boolean;
   ended: boolean;
   context: Record<string, string | number>;
-  queued: PendingEvent[];
-  discarded: boolean;
 }
 
 // Key by the existing game state, so disposal releases the tracker with the game.
@@ -48,7 +57,7 @@ const TAB_RUNS_KEY = 'snowgliderTabRuns';
 let tabRuns = 0;
 // Auth/Analytics may finish loading after play or even after the result. Retain
 // only bounded, primitive event data in memory, never game state or identity.
-const pendingRuns = new Set<TrackedRun>();
+const pendingRuns = new Set<Batch>();
 const MAX_PENDING_RUNS = 16;
 let flushing = false;
 
@@ -72,12 +81,16 @@ export function flushRunTelemetry(): void {
     if (typeof analytics?.logEvent !== 'function') return;
     flushing = true;
     for (const run of pendingRuns) {
-      try {
-        for (const event of run.queued) analytics.logEvent(event.name, event.params);
-      } catch {
-        // A thrown start cannot be followed by an orphan finish or retried as a
-        // duplicate. Drop the remainder of this whole attempt, not just an event.
-        run.discarded = true;
+      for (const event of run.queued) {
+        try { analytics.logEvent(event.name, event.params); }
+        catch {
+          // Never follow a failed start with an orphan result. An optional
+          // diagnostic failing must not suppress a later crash or finish.
+          if (event.name === 'game_start') {
+            run.discarded = true;
+            break;
+          }
+        }
       }
       run.queued.length = 0;
       pendingRuns.delete(run);
@@ -86,7 +99,7 @@ export function flushRunTelemetry(): void {
   finally { flushing = false; }
 }
 
-function logRunEvent(run: TrackedRun, name: RunEventName,
+function logRunEvent(run: Batch, name: PendingEvent['name'],
                      params: Record<string, string | number>): void {
   if (run.discarded) return;
   run.queued.push({ name, params });
@@ -102,6 +115,32 @@ function logRunEvent(run: TrackedRun, name: RunEventName,
   flushRunTelemetry();
 }
 
+// One document can mount many scenes. Keep initial menu steps independent of
+// attempts and queue them through the same bounded, late-Analytics path.
+const pageSteps = new Set<PageStep>();
+export function logPageStep(name: PageStep, difficulty: Difficulty): void {
+  if (pageSteps.has(name)) return;
+  pageSteps.add(name);
+  logRunEvent({ queued: [], discarded: false }, name, { difficulty, funnel_version: 2 });
+}
+
+/** One observation of each boundary per playable attempt. The outcome and
+ * replay controls belong to the old tier even after changing the next tier. */
+export function markRunStep(state: object, name: RunStep, seconds?: number): void {
+  const run = runs.get(state);
+  if (!run?.started || run.discarded || run.steps.has(name)) return;
+  const postRun = name === 'result_shown' || name === 'replay_requested';
+  if (run.ended !== postRun) return;
+  if (name === 'run_resumed' && !run.steps.has('run_hidden')) return;
+  run.steps.add(name);
+  const params = { ...run.context };
+  if (seconds !== undefined && Number.isFinite(seconds) && seconds >= 0) {
+    params.sim_bucket = seconds < 5 ? 'under_5' : seconds < 20 ? '5_to_20' : '20_plus';
+  }
+  if (name === 'run_slow') run.context.timing_compromised = params.timing_compromised = 'true';
+  logRunEvent(run, name, params);
+}
+
 /** Prepare an attempt without claiming that the intro/assets have handed off.
  * Only replacing a previously playable attempt counts as the legacy reset event. */
 export function prepareRunTelemetry(state: object, timingCompromised = false): void {
@@ -112,7 +151,7 @@ export function prepareRunTelemetry(state: object, timingCompromised = false): v
       timing_compromised: timingCompromised ? 'true' : 'false',
     });
   }
-  runs.set(state, { started: false, ended: false, context: {}, queued: [], discarded: false });
+  runs.set(state, { started: false, ended: false, steps: new Set(), context: {}, queued: [], discarded: false });
 }
 
 /** Called from the first active, visible loop frame, including Reset/Restart.
@@ -122,9 +161,20 @@ export function startRunTelemetry(state: object, difficulty: Difficulty): void {
   const current = runs.get(state);
   if (current?.started || current?.ended) return;
   const context = { ...runTelemetryContext(difficulty), run_attempt: nextRunAttempt(), funnel_version: 2 };
-  const run: TrackedRun = { started: true, ended: false, context, queued: [], discarded: false };
+  const run: TrackedRun = { started: true, ended: false, steps: new Set(), context, queued: [], discarded: false };
   runs.set(state, run);
-  logRunEvent(run, 'game_start', context);
+  logRunEvent(run, 'game_start', { ...context });
+  // The fixed event names are queryable even before GA4 custom dimensions
+  // exist. Never generate a name from URL parameters or other player input.
+  switch (difficulty) {
+    case 'bunny': markRunStep(state, 'run_bunny'); break;
+    case 'blue': markRunStep(state, 'run_blue'); break;
+    case 'black': markRunStep(state, 'run_black'); break;
+    case 'expert': markRunStep(state, 'run_expert'); break;
+  }
+  try {
+    if (isAutomatedClient()) markRunStep(state, 'run_automated');
+  } catch { /* Restricted browsers may not expose navigator or location. */ }
 }
 
 export interface RunEndTelemetry {

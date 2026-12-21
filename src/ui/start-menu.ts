@@ -7,6 +7,7 @@
 // `(window)` cast → `as`; the DOM/menu wiring carries no type surface to promote
 // under the current non-strict config. The `../audio.js` import specifier is
 // unchanged — Vite/tsc Bundler resolve it to audio.ts.
+import { logPageStep, flushRunTelemetry } from '../run-telemetry.js';
 import { AudioModule } from '../audio.js';
 import { mountLeaderboardPanel, type LeaderboardPanel } from './leaderboard-panel.js';
 import { getDifficultyConfig, storeDifficulty, type Difficulty } from '../difficulty.js';
@@ -52,6 +53,11 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
   let unwatchStartup: (() => void) | null = null;
 
   function updateStartupStatus(status: StartupStatus) {
+    const menu = document.getElementById('startGameContainer');
+    if (menu && menu.style.display !== 'none') {
+      if (status.stage === 'ready') logPageStep('mountain_ready', selectedDifficulty);
+      if (status.stage === 'error') logPageStep('startup_failed', selectedDifficulty);
+    }
     const loading = document.getElementById('startLoadingStatus');
     const text = document.getElementById('startLoadingText');
     if (loading) loading.dataset.stage = status.stage;
@@ -173,6 +179,7 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
     // Leave the request pending until the nested dialog releases focus.
     if (isOverlayCovered(startContainer)) return false;
     if (showStartupError()) return false;
+    logPageStep('play_requested', selectedDifficulty);
     // Unlock inside the original user gesture, even when scripts are still loading.
     // Audio readiness never blocks play; the browser still enforces autoplay policy.
     try {
@@ -405,6 +412,9 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
     });
     // Surface the account/sign-in control above the start overlay while it's up.
     document.body.classList.add('start-screen-active');
+    if (startContainer && !invalidInvitation && document.getElementById('startGameButton')) {
+      logPageStep('menu_ready', selectedDifficulty);
+    }
     if (window.SnowGliderGameScriptsReady) {
       startPendingGameIfReady();
       refreshStartAccountUI();
@@ -486,6 +496,7 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
   // so signing in from the elevated start-screen control immediately swaps the
   // sign-in hint for the leaderboard instead of leaving stale state until reload.
   window.addEventListener('snowglider:auth-changed', refreshStartAccountUI);
+  window.addEventListener('snowglider:analytics-ready', flushRunTelemetry);
   window.addEventListener('snowglider:account-bests-changed', refreshStartAccountUI);
 
   window.SnowGliderStartMenu = {

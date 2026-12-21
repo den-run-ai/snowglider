@@ -264,13 +264,16 @@ export async function fetchGa4(sa, {
   if (traffic === 'all') warnings.add('Traffic includes automation and untagged events.');
   else warnings.add('Only explicitly tagged events are included; untagged SDK events and historical data are excluded.');
   async function runReport(body) {
+    const method = body.funnel ? `v1alpha/${property}:runFunnelReport` : `v1beta/${property}:runReport`;
     const res = await fetchWithTimeout(
-      `https://analyticsdata.googleapis.com/v1beta/${property}:runReport`,
+      `https://analyticsdata.googleapis.com/${method}`,
       { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, ...filter }) });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error?.message || `HTTP ${res.status}`);
-    const meta = json.metadata || {};
+    const report = body.funnel ? json.funnelTable : json;
+    if (!report) throw new Error('GA4 omitted the funnel table.');
+    const meta = report.metadata || {};
     if (meta.subjectToThresholding) warnings.add('GA4 privacy thresholds may suppress data.');
     if (meta.dataLossFromOtherRow) warnings.add('GA4 grouped some high-cardinality data into (other).');
     if (meta.samplingMetadatas?.length) warnings.add('GA4 returned sampled data.');
@@ -286,7 +289,7 @@ export async function fetchGa4(sa, {
       }
       if (reasons.length > 20) warnings.add(omitted);
     }
-    return json;
+    return report;
   }
   try {
     const range = [{ startDate: '28daysAgo', endDate: 'yesterday' }];
@@ -366,6 +369,7 @@ export async function fetchGa4(sa, {
       anomalies = { available: false, reason: (e instanceof Error ? e.message : String(e)), days: [], spikes: [] };
     }
 
+    const gameplay = await fetchGameplay(runReport);
     return {
       available: true, propertyId, window: '28daysAgo → yesterday',
       traffic, hostname: hostname || null, timeZone: totals.metadata?.timeZone || null, warnings: [...warnings],
@@ -374,11 +378,77 @@ export async function fetchGa4(sa, {
         engagedSessions: +m[3] || 0, engagementRate: +m[4] || 0,
         averageSessionDuration: +m[5] || 0, eventCount: +m[6] || 0,
       },
-      byEvent, timeline, country, anomalies,
+      byEvent, timeline, country, anomalies, gameplay,
     };
   } catch (e) {
     return { available: false, reason: `GA4 query failed: ${(e instanceof Error ? e.message : String(e))}`, howTo };
   }
+}
+
+const GAMEPLAY_EVENTS = [
+  'menu_ready', 'play_requested', 'mountain_ready', 'startup_failed', 'game_start',
+  'run_bunny', 'run_blue', 'run_black', 'run_expert',
+  'run_first_frame', 'run_first_steer', 'run_held_steer', 'run_first_tuck', 'run_5s', 'run_first_checkpoint', 'run_hidden', 'run_resumed',
+  'run_slow', 'run_automated', 'graphics_lost', 'session_health', 'game_over',
+  'complete_run', 'result_shown', 'replay_requested', 'game_reset', 'client_error', 'unhandled_rejection',
+];
+
+// A crash and a finish may belong to the same player. Ask GA4 for the ordered
+// union, and use each funnel's own first-step users and abandonments. A replay
+// can happen without a result (e.g. Reset), so it has a separate funnel.
+async function fetchGameplay(runReport) {
+  const dateRanges = [{ startDate: '7daysAgo', endDate: 'yesterday' }];
+  const event = eventName => ({ funnelEventFilter: { eventName } });
+  const result = { orGroup: { expressions: [event('complete_run'), event('game_over')] } };
+  async function optional(query) {
+    try { return { available: true, rows: await query() }; }
+    catch (e) { return { available: false, reason: e instanceof Error ? e.message : String(e) }; }
+  }
+  async function breakdown(name) {
+    const milestones = optional(async () => {
+      const dimensions = [{ name }, { name: 'eventName' }];
+      const { rows } = await fetchAllReportRows(runReport, {
+        dateRanges, dimensions, metrics: [{ name: 'totalUsers' }],
+        orderBys: dimensions.map(d => ({ dimension: { dimensionName: d.name } })),
+      });
+      return rows.filter(r => GAMEPLAY_EVENTS.includes(r.dimensionValues[1].value))
+        .map(r => ({ group: r.dimensionValues[0].value, event: r.dimensionValues[1].value,
+          users: Number(r.metricValues[0].value) }));
+    });
+    function funnel(step) {
+      return optional(async () => {
+        const table = await runReport({
+          dateRanges, funnelBreakdown: { breakdownDimension: { name }, limit: '15' },
+          funnel: { isOpenFunnel: false, steps: [
+            { name: 'game_start', filterExpression: event('game_start') }, step,
+          ] },
+        });
+        const metric = key => table.metricHeaders?.findIndex(h => h.name === key);
+        const entry = metric('activeUsers');
+        const drop = metric('funnelStepAbandonments');
+        const rows = table.rows || [];
+        const first = rows.filter(r => r.dimensionValues[0].value === '1. game_start');
+        if (rows.length && !first.length) throw new Error('GA4 omitted the first funnel step.');
+        return first.map(r => {
+          const starters = Number(r.metricValues[entry]?.value);
+          const missing = Number(r.metricValues[drop]?.value);
+          if (![starters, missing].every(Number.isSafeInteger) || missing < 0 || starters < missing) {
+            throw new Error('GA4 returned incomplete funnel counts.');
+          }
+          return { group: r.dimensionValues[1].value, starters, reached: starters - missing, missing };
+        });
+      });
+    }
+    const [events, outcomes, earlyOutcomes, replay] = await Promise.all([
+      milestones,
+      funnel({ name: 'result', filterExpression: result }),
+      funnel({ name: 'early_result', filterExpression: result, withinDurationFromPriorStep: '20s' }),
+      funnel({ name: 'replay', filterExpression: event('game_start'), withinDurationFromPriorStep: '600s' }),
+    ]);
+    return { events, outcomes, earlyOutcomes, replay };
+  }
+  return { window: '7daysAgo → yesterday', device: await breakdown('deviceCategory'),
+    firstChannel: await breakdown('firstUserDefaultChannelGroup') };
 }
 
 // GA4 defaults to a limited page. Never analyze a silently truncated event history.
@@ -508,7 +578,7 @@ export function scanTrackedEvents(repoRoot) {
   // Include the named analytics wrappers and error capture sink; each accepts a
   // literal event name first or after a receiver (Analytics/run tracker). This
   // remains a source inventory rather than proof of production delivery.
-  const reLog = /\b(?:logEvent|logRunEvent|logScoreEvent|logAnalyticsEvent|captureError)\(\s*(?:[A-Za-z_$][\w$.]*\s*,\s*)?['"]([a-z][a-z0-9_]+)['"]/g;
+  const reLog = /\b(?:logEvent|logRunEvent|logPageStep|markRunStep|logScoreEvent|logAnalyticsEvent|captureError)\(\s*(?:[A-Za-z_$][\w$.]*\s*,\s*)?['"]([a-z][a-z0-9_]+)['"]/g;
   const reEmit = /\bemit\(\s*['"]([a-z][a-z0-9_]+)['"]/g;
   const found = new Map(); // event -> Set(file)
   for (const f of files) {
@@ -543,12 +613,12 @@ export function auditCoverage(tracked) {
     { key: 'error-tracking', severity: 'high', met: has('client_error') && has('unhandled_rejection'),
       title: 'Track uncaught JS errors and rejected promises as GA4 events',
       why: 'Uncaught errors and rejected promises need explicit collection; physics-only events do not prove browser error coverage.' },
-    { key: 'checkpoint', severity: 'medium', met: has('checkpoint_passed', 'checkpoint'),
+    { key: 'checkpoint', severity: 'medium', met: has('run_first_checkpoint', 'checkpoint_passed', 'checkpoint'),
       title: 'Emit a checkpoint / progression event',
       why: 'No mid-run signal exists. checkpoint_passed { index, split } would show WHERE players drop off within a run instead of only start vs finish.' },
-    { key: 'abandon', severity: 'medium', met: has('run_abandoned', 'quit'),
-      title: 'Distinguish abandonment from finish/crash',
-      why: 'game_reset fires for every reset; a player who quits mid-run looks identical to one who finished and restarted. A run_abandoned { distance, elapsed } event measures rage-quit / difficulty walls.' },
+    { key: 'abandon', severity: 'medium', met: has('run_hidden') && has('run_resumed'),
+      title: 'Track interruptions and resumes during play',
+      why: 'A missing result can mean a hidden tab, an interrupted session or lost telemetry. Check for pauses and resumes before interpreting it as an exit.' },
     { key: 'jump-air', severity: 'low', met: has('jump', 'air_trick'),
       title: 'Track jumps / air time',
       why: 'Jumps are a headline mechanic (landing grade, air score) but emit nothing. A jump { airtime, grade } event would quantify how the feature is actually used.' },
@@ -850,6 +920,43 @@ function leaderboardTable(rows, tiers = []) {
   }</tbody></table>`;
 }
 
+export function gameplayHtml(gameplay) {
+  function breakdown(title, data) {
+    const metrics = [
+      ['Crash or finish', data.outcomes, 'reached'],
+      ['No recorded result', data.outcomes, 'missing'],
+      ['Result within 20s', data.earlyOutcomes, 'reached'],
+      ['Second start within 10m', data.replay, 'reached'],
+    ];
+    const reports = [data.outcomes, data.earlyOutcomes, data.replay, data.events];
+    const groups = [...new Set(reports.flatMap(report => (report.rows || []).map(r => r.group)))];
+    if (!groups.length) {
+      const reasons = [...new Set(reports.filter(r => !r.available).map(r => r.reason))];
+      return `<h3>${esc(title)}</h3><p class="empty">No reported gameplay rows. ${esc(reasons.join(' · '))}</p>`;
+    }
+    const row = (label, report, value) => `<tr><td>${esc(label)}</td>${report.available
+      ? groups.map(g => `<td class="mono">${esc(value(report.rows, g) ?? '—')}</td>`).join('')
+      : `<td colspan="${groups.length}">Unavailable · ${esc(report.reason)}</td>`}</tr>`;
+    return `<details open><summary>${esc(title)}</summary>
+      <div style="overflow-x:auto"><table class="tbl">
+      <thead><tr><th>After starting</th>${groups.map(g => `<th>${g === 'RESERVED_TOTAL' ? 'Overall' : esc(g)}</th>`).join('')}</tr></thead>
+      <tbody>${metrics.map(([label, report, field]) => row(label, report, (rows, g) => {
+        const r = rows.find(x => x.group === g);
+        return r ? `${r[field]} / ${r.starters}` : null;
+      })).join('')}
+      <tr><th colspan="${groups.length + 1}">Independent events · distinct users</th></tr>
+      ${data.events.available ? GAMEPLAY_EVENTS.map(name => row(name, data.events,
+        (rows, g) => rows.find(r => r.event === name && r.group === g)?.users)).join('')
+        : row('Events', data.events)}
+      </tbody></table></div></details>`;
+  }
+  return `<h3>Gameplay · last 7 complete days</h3>
+    <p class="muted">Ordered steps show active users out of starters in each GA4 funnel. The first start in the window can belong to a returning player. Later steps can cross runs and sessions. Timed steps use GA4 event times. Delayed delivery may compress intervals. Missing results can reflect lost events or the end of the window.</p>
+    <p class="muted">Each event below counts users separately. Groups can overlap. A dash means no reported row. Overall comes from GA4 funnels only. Each funnel lists up to 15 groups. New milestones increase total event counts even at constant traffic. Compare users and starts across releases.</p>
+    ${breakdown('By device', gameplay.device)}
+    ${breakdown('By first acquisition channel', gameplay.firstChannel)}`;
+}
+
 function ga4Html(ga) {
   if (!ga.available) {
     return `<div class="notice">
@@ -873,7 +980,8 @@ function ga4Html(ga) {
     <div class="grid2">
       <div><h3>Events (28d)</h3>${hbars(evRows, { color: '#c792ea' })}</div>
       <div><h3>Top countries</h3>${geoRows.length ? hbars(geoRows, { color: '#f6a04d' }) : '<p class="empty">No geo data.</p>'}</div>
-    </div>`;
+    </div>
+    ${gameplayHtml(ga.gameplay)}`;
 }
 
 function anomaliesHtml(ga) {

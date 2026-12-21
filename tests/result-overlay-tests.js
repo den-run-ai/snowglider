@@ -576,6 +576,8 @@ async function main() {
   // Both the animation and result share the dialog's lifetime. Closing it must
   // cancel an unfinished preview even when the effect never resolves.
   {
+    analyticsEvents.length = 0;
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     const first = makeDeps();
     let reveal = () => {};
     let disposed = 0;
@@ -593,8 +595,16 @@ async function main() {
       !first.state.gameActive && !!skip && document.activeElement === skip);
     check('no share capture or leaderboard setup competes with the first frame',
       !captured && !document.getElementById('crashShare') && !document.querySelector('[data-leaderboard-tier]'));
+    check('the impact preview is not a visible recap', !analyticsEvents.some(([n]) => n === 'result_shown'));
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new window.Event('visibilitychange'));
     reveal();
     await settle();
+    check('background reveal waits for visibility', !analyticsEvents.some(([n]) => n === 'result_shown'));
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new window.Event('visibilitychange'));
+    check('recap is recorded once on return', analyticsEvents.filter(([n]) => n === 'result_shown').length === 1);
+    Reflect.deleteProperty(document, 'hidden');
     check('the visible recap follows the motion and focuses Restart',
       !document.getElementById('skipCrash') && document.activeElement === first.restartButton
       && document.getElementById('crashOptions').hidden);

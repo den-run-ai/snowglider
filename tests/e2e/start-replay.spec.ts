@@ -33,6 +33,14 @@ function runEvents(page: Page): Promise<RunEvent[]> {
     .filter(event => ['game_start', 'game_reset', 'complete_run', 'game_over'].includes(event.name)));
 }
 
+async function milestones(page: Page): Promise<string[]> {
+  return page.evaluate(() => ((window as TelemetryWindow).runFunnelEvents ?? [])
+    .map(event => event.name)
+    .filter(name => ['menu_ready', 'mountain_ready', 'play_requested', 'game_start',
+      'run_bunny', 'run_blue', 'run_black', 'run_first_frame', 'game_over',
+      'result_shown', 'replay_requested'].includes(name)));
+}
+
 async function activate(control: Locator, hasTouch: boolean): Promise<void> {
   if (hasTouch) await control.tap();
   else await control.click();
@@ -145,6 +153,12 @@ test.describe('start and replay audio gestures', () => {
     expect(navigations, 'new levels keep the original document').toBe(1);
     expect((await runEvents(page)).filter(e => e.name === 'game_start').map(e => e.params.run_attempt),
       'each scene starts exactly once').toEqual(['first', 'second', 'later']);
+    expect(await milestones(page)).toEqual([
+      'menu_ready', 'mountain_ready', 'play_requested',
+      'game_start', 'run_blue', 'run_first_frame', 'game_over', 'result_shown', 'replay_requested',
+      'game_start', 'run_blue', 'run_first_frame', 'game_over', 'result_shown', 'replay_requested',
+      'game_start', 'run_black', 'run_first_frame',
+    ]);
     // Read the actual terrain-line module: Black must have its winding scene,
     // not just a new result label on the previous Blue mountain.
     expect(await page.evaluate(async () => {
@@ -240,6 +254,9 @@ test.describe('start and replay audio gestures', () => {
       expect(await runEvents(page), 'loading intent is not a playable start').toEqual([]);
       release();
       await waitForRun(page);
+      expect(await milestones(page)).toEqual([
+        'menu_ready', 'play_requested', 'mountain_ready', 'game_start', 'run_bunny', 'run_first_frame',
+      ]);
       expect(await page.evaluate(() => window.initializeGameWithAudio?.())).toBe(false);
       expect((await runEvents(page)).filter(e => e.name === 'game_start')).toHaveLength(1);
       await expect(page.locator('#fatalErrorOverlay')).toHaveCount(0);
@@ -308,7 +325,8 @@ test.describe('start and replay audio gestures', () => {
           simElapsed: target.simElapsed,
           // A queued start increments this counter even without an Analytics sink.
           tabRuns: sessionStorage.getItem('snowgliderTabRuns'),
-          events: [...(target.runFunnelEvents ?? [])],
+          // Page readiness can already be logged before the intro.
+          events: (target.runFunnelEvents ?? []).filter(e => e.name === 'game_start'),
         };
         observer.disconnect();
       });

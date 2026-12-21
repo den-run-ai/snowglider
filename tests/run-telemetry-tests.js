@@ -1,7 +1,7 @@
 // @ts-check
 const assert = require('node:assert/strict');
 (async () => {
-  const { runTelemetryContext, prepareRunTelemetry, startRunTelemetry, endRunTelemetry, flushRunTelemetry } = await import('../src/run-telemetry.js');
+  const { logPageStep, markRunStep, runTelemetryContext, prepareRunTelemetry, startRunTelemetry, endRunTelemetry, flushRunTelemetry } = await import('../src/run-telemetry.js');
   const { setWorldContext, setRunSeed, PHYSICS_VERSION } = await import('../src/run-context.js');
   setWorldContext(1234, true);
   assert.deepEqual(runTelemetryContext('expert', true), {
@@ -26,7 +26,7 @@ const assert = require('node:assert/strict');
   assert.equal(events.length, 0, 'intro/loading/preparation cannot count a run or completion');
   startRunTelemetry(state, 'blue');
   startRunTelemetry(state, 'blue');
-  assert.deepEqual(events.map(e => e.name), ['game_start'], 'visible frames and late starts must be idempotent');
+  assert.deepEqual(events.map(e => e.name), ['game_start', 'run_blue'], 'visible frames and late starts must be idempotent');
   assert.equal(events[0].params.run_attempt, 'first');
   assert.equal(events[0].params.funnel_version, 2);
   assert.equal(env.window.sessionStorage.getItem('snowgliderTabRuns'), '1');
@@ -34,8 +34,8 @@ const assert = require('node:assert/strict');
   endRunTelemetry(state, { outcome: 'finish', time: 30, scoreEligible: true });
   endRunTelemetry(state, { outcome: 'crash', time: 30, reason: 'late callback' });
   startRunTelemetry(state, 'blue');
-  assert.deepEqual(events.map(e => e.name), ['game_start', 'complete_run'], 'one terminal event wins until a fresh reset');
-  assert.equal(events[1].params.score_eligible, 'true');
+  assert.deepEqual(events.map(e => e.name), ['game_start', 'run_blue', 'complete_run'], 'one terminal event wins until a fresh reset');
+  assert.equal(events[2].params.score_eligible, 'true');
 
   prepareRunTelemetry(state);
   assert.equal(events.at(-1).name, 'game_reset', 'replay resets the already-played attempt');
@@ -82,12 +82,12 @@ const assert = require('node:assert/strict');
   setRunSeed(null);
   window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
   startRunTelemetry(lateRun, 'blue');
-  assert.deepEqual(events.map(e => e.name), ['game_start'], 'a later active frame flushes the original start once');
+  assert.deepEqual(events.map(e => e.name), ['game_start', 'run_expert'], 'a later active frame flushes the original start once');
   assert.equal(events[0].params.difficulty, 'expert');
   assert.equal(events[0].params.practice, 'true', 'a delayed start retains its actual gameplay context');
   endRunTelemetry(lateRun, { outcome: 'finish', time: 32 });
   flushRunTelemetry();
-  assert.deepEqual(events.map(e => e.name), ['game_start', 'complete_run']);
+  assert.deepEqual(events.map(e => e.name), ['game_start', 'run_expert', 'complete_run']);
 
   events.length = 0;
   delete window.firebaseModules;
@@ -100,10 +100,10 @@ const assert = require('node:assert/strict');
   window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
   flushRunTelemetry();
   flushRunTelemetry();
-  assert.deepEqual(events.map(e => e.name), ['game_start', 'complete_run', 'game_reset', 'game_start', 'game_over'],
+  assert.deepEqual(events.map(e => e.name), ['game_start', 'run_blue', 'complete_run', 'game_reset', 'game_start', 'run_black', 'game_over'],
     'auth readiness after a result flushes start/finish/reset in order, once');
   assert.equal(events[0].params.difficulty, 'blue');
-  assert.equal(events[3].params.difficulty, 'black');
+  assert.equal(events[4].params.difficulty, 'black');
 
   events.length = 0;
   delete window.firebaseModules;
@@ -118,12 +118,12 @@ const assert = require('node:assert/strict');
   window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
   endRunTelemetry(evicted, { outcome: 'finish', time: 55 });
   flushRunTelemetry();
-  assert.equal(events.length, 16 * 3, 'late telemetry memory is bounded to 16 whole attempts');
+  assert.equal(events.length, 16 * 4, 'late telemetry memory is bounded to 16 whole attempts');
   assert.ok(events.every(e => e.params.difficulty === 'bunny'), 'an evicted start cannot emit an orphan finish later');
-  for (let i = 0; i < events.length; i += 3) {
-    assert.deepEqual(events.slice(i, i + 3).map(e => e.name), ['game_start', 'complete_run', 'game_reset']);
+  for (let i = 0; i < events.length; i += 4) {
+    assert.deepEqual(events.slice(i, i + 4).map(e => e.name), ['game_start', 'run_bunny', 'complete_run', 'game_reset']);
   }
-  assert.equal(events[1].params.time, 34, 'overflow retains the newest attempts in order');
+  assert.equal(events[2].params.time, 34, 'overflow retains the newest attempts in order');
 
   events.length = 0;
   const failedStart = {};
@@ -133,6 +133,43 @@ const assert = require('node:assert/strict');
   endRunTelemetry(failedStart, { outcome: 'finish', time: 30 });
   flushRunTelemetry();
   assert.equal(events.length, 0, 'a throwing start sink cannot later produce an orphan completion');
+
+  delete window.firebaseModules;
+  const progress = {};
+  logPageStep('menu_ready', 'bunny');
+  logPageStep('play_requested', 'blue');
+  logPageStep('play_requested', 'blue');
+  markRunStep(progress, 'run_first_steer');
+  startRunTelemetry(progress, 'blue');
+  markRunStep(progress, 'result_shown');
+  markRunStep(progress, 'run_resumed');
+  for (const seconds of [1, 2, 3]) markRunStep(progress, 'run_first_steer', seconds);
+  markRunStep(progress, 'run_hidden', 6);
+  markRunStep(progress, 'run_resumed', 6);
+  markRunStep(progress, 'run_slow', 21);
+  endRunTelemetry(progress, { outcome: 'crash', time: 24, timingCompromised: true });
+  markRunStep(progress, 'run_first_checkpoint');
+  markRunStep(progress, 'result_shown');
+  markRunStep(progress, 'result_shown');
+  markRunStep(progress, 'replay_requested');
+  window.firebaseModules = { logEvent: (name, params) => events.push({ name, params }) };
+  flushRunTelemetry();
+  assert.deepEqual(events.map(e => e.name), [
+    'menu_ready', 'play_requested', 'game_start', 'run_blue', 'run_first_steer',
+    'run_hidden', 'run_resumed', 'run_slow', 'game_over', 'result_shown', 'replay_requested',
+  ]);
+  assert.equal(events[2].params.timing_compromised, 'false', 'stall cannot mutate a queued start');
+  assert.deepEqual(events.slice(4, 8).map(e => e.params.sim_bucket), ['under_5', '5_to_20', '5_to_20', '20_plus']);
+  assert.ok(events.every(e => !('uid' in e.params) && !('seed' in e.params) && !('nonce' in e.params)));
+  events.length = 0;
+  window.firebaseModules.logEvent = (name, params) => {
+    if (name === 'run_bunny') throw new Error('optional probe failed');
+    events.push({ name, params });
+  };
+  const isolated = {};
+  startRunTelemetry(isolated, 'bunny');
+  endRunTelemetry(isolated, { outcome: 'finish', time: 45 });
+  assert.deepEqual(events.map(e => e.name), ['game_start', 'complete_run']);
 
   Object.defineProperty(env.window, 'sessionStorage', { configurable: true, get() { throw new Error('blocked'); } });
   window.firebaseModules.logEvent = () => { throw new Error('Analytics unavailable'); };

@@ -194,7 +194,7 @@ async function main() {
     h.loop.animate(performance.now());
     h.loop.animate(performance.now());
     check('first visible gameplay emits exactly one start',
-      events.length === 1 && events[0].name === 'game_start' && events[0].params.run_attempt === 'first');
+      events.filter(e => e.name === 'game_start').length === 1 && events[0].name === 'game_start' && events[0].params.run_attempt === 'first');
     lifecycle.resetSnowman();
     h.loop.animate(performance.now());
     check('in-game Reset emits one reset and a second playable start',
@@ -219,6 +219,39 @@ async function main() {
       && events.filter(e => e.name === 'game_start').length === 3
       && events.at(-1).params.run_attempt === 'later');
     delete window.firebaseModules;
+  }
+
+  // A zero-delta frame signals a playable scene, not an advanced render.
+  // Half a second of held steering must use simulated ticks across paints.
+  {
+    const { Controls } = await import('../src/controls.ts');
+    const events = [];
+    window.firebaseModules = { logEvent: name => events.push(name) };
+    const h = makeLoop({ avalanche: { active: false, enabled: false } });
+    const keys = Controls.getControls();
+    try {
+      h.loop.startLoop();
+      check('spawn frame has a tier but no rendered progress',
+        events.includes('run_blue') && !events.includes('run_first_frame'));
+      const origin = performance.now();
+      h.loop.resetLoopState(false, origin);
+      keys.left = keys.up = true;
+      for (let i = 1; i <= 4; i++) h.loop.animate(origin + i * 100);
+      check('a short hold does not emit the sustained steering marker',
+        !events.includes('run_held_steer') && events.includes('run_first_frame'));
+      h.loop.animate(origin + 520);
+      keys.up = keys.left = false;
+      h.player.pos.z = CourseModule._config.CHECKPOINT_Z[0] - 1;
+      for (let i = 6; i <= 52; i++) h.loop.animate(origin + i * 100);
+      h.loop.animate(origin + 6200);
+      for (const name of ['run_first_frame', 'run_first_steer', 'run_first_tuck',
+        'run_held_steer', 'run_first_checkpoint', 'run_5s', 'run_slow']) {
+        check(name + ' recorded once across active substeps', events.filter(n => n === name).length === 1);
+      }
+    } finally {
+      Controls.resetControls();
+      delete window.firebaseModules;
+    }
   }
 
   // The ended run can still own a queued rAF when Replay is pressed. Hold it
