@@ -1,4 +1,5 @@
 import { test, expect } from './fixtures';
+import { mockFirebase } from './helpers';
 
 // E2E coverage for the dispose-audit teardown (disposeGame). The orchestrator's
 // teardown wiring in src/snowglider.ts — disposeSnowGlider, the `disposed` guard, the
@@ -22,6 +23,35 @@ async function waitForOrchestrator(page: import('@playwright/test').Page): Promi
 }
 
 test.describe('disposeGame teardown', () => {
+  test('retiring the last scene releases its report callbacks before a local remount', async ({ page }) => {
+    await mockFirebase(page);
+    await page.goto('/index.html', { waitUntil: 'domcontentloaded' });
+    await waitForOrchestrator(page);
+    const result = await page.evaluate(async () => {
+      const path = '/src/diagnostics.ts';
+      const { Diag } = await import(path) as typeof import('../../src/diagnostics.js');
+      (window.testHooks ??= {}).diagnosticsEnabled = true;
+      const reports: string[] = [];
+      const ready = () => true;
+      const report = (event: string) => { reports.push(event); };
+      Diag.init(undefined, { report, reportReady: ready });
+      Diag.note('before_dispose');
+      (window as DisposeWindow).disposeGame!();
+      const released = !Object.values(Diag).some(value => value === report || value === ready);
+
+      // A new recorder with no Analytics connection can still collect local
+      // reports, without sending anything to the previous scene.
+      (window.testHooks ??= {}).diagnosticsEnabled = true;
+      Diag.init();
+      Diag.note('after_dispose');
+      Diag.reportError(new Error('local remount'), 'animation_loop');
+      const local = Diag.snapshot().notes.slice(-2).map(note => note.category);
+      Diag.teardown();
+      return { released, reports, local };
+    });
+    expect(result).toEqual({ released: true, reports: ['diag_note'], local: ['after_dispose', 'client_error'] });
+  });
+
   test('tears down a live run cleanly and is idempotent', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
