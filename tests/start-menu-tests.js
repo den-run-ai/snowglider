@@ -22,6 +22,7 @@ const dom = new JSDOM(`<!doctype html><html><head>
 </head><body>
   <div id="startGameContainer">
     <div class="start-dialog">
+    <p id="gameIntro">Dodge the trees. Beat your best time.</p>
     <p id="startLoadingStatus"><span id="startLoadingText"></span></p>
     <button id="startSoundButton" aria-pressed="true">Sound on</button>
     <div id="difficultyPicker" role="radiogroup" aria-label="Difficulty tier"></div>
@@ -200,6 +201,8 @@ async function main() {
   check('exposes getSelectedDifficulty', typeof SM.getSelectedDifficulty === 'function');
   check('first visit selects Bunny without overwriting preferences',
     SM.getSelectedDifficulty() === 'bunny' && window.localStorage.getItem('snowgliderDifficulty') === null);
+  const intro = document.getElementById('gameIntro');
+  check('Bunny teaches steering before Start', intro.textContent === 'Tap left or right to dodge trees.');
   const bunnyOpt = picker.querySelector('[data-difficulty="bunny"]');
   check('default Bunny option is marked selected + aria-checked',
     bunnyOpt.classList.contains('selected') && bunnyOpt.getAttribute('aria-checked') === 'true');
@@ -211,6 +214,7 @@ async function main() {
   const blackOpt = picker.querySelector('[data-difficulty="black"]');
   blackOpt.dispatchEvent(new window.Event('click'));
   check('clicking Black updates the live selection', SM.getSelectedDifficulty() === 'black');
+  check('Black restores the standard introduction', intro.textContent === 'Dodge the trees. Beat your best time.');
   check('clicking Black persists to localStorage',
     window.localStorage.getItem('snowgliderDifficulty') === 'black');
   check('clicking Black moves the selected highlight (Bunny deselected)',
@@ -723,6 +727,23 @@ async function main() {
   AudioModule.enableSound = originalEnableSound;
   Sfx.teardown = originalSfxTeardown;
   resetFatalErrorOverlay();
+
+  // The menu reads the invitation once when loaded. Recreate that boundary
+  // for a friend's challenge, both with and without a comparable time.
+  const { buildSharedRunUrl } = await import('../src/shared-run.ts');
+  for (const target of [24500, undefined]) {
+    intro.textContent = 'Dodge the trees. Beat your best time.';
+    window.history.replaceState(null, '', buildSharedRunUrl('blue', target));
+    await import(`../src/ui/start-menu.ts?shared-intro=${target}`);
+    window.SnowGliderStartMenu.buildDifficultyPicker();
+    const invitation = intro.textContent;
+    check('shared Blue shows the correct challenge', target
+      ? invitation.includes('24.50s') : invitation === 'A friend challenged you to finish this run.');
+    picker.querySelector('[data-difficulty="bunny"]').dispatchEvent(new window.Event('click'));
+    check('switching off the invited tier restores Bunny steering', intro.textContent === 'Tap left or right to dodge trees.');
+    picker.querySelector('[data-difficulty="blue"]').dispatchEvent(new window.Event('click'));
+    check('returning to the invited tier restores its own challenge', intro.textContent === invitation);
+  }
 
   console.log(`\nSTART MENU TEST TOTAL: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
