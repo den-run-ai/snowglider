@@ -180,7 +180,16 @@ async function main() {
   D.Diag.init(undefined, mountedTransport);
   D.Diag.init();
   D.Diag.note('remount_without_transport');
+  D.Diag.reportError(new Error('local only'), 'animation_loop');
   check('init without options never reuses the previous sink', events.length === 0);
+  D.Diag.init(undefined, { report: mountedTransport.report, reportReady: () => { throw new Error('offline'); } });
+  D.Diag.reportError(new Error('local only'), 'animation_loop');
+  check('broken readiness checks leave local evidence without sending', events.length === 0);
+  D.Diag.init(undefined, { report: mountedTransport.report });
+  D.Diag.reportError(new Error('local only'), 'animation_loop');
+  check('local-only errors do not silence the first report after reconnect',
+    events.length === 1 && events[0].event === 'client_error');
+  events.length = 0;
   D.Diag.teardown();
   window.isTestMode = true;
   D.Diag.init(undefined, { report: (event, data) => events.push({ event, data }) });

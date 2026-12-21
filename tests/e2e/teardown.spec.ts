@@ -46,10 +46,22 @@ test.describe('disposeGame teardown', () => {
       Diag.note('after_dispose');
       Diag.reportError(new Error('local remount'), 'animation_loop');
       const local = Diag.snapshot().notes.slice(-2).map(note => note.category);
+      const received: string[] = [];
+      // Broken callbacks must not stop the recorder or suppress recovery.
+      const unavailable = (): never => { throw new Error('transport unavailable'); };
+      Diag.init(undefined, { report: unavailable, reportReady: unavailable });
+      Diag.note('offline');
+      Diag.reportError(new Error('local remount'), 'animation_loop');
+      Diag.init(undefined, { report: event => received.push(event) });
+      Diag.reportError(new Error('local remount'), 'animation_loop');
+      Diag.init(undefined, { report: event => received.push(event), reportReady: ready });
+      Diag.reportError(new TypeError('connected'), 'animation_loop');
       Diag.teardown();
-      return { released, reports, local };
+      return { released, reports, local, received };
     });
-    expect(result).toEqual({ released: true, reports: ['diag_note'], local: ['after_dispose', 'client_error'] });
+    expect(result).toEqual({
+      released: true, reports: ['diag_note'], local: ['after_dispose', 'client_error'], received: ['client_error', 'client_error'],
+    });
   });
 
   test('tears down a live run cleanly and is idempotent', async ({ page }) => {
