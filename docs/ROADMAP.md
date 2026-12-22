@@ -61,7 +61,7 @@ trace alone cannot establish thermal throttling.
 | Proposal | Starting point and remaining question |
 |---|---|
 | [Descent variety #381](https://github.com/den-run-ai/snowglider/issues/381) | Build on the existing course, Expert kickers, avalanche, [wind](WIND.md) and [combos](MEANINGFUL_JUMPS.md). Try alternate lines, surface changes, tier-specific hazards or near misses one at a time. Preserve a learnable route. The agent proposal in #366 was dropped. |
-| [Independent heading #244](https://github.com/den-run-ai/snowglider/issues/244) | Carving already turns the velocity vector. Compare independent ski heading against v6 for slip, S-turns, traverses and switch landings. Verify no-input coasting and all-tier completion before changing ranked physics. |
+| [Independent heading #244](https://github.com/den-run-ai/snowglider/issues/244) | The [practice experiment](PHYSICS.md#33-ski-technique-the-skill-layer) lets the skis lead a turn. Compare control, time and avalanche escapes across all four tiers before considering ranked changes. |
 | [Night skiing #300](https://github.com/den-run-ai/snowglider/issues/300) | Evaluate exposure, sky and shadow behavior beyond the current bounded daylight cycle. See [snow rendering](SNOW_RENDERING.md). |
 | [Tilt controls #24](https://github.com/den-run-ai/snowglider/issues/24) and [pause/save #39](https://github.com/den-run-ai/snowglider/issues/39) | Explicit tilt input, optional assists and resuming a saved run are separate proposals. The existing background pause does not save a run. |
 

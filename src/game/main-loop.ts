@@ -509,7 +509,8 @@ export function createMainLoop(deps: MainLoopDeps) {
     audioMotion.cameraRightX = audioRight.x;
     audioMotion.cameraRightZ = audioRight.z;
     const pan = windAudioForMotion(audioMotion, field.strength).environmentalPan;
-    Sfx.updateSkiing(result.currentSpeed, result.technique, result.isInAir, field.strength, audioMotion);
+    Sfx.updateSkiing(result.currentSpeed, result.technique, result.isInAir, field.strength, audioMotion,
+      snowman.userData);
     Sfx.updateWindHowl(field.strength, field.gust, pan);
     const trees = Trees.treeCollidersReady() ? treePositions : NO_TREE_COLLIDERS;
     Sfx.updateForest(field.strength, field.gust, forestProximityAt(trees, pos.x, pos.z), pan);

@@ -224,6 +224,26 @@ cosmetic — it never touches the physics. The turn tax fades to zero on a fully
 The verification harness compares final speed on linked turns and rapid
 reversals (§6).
 
+**Steering feedback.** A turn starts with a broad scrape. As the edge loads,
+the sound gets quieter and brighter, with a final change when the carve locks.
+Holding Brake deepens the scrape with the wedge. Air and release silence it.
+These are read-only signals from the current step.
+
+**Practice experiment [#244](https://github.com/den-run-ai/snowglider/issues/244).**
+Compare `?seed=1393582293` and `?seed=1393582293&heading=1` on the same level.
+The second URL lets the skis lead the direction of travel. On a loaded edge,
+75% of the turn comes from the regular steering response and 25% from the
+ski heading as the edge bites. Slip is limited to 0.26 radians (about 15°)
+and tapers at low speed. Takeoff, landing, stopping and reset clear it.
+The rotation preserves speed before the existing drag and brake forces.
+
+Only an explicit practice seed and a single `heading=1` enable the experiment.
+Ranked runs, Daily Mountain and shared invitations use ordinary v6 steering.
+Sharing a practice result sends the course seed and drops the experiment.
+Compare the runs with `npm test -- ski-heading-tests run-seed-world-tests`.
+The scripted skier can take a tighter line and still be slower, so evaluate
+turn exits, traversal time and avalanche escapes together.
+
 ### 3.4 Snowplow brake: stop, slow-down, and steep-slope failure
 
 Snowplow decelerates **along the actual direction of travel**, so it bleeds

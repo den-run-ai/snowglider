@@ -178,6 +178,23 @@ export function hasActiveCorridor(): boolean {
   return activeCorridor !== null;
 }
 
+/** One cross section for the snow material. Read the same curve and ramp
+ * locations as the mesh without exposing mutable terrain configuration. */
+export function corridorSection(z: number) {
+  if (!activeCorridor) return null;
+  const { line, params } = activeCorridor;
+  let lipDistance = Infinity;
+  if (activeKickers) {
+    for (const ramp of activeKickers.specs) {
+      lipDistance = Math.min(lipDistance, Math.abs(z - ramp.z));
+    }
+  }
+  return {
+    center: line.laneX(z), halfWidth: params.channelHalfWidth,
+    across: Math.abs(line.tangent(z).z), lipDistance
+  };
+}
+
 /** Smootherstep clamped to [0,1] (zero 1st AND 2nd derivative at the ends → no kink). */
 function smootherstep01(t: number): number {
   if (t <= 0) return 0;

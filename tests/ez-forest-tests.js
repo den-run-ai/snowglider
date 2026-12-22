@@ -409,6 +409,44 @@ async function main() {
     Trees.setEzForestEnabled(null);
   }
 
+  // Check the player path after the real instanced forest is split into chunks.
+  // Only the underlying needle tint changes. A shared palette must never be
+  // multiplied in place, which would also dim background trees on later runs.
+  {
+    const { courseLineFor, setActiveCourseLine } = await import('../src/course-line.js');
+    const { getDifficultyConfig } = await import('../src/difficulty.js');
+    const { setRunSeed, withGameplayStream } = await import('../src/run-context.js');
+    const line = courseLineFor(getDifficultyConfig('black'));
+    const scene = new THREE.Scene();
+    Trees.setEzForestEnabled(true);
+    setActiveCourseLine(line);
+    setRunSeed(1003);
+    try {
+      withGameplayStream('hazards', () => Trees.addTrees(scene));
+      await Trees.ezForestReady();
+      const matrix = new THREE.Matrix4(), tint = new THREE.Color();
+      const inside = [], outside = [];
+      for (const mesh of scene.children) {
+        if (!(mesh instanceof THREE.InstancedMesh) || mesh.userData.forestPart !== 'ezLeaves') continue;
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, matrix);
+          mesh.getColorAt(i, tint);
+          const dx = Math.abs(matrix.elements[12] - line.laneX(matrix.elements[14]));
+          const peak = Math.max(tint.r, tint.g, tint.b);
+          if (dx < 6) inside.push(peak);
+          if (dx > 11) outside.push(peak);
+        }
+      }
+      assert(inside.length > 0 && outside.length > 0 && Math.max(...inside) < Math.min(...outside)
+        && Math.min(...inside) > 0.6 && Math.min(...outside) > 0.8,
+        'winding shoulder firs have a distinct needle base while the wider forest keeps its light tints');
+    } finally {
+      setRunSeed(null);
+      setActiveCourseLine(null);
+      Trees.setEzForestEnabled(null);
+    }
+  }
+
   // --- Chunk-load failure: collider gate, stylized fallback, then retry ----------
   {
     Trees.setEzForestEnabled(true);

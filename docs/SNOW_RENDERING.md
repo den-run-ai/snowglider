@@ -410,3 +410,21 @@ Two colour-truth fixes on top of the cycle:
   fixed. Bright snow must retain shading differences instead of saturating to
   `(255,255,255)`. `test:sky-preetham` pins the fog/evaluation identity and the cooler
   anti-solar horizon; `snow-lighting-tests.js` guards the light budget.
+
+## Reading turns on Black and Expert
+
+A soft change in snow grain follows the same curve as the banks. It indicates
+the bend direction. Trees and rocks can still reach into the channel. The cue
+fades at Expert takeoffs to preserve the edge of the jump. The firm-looking
+snow has the same friction as the surrounding powder.
+
+The terrain shader interpolates signed distance from the center and corrects
+for diagonal turns. It reuses the roughness map and leaves both tracks and
+compaction visible. Firs near the turns have darker base tints under the
+existing frost. Their contact shadows tilt with the slope in the existing
+instance batch. These effects leave the height sampler, obstacle placement,
+and course random streams unchanged.
+
+Run `npm test -- bank-rock-tests contact-shadows-tests ez-forest-tests` for
+the curve, ramp and tree checks. For visual review, compare the first turn
+and the first Expert jump at noon and dusk with the full forest loaded.
