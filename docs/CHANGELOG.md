@@ -11,6 +11,28 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## A snowman that becomes yours — 2026-12-25
+
+- The snowman can now wear four pieces earned on the mountain. They change how
+  he looks and nothing else: no speed, score, timing or seeded stream reads them.
+  - **Bobble hat:** finish a Bunny run.
+  - **Gold hat band:** outrun the avalanche to the finish on Blue, Black or Expert.
+  - **Goggles:** land three clean jumps in a row within one Expert run. The run
+    need not finish.
+  - **Striped scarf:** finish a run while the Daily Mountain streak stands at
+    seven days.
+- An **Outfit** disclosure on the start screen lists every piece by slot. Owned
+  pieces can be worn. Locked pieces say how to earn them, and the scarf shows
+  the streak day. It sits below the play controls and the help row.
+- A run that earns a piece adds one line to the result ("New: Bobble hat") with a
+  **Wear it** button for the next run. He wears the outfit in the run, in the
+  crash break-apart, in the downloaded run image and in the crash clip.
+- The regular mountain, the Daily Mountain and a friend's link count. A `?seed=`
+  practice world does not. Pieces are kept on the device under
+  `snowgliderWardrobe`, with no account or Firestore involved.
+- Automation wears the starting outfit and earns nothing unless a test sets
+  `window.testHooks.wardrobeEnabled`.
+
 ## First-run diagnostics and steering — 2026-12-21
 
 - A first desktop run shows the steering, speed and brake keys until the player

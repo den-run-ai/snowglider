@@ -27,6 +27,12 @@ difficulty or action on its own.
   time to beat and preserve the date for a daily challenge.
 - Unlock audio directly in the start or replay gesture, before a slow terrain
   rebuild. Keep local play available if sound or network initialization fails.
+- The outfit picker is a disclosure below the play controls and the help row,
+  so opening it never moves Start. Each slot is a `radiogroup` with one tab stop
+  on the worn piece; arrow keys move within it. A locked piece stays focusable,
+  is marked `aria-disabled`, and names how to earn it in its label and in visible
+  text. A tick and a padlock mark the chosen and locked states without relying
+  on colour.
 
 ## Welcome artwork and preparation
 
@@ -73,6 +79,10 @@ difficulty or action on its own.
 - Results must show finite times and comparisons. Practice or ineligible
   finishes must not claim records or medals. Clear start/countdown messages before
   presenting results so they cannot cover replay or sharing controls.
+- A result may carry one short notice under its summary, such as a newly earned
+  outfit piece with a toggle to wear it. It stays inside the scrolling content,
+  never among the pinned actions, and leaves focus on replay. Its text is added
+  to the result announcement.
 - Unavailable browser storage must not block boot, mute controls, results or
   replay. Use the safe offline-store helpers; persistence remains best-effort.
 
