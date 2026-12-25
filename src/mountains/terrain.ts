@@ -12,6 +12,9 @@ import { terrainRidgeField } from './noise.js';
 // in, so terrain.ts gains no runtime dependency on the course-line / difficulty graph
 // and stays the pure physics seam.
 import type { CourseLine } from '../course-line.js';
+// The long-descent plan is pure numbers too. With no active descent every sampler
+// below takes the canonical path unchanged.
+import { descentSurfaceHeight, getActiveDescent, lowerGroundHeight, type DescentPlan } from '../descent.js';
 
 /** A 2D vector in the terrain x/z plane: a gradient or a unit downhill direction. */
 export interface TerrainVec2 {
@@ -281,6 +284,59 @@ function cornerHeight(i: number, j: number): number {
 /** Reset the lazy render-grid corner cache (called with the heightMap reset). */
 function resetGridCorners(): void {
   gridCorner = new Float64Array(GRID_NX * GRID_NZ).fill(NaN);
+  lowerCorner = null;
+  lowerCornerPlan = null;
+}
+
+// --- The long descent's added sheet (preview only; see src/descent.ts) -------
+// A second grid that hangs from the canonical sheet's bottom edge. Its first row
+// IS the canonical bottom row, so the two sheets share their edge vertices. The
+// mesh builder (mountains/descent-ground.ts) reads lowerSheetCorner for every
+// vertex and uses the same cell split as lowerTerrainHeight below, so the added
+// ground also has one height field for the mesh and for gameplay.
+let lowerCorner: Float64Array | null = null;
+let lowerCornerPlan: DescentPlan | null = null;
+
+/** Height of the added sheet's vertex in column `i`, row `r` (row 0 on the seam). */
+export function lowerSheetCorner(plan: DescentPlan, i: number, r: number): number {
+  const { x0, zTop, step, nx, nz } = plan.sheet;
+  if (lowerCorner === null || lowerCornerPlan !== plan) {
+    lowerCorner = new Float64Array(nx * nz).fill(NaN);
+    lowerCornerPlan = plan;
+  }
+  const idx = i + r * nx;
+  let h = lowerCorner[idx]!;
+  if (Number.isNaN(h)) {
+    const x = x0 + i * step, z = zTop - r * step;
+    h = lowerGroundHeight(plan, x, z, analyticTerrainHeight(x, z));
+    lowerCorner[idx] = h;
+  }
+  return h;
+}
+
+/** The surface below the canonical sheet while a descent is active: the added
+ *  sheet's triangles, or the lake ice or valley floor where the sheet is buried. */
+function lowerTerrainHeight(plan: DescentPlan, x: number, z: number): number {
+  const { x0, zTop, step, nx, nz } = plan.sheet;
+  const fx = (x - x0) / step;
+  const fr = (zTop - z) / step;
+  if (fx <= 0 || fx >= nx - 1 || fr >= nz - 1) {
+    // Off the added sheet nothing of it is rasterized. Keep the field continuous.
+    return descentSurfaceHeight(plan, lowerGroundHeight(plan, x, z, analyticTerrainHeight(x, z)), x, z);
+  }
+  const i = Math.min(nx - 2, Math.floor(fx));
+  const r = Math.min(nz - 2, Math.max(0, Math.floor(fr)));
+  const u = fx - i;
+  const v = fr - r;
+  const ha = lowerSheetCorner(plan, i, r);          // (x0,     row)
+  const hb = lowerSheetCorner(plan, i, r + 1);      // (x0,     row + 1)
+  const hc = lowerSheetCorner(plan, i + 1, r + 1);  // (x0 + 2, row + 1)
+  const hd = lowerSheetCorner(plan, i + 1, r);      // (x0 + 2, row)
+  // Triangles (a,d,b) and (b,d,c): the split descent-ground.ts indexes.
+  const sheet = u + v <= 1
+    ? ha + u * (hd - ha) + v * (hb - ha)
+    : hc + (1 - u) * (hb - hc) + (1 - v) * (hd - hc);
+  return descentSurfaceHeight(plan, sheet, x, z);
 }
 
 /** Retained pure-sampling API for render-only callers. Like getTerrainHeight,
@@ -290,6 +346,9 @@ export function getTerrainHeightUncached(x: number, z: number): number {
   // |x| <= 120 and z in [-195, ...]) fall back to the analytic field.
   if (x <= GRID_X0 || x >= GRID_X0 + (GRID_NX - 1) * GRID_STEP ||
       z <= GRID_Z0 || z >= GRID_Z0 + (GRID_NZ - 1) * GRID_STEP) {
+    // A long-descent preview continues the ground below the canonical sheet.
+    const descent = getActiveDescent();
+    if (descent !== null && z <= GRID_Z0) return lowerTerrainHeight(descent, x, z);
     return analyticTerrainHeight(x, z);
   }
   const fx = (x - GRID_X0) / GRID_STEP;
