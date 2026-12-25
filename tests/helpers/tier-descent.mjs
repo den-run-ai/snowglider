@@ -7,9 +7,12 @@ import { CourseModule } from '../../src/course.ts';
 import { getDifficultyConfig } from '../../src/difficulty.ts';
 import { courseLineFor } from '../../src/course-line.ts';
 import { FIXED_DT } from '../../src/game/main-loop.ts';
+import { canStartSlide, descentLaneX, setActiveDescent, shouldRetireSlide } from '../../src/descent.ts';
 const { getTerrainHeight, getTerrainGradient, getDownhillDirection } = terrain;
 const { START_Z } = CourseModule._config;
 const MAX_TIME = 120;
+// A long descent is about twice the canonical course, and a rider who never tucks is slow.
+const DESCENT_MAX_TIME = 420;
 
 export const HISTORICAL_SEEDS = Object.freeze([12345, 777, 42, 9001, 31337, 1, 2, 3, 4, 5]);
 // Keep every historical seed, then extend mechanically: no outcome-based seed selection.
@@ -49,11 +52,16 @@ const DEADBAND = 1.0;   // ignore sub-metre error (avoid steering chatter that b
  *   steer?: (state: { pos: import('../../src/snowman.js').PlayerPos,
  *     velocity: import('../../src/snowman.js').PlanarVelocity,
  *     line: import('../../src/course-line.js').CourseLine,
- *     isInAir: boolean }) => import('../../src/snowman.js').SnowmanControls
+ *     isInAir: boolean }) => import('../../src/snowman.js').SnowmanControls,
+ *   descent?: import('../../src/descent.js').DescentPlan | null
  * }} [options]
+ *
+ * `descent` runs the same rider on a long-descent plan (src/descent.ts): the plan is
+ * active for the run, the rider follows its lane below the forest, and the slide
+ * obeys the plan's start and run-out rules exactly as the live loop applies them.
  */
 export function runTierDescent(seed, tier, {
-  mode = 'none', withAvalanche = true, treePositions = [], rockPositions = [], steer,
+  mode = 'none', withAvalanche = true, treePositions = [], rockPositions = [], steer, descent = null,
 } = {}) {
   const config = getDifficultyConfig(tier);
   const line = courseLineFor(config);          // laneX(z); straight tiers ⇒ laneX ≡ 0
@@ -67,6 +75,9 @@ export function runTierDescent(seed, tier, {
   // Include the tier's ramps. A rider can miss a lip or cross it below takeoff
   // speed, so finishing alone cannot prove that a jump occurred.
   terrain.setTerrainKickers(config.features ?? null, line);
+  setActiveDescent(descent);
+  const laneX = z => descent ? descentLaneX(z, line.laneX) : line.laneX(z);
+  const maxTime = descent ? DESCENT_MAX_TIME : MAX_TIME;
   const savedRandom = Math.random;
   const savedLog = console.log;
   let avalanche;
@@ -91,16 +102,17 @@ export function runTierDescent(seed, tier, {
 
     let triggered = false, lastAvZ = START_Z, buried = false, finished = false, t = 0;
     let maxSpeed = 0, minDist = Infinity, maxOffLine = 0, jumps = 0, launches = 0, cleanLandings = 0, jumpedOnce = false;
-    let outcome = null;
-    while (t < MAX_TIME) {
+    let outcome = null, retired = 0;
+    while (t < maxTime) {
       t += FIXED_DT;
       // Avalanche FIRST (trigger + advance), exactly as the live loop orders it — gated by
       // the tier's own enabled + arm distance (Bunny never arms; Black arms sooner).
-      if (withAvalanche && avc.enabled && !triggered && (lastAvZ - pos.z) > avc.triggerDistance) { av.trigger(snowman.position); triggered = true; }
+      if (withAvalanche && avc.enabled && !triggered && (lastAvZ - pos.z) > avc.triggerDistance &&
+          (!descent || canStartSlide(descent, pos.z))) { av.trigger(snowman.position); triggered = true; }
       if (triggered) av.updatePhysics(FIXED_DT);
 
       // Skilled carve: aim at the line a LOOKAHEAD ahead, steer back with a deadband, hold Up.
-      const targetX = line.laneX(pos.z - LOOKAHEAD);
+      const targetX = laneX(pos.z - LOOKAHEAD);
       const err = pos.x - targetX;             // + ⇒ too far +x ⇒ press LEFT (LEFT moves toward -x)
       const wantJump = config.ski.manualJump && mode !== 'none' && !st.isInAir && st.jumpCooldown <= 0
         && Math.abs(err) <= DEADBAND && (mode === 'chain' || !jumpedOnce);
@@ -123,22 +135,26 @@ export function runTierDescent(seed, tier, {
       const sp = Math.hypot(velocity.x, velocity.z); if (sp > maxSpeed) maxSpeed = sp;
       // How far the skier drifts off the centerline: climbing the wall = leaving the makeable
       // corridor. Tracked as the out-of-bounds signal (asserted below).
-      maxOffLine = Math.max(maxOffLine, Math.abs(pos.x - line.laneX(pos.z)));
+      maxOffLine = Math.max(maxOffLine, Math.abs(pos.x - laneX(pos.z)));
       if (triggered) {
         if (av.checkBurial(snowman.position)) { buried = true; break; }
         minDist = Math.min(minDist, av.getClosestDistance(snowman.position));
         if (av.hasPassed(snowman.position)) { av.reset(); triggered = false; lastAvZ = pos.z; }
+        else if (descent && shouldRetireSlide(descent, pos.z, av.getClosestDistance(snowman.position))) {
+          av.reset(); triggered = false; lastAvZ = pos.z; retired++;
+        }
       }
     }
     console.log = _log;
     return { tier, buried, finished, maxSpeed, minDist, maxOffLine, z: pos.z,
-      time: finished ? t : Infinity, jumps, launches, cleanLandings, outcome };
+      time: finished ? t : Infinity, jumps, launches, cleanLandings, outcome, retired };
   } finally {
     avalanche?.dispose();
     Math.random = savedRandom;
     console.log = savedLog;
     terrain.setTerrainCorridor(null);          // restore straight terrain + clear the cache
     terrain.setTerrainKickers(null);           // and drop the tier's kickers (JP-6)
+    setActiveDescent(null);                    // and return every reader to the canonical course
   }
 }
 
