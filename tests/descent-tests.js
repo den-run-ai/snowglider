@@ -348,10 +348,34 @@ function near(a, b, eps, msg) {
       assert(ground(plan, cabin.x, cabin.z) > plan.iceY + 0.3, 'cabins stand on snow, not ice');
     }
     const cabinColliders = plan.colliders.filter(c => Math.abs(c.x) < 40);
-    assert(cabinColliders.length === plan.cabins.length * 2);
+    // A cabin's own axes: along the long wall and across it, turned by its yaw.
+    const local = (cabin, x, z) => {
+      const cos = Math.cos(cabin.yaw), sin = Math.sin(cabin.yaw), dx = x - cabin.x, dz = z - cabin.z;
+      return { lx: dx * cos - dz * sin, lz: dx * sin + dz * cos };
+    };
     for (const collider of cabinColliders) {
       assert(Math.abs(collider.x) - collider.radius >= 12, `collider at x=${collider.x.toFixed(1)} reaches the lane`);
       assert(collider.radius <= 3, 'the kernel caps a round collider at 3');
+      // No circle stands further outside a wall than the eaves do.
+      const outside = Math.min(...plan.cabins.map((cabin) => {
+        const { lx, lz } = local(cabin, collider.x, collider.z);
+        return Math.max(Math.abs(lx) + collider.radius - cabin.width / 2, Math.abs(lz) + collider.radius - cabin.depth / 2);
+      }));
+      assert(outside <= 0.75, `collider at x=${collider.x.toFixed(1)} stands ${outside.toFixed(2)} m outside its cabin`);
+    }
+    // Every wall, every corner and the floor between is inside a circle.
+    for (const cabin of plan.cabins) {
+      const cos = Math.cos(cabin.yaw), sin = Math.sin(cabin.yaw);
+      for (let i = 0; i <= 20; i++) {
+        for (let j = 0; j <= 20; j++) {
+          const lx = (i / 20 - 0.5) * cabin.width, lz = (j / 20 - 0.5) * cabin.depth;
+          const x = cabin.x + lx * cos + lz * sin, z = cabin.z - lx * sin + lz * cos;
+          const back = local(cabin, x, z);
+          assert(Math.abs(back.lx - lx) < 1e-9 && Math.abs(back.lz - lz) < 1e-9, 'the test turns points the way the plan does');
+          assert(cabinColliders.some(c => Math.hypot(x - c.x, z - c.z) <= c.radius),
+            `cabin at z=${cabin.z}: footprint point (${lx.toFixed(2)}, ${lz.toFixed(2)}) is not covered`);
+        }
+      }
     }
     const gate = plan.checkpoints.find(g => g.stretch === 'runout');
     assert(gate && gate.halfWidth <= 12, 'the run-out gate fits between the cabins');
@@ -360,7 +384,8 @@ function near(a, b, eps, msg) {
   runTest('the scenery lodge on the east arm is guarded', () => {
     const guard = plan.colliders.filter(c => c.x > 90);
     assert(guard.length === 3);
-    // The lodge stands at x = 104, z = -339 +/- 3 and is at most 8 wide and 7.5 deep.
+    // The lodge's centre is at x = 104, z = -339 +/- 3. Its size and turn are
+    // seeded, so only the ground every such lodge stands on is guarded.
     for (const z of [-336, -339, -342]) {
       assert(guard.some(c => Math.hypot(104 - c.x, z - c.z) < c.radius), `lodge centre at z=${z} is covered`);
     }

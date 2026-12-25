@@ -186,7 +186,9 @@ const CABINS: readonly DescentCabin[] = [
 ];
 
 /** The scenery's nearest lodge stands inside the reachable box, on the east arm.
- *  Its position has a few metres of seeded jitter, so three circles cover it. */
+ *  Its size, its turn and a few metres of its position are seeded, so these
+ *  three circles cover only the ground every such lodge stands on. Its outer
+ *  walls can still be skied through. It is about 100 m off the lane. */
 const BACKDROP_LODGE_GUARD: readonly DescentCollider[] = [-335.5, -339, -342.5].map(z => (
   { x: 104, z, radius: 3, height: 12, kind: 'cabin' as const }
 ));
@@ -255,14 +257,30 @@ function buildStretches(): DescentStretch[] {
   ];
 }
 
+/** The widest cell of a cabin's collider grid along its long wall. */
+const CABIN_CELL = 2.6;
+const CABIN_ROWS = 2;
+
 function cabinColliders(cabins: readonly DescentCabin[]): DescentCollider[] {
   const out: DescentCollider[] = [];
   for (const cabin of cabins) {
-    // Two circles along the long wall cover the footprint without reaching the lane.
-    const reach = Math.max(0, cabin.width / 2 - 2.2);
-    const ax = Math.cos(cabin.yaw) * reach, az = -Math.sin(cabin.yaw) * reach;
-    for (const side of [-1, 1]) {
-      out.push({ x: cabin.x + side * ax, z: cabin.z + side * az, radius: 3, height: cabin.height + 3, kind: 'cabin' });
+    // A grid of circles, two rows deep, each drawn around one cell of the
+    // footprint. Every wall and corner is inside a circle, no circle stands
+    // more than the eaves (about 0.7 m) outside a wall, and none reaches the lane.
+    const columns = Math.max(1, Math.ceil(cabin.width / CABIN_CELL));
+    const hx = cabin.width / (2 * columns), hz = cabin.depth / (2 * CABIN_ROWS);
+    const radius = Math.hypot(hx, hz) + 0.05;
+    const cos = Math.cos(cabin.yaw), sin = Math.sin(cabin.yaw);
+    for (let column = 0; column < columns; column++) {
+      for (let row = 0; row < CABIN_ROWS; row++) {
+        const lx = -cabin.width / 2 + hx * (2 * column + 1);
+        const lz = -cabin.depth / 2 + hz * (2 * row + 1);
+        // The turn the cabin's walls are built with: a rotation about y by yaw.
+        out.push({
+          x: cabin.x + lx * cos + lz * sin, z: cabin.z - lx * sin + lz * cos,
+          radius, height: cabin.height + 3, kind: 'cabin',
+        });
+      }
     }
   }
   return out;
