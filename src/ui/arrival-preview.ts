@@ -22,8 +22,9 @@ const FALLBACK_MS = 5000;
 
 /**
  * Show the arrival over the result dialog and switch the recap to its compact
- * layout. Any key, tap or click skips to the recap; the Skip button and
- * Escape also work during the first half second.
+ * layout. Any key, tap or click skips to the recap. During the first half
+ * second only Escape and a click or tap on the Skip button do, so a steering
+ * or jump key still held from the run does not throw the arrival away.
  */
 export function showArrivalPreview(overlay: HTMLElement, restart: HTMLElement, effect: ArrivalEffect,
   result: { time: string; best: boolean }, onReveal?: () => void): { skip: HTMLButtonElement; dispose(): void } {
@@ -111,6 +112,8 @@ export function showArrivalPreview(overlay: HTMLElement, restart: HTMLElement, e
   let previewing = false;
   let disposed = false;
   let fallback = 0;
+  // A stray Space went down on Skip: its release must not click the button.
+  let strayRelease = false;
   const shownAt = performance.now();
 
   function endPreview(): void {
@@ -119,6 +122,7 @@ export function showArrivalPreview(overlay: HTMLElement, restart: HTMLElement, e
     window.clearTimeout(fallback);
     document.removeEventListener('visibilitychange', onVisibility);
     document.removeEventListener('keydown', onKey, true);
+    document.removeEventListener('keyup', onKeyUp, true);
     overlay.removeEventListener('click', onTap);
     overlay.classList.remove('showing-arrival');
     skip.remove();
@@ -157,12 +161,25 @@ export function showArrivalPreview(overlay: HTMLElement, restart: HTMLElement, e
     if (event.repeat || event.key === 'Tab' || event.key === 'Shift' || event.key === 'Control'
       || event.key === 'Alt' || event.key === 'Meta') return;
     if (event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(event.key)) return;
-    const pressedSkip = event.target === skip && (event.key === 'Enter' || event.key === ' ');
-    if (guarded() && event.key !== 'Escape' && !pressedSkip) return;
+    if (guarded() && event.key !== 'Escape') {
+      // Skip holds the focus, so a jump key pressed as he crosses the line is
+      // aimed at it. That press is a stray, not a choice: keep it from
+      // activating the button, now or when the key comes back up.
+      if (event.target === skip && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault();
+        strayRelease = event.key === ' ';
+      }
+      return;
+    }
     // Do not let the same press reach the Restart button that takes focus.
     event.preventDefault();
     event.stopPropagation();
     reveal();
+  }
+  function onKeyUp(event: KeyboardEvent): void {
+    if (!strayRelease || event.key !== ' ') return;
+    strayRelease = false;
+    event.preventDefault();
   }
   function onTap(event: Event): void {
     if (guarded() && event.target !== skip) return;
@@ -184,6 +201,7 @@ export function showArrivalPreview(overlay: HTMLElement, restart: HTMLElement, e
     // Native activation keeps a held steering touch from also skipping.
     overlay.addEventListener('click', onTap);
     document.addEventListener('keydown', onKey, true);
+    document.addEventListener('keyup', onKeyUp, true);
     document.addEventListener('visibilitychange', onVisibility);
     void effect.preview.then(reveal, reveal);
   } else {

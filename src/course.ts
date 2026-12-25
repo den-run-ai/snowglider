@@ -178,6 +178,8 @@ export const CourseModule = (function () {
   let camera: THREE.Camera | null = null;
   // The finish panel's image source: the live camera unless the arrival supplies its own.
   let finishCapture: () => CaptureContext | null = getCaptureContext;
+  // When the last finish's result image is taken; undefined means at once.
+  let finishCaptureWhen: Promise<unknown> | undefined;
   let getDifficulty: (() => Difficulty) | null = null;  // for the result-screen tier label
 
   let gateGroup: THREE.Group | null = null;        // container for all gate meshes
@@ -603,6 +605,9 @@ export const CourseModule = (function () {
   function reset() {
     nextIndex = 0;
     furthestZ = START_Z;
+    // The last finish's capture closure holds that run's arrival camera.
+    finishCapture = getCaptureContext;
+    finishCaptureWhen = undefined;
     runSplits = [];
     recordSamples = [];
     runActive = true;
@@ -754,11 +759,13 @@ export const CourseModule = (function () {
 
   // Called from showGameOver() on a successful finish.
   // Returns a DOM node (the result panel) to insert into the game-over overlay.
-  // `getCapture` lets the finish arrival supply the camera a result image uses.
+  // `getCapture` lets the finish arrival supply the camera a result image uses,
+  // and `captureWhen` the moment it is taken (see ShareControlsOptions).
   function onFinish(totalTime: number, previousBest: number, recordEligible = true, dailyResult?: DailyBestResult,
-    getCapture?: () => CaptureContext | null): HTMLDivElement {
+    getCapture?: () => CaptureContext | null, captureWhen?: Promise<unknown>): HTMLDivElement {
     hideHud();
     finishCapture = getCapture ?? getCaptureContext;
+    finishCaptureWhen = captureWhen;
 
     // A record-ineligible finish (timing-compromised, #403 review) saved nothing,
     // so it must not CLAIM a record either: no "First descent!"/"New record!"
@@ -998,6 +1005,7 @@ export const CourseModule = (function () {
       ...(dailyForShare ? { dailyChallenge: dailyForShare } : {}),
       dailyEligible: dailyForShare !== null && compareBest,
       getCapture: finishCapture,
+      ...(finishCaptureWhen ? { captureWhen: finishCaptureWhen } : {}),
     }));
 
     return panel;
@@ -1039,6 +1047,9 @@ export const CourseModule = (function () {
     renderer = null;
     camera = null;
     getDifficulty = null;
+    // The finish arrival's capture closure holds the disposed renderer and scene too.
+    finishCapture = getCaptureContext;
+    finishCaptureWhen = undefined;
   }
 
   return {

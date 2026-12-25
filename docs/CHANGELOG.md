@@ -20,9 +20,14 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
   best adds bursts of white, gold and ice-blue snow confetti. The result then
   arrives as a compact sheet, as the crash recap does, with "Splits & more"
   for the split table, sharing, the Daily Mountain card, the board and sign-in.
-- Any key, tap or click skips to the result after the first half second. The
-  Skip button and Escape work at once. With reduced motion there is one still
-  frame and the compact result, with no stop, swing or time board.
+- Any key, tap or click skips to the result after the first half second.
+  Escape and a click or tap on the Skip button work at once; a jump key or
+  Enter pressed in that half second does not, although Skip holds the focus.
+  With reduced motion there is one still frame and the compact result, with no
+  stop, swing or time board.
+- The downloaded run image is taken when the result comes in, about three
+  seconds after the line, so it shows him celebrating from the front. A run
+  restarted before then makes no image.
 - The run ends at the line as before. The time, splits, ghost samples, ranked
   save, analytics events and run stamp are recorded before the arrival starts,
   and the arrival runs no physics step: it moves only the displayed rider, the

@@ -695,6 +695,17 @@ async function main() {
     overlay.click();
     check('a held steering key, Tab, and a stray press or tap in the first half second do not skip',
       overlay.classList.contains('showing-arrival'));
+    // Skip holds the focus, so a jump key pressed as he crosses the line is aimed at it.
+    const strayJump = new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    const strayRelease = new window.KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    const strayEnter = new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    for (const stray of [strayJump, strayRelease, strayEnter]) skip.dispatchEvent(stray);
+    check('a jump key or Enter aimed at the focused Skip button in the first half second neither skips nor clicks it',
+      overlay.classList.contains('showing-arrival') && strayJump.defaultPrevented && strayRelease.defaultPrevented
+      && strayEnter.defaultPrevented);
+    const laterRelease = new window.KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    skip.dispatchEvent(laterRelease);
+    check('only the release of that stray press is swallowed', !laterRelease.defaultPrevented);
     const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     document.dispatchEvent(escape);
     check('Escape skips straight to the recap and moves focus to Restart',

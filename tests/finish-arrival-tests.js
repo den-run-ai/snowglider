@@ -137,6 +137,7 @@ async function main() {
       run.getCapture().camera === rig.renders.at(-1) && run.getCapture().scene === rig.scene);
     check('weather and scenery kept moving for the whole arrival', Math.abs(rig.weather() - timeline.ARRIVAL_END_AT) < 0.05);
     rig.arrival.reset();
+    check('after a reset the arrival has no capture to give', run.getCapture() === null);
     check('after a reset the anchor is gone and a repaint does nothing',
       run.anchor() === null && (rig.arrival.repaintStill(), rig.renders.length === drawn + 1));
   }

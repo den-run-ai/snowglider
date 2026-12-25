@@ -29,6 +29,12 @@ export interface ShareControlsOptions extends ResultShareContext {
    * falls back to a gradient background.
    */
   getCapture?: () => CaptureContext | null;
+  /**
+   * Hold the picture until this settles: the finish arrival's celebration, in
+   * place of the frame at the line. If `getCapture` has nothing to give by then
+   * the run was restarted, and no picture is made for a result nobody sees.
+   */
+  captureWhen?: Promise<unknown>;
 }
 
 const PRIMARY_LABEL = '🔗 Share Result';
@@ -221,7 +227,10 @@ export function buildShareControls(opts: ShareControlsOptions): HTMLDivElement {
   }
   syncBusy();
   imageBtn.textContent = '⏳ Preparing image…';
-  const cardReady = Promise.resolve().then(currentCardBlob).catch(() => null).then(blob => {
+  const pictured = opts.captureWhen
+    ? opts.captureWhen.then(() => undefined, () => undefined).then(() => (opts.getCapture?.() ? currentCardBlob() : null))
+    : Promise.resolve().then(currentCardBlob);
+  const cardReady = pictured.catch(() => null).then(blob => {
     preparedCard = blob;
     preparingCard = false;
     syncBusy();

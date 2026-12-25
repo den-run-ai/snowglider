@@ -553,7 +553,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
           // A timing-compromised run may not commit ghost/splits either — its
           // slow-motion trajectory is as non-comparable as its time (#403 review).
           const panel = CourseModule.onFinish(finishTime, previousBest,
-            state.timingCompromised !== true, dailyResult ?? undefined, arrival?.getCapture);
+            state.timingCompromised !== true, dailyResult ?? undefined, arrival?.getCapture, arrival?.preview);
           if (panel) {
             // Keep save/sign-in immediately below the finish time on short
             // screens; the detailed splits and sharing follow, then the board.

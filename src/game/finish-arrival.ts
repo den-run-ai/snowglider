@@ -72,8 +72,8 @@ export interface ArrivalRun {
   /** Where the time belongs, as a fraction of the canvas: on the banner above
    * his head, or over his hat away from the arch. Null when out of view. */
   anchor(): { x: number; y: number } | null;
-  /** The camera a result image should use. */
-  getCapture(): { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera };
+  /** The camera a result image should use. Null once a new run has taken the scene back. */
+  getCapture(): { renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.Camera } | null;
 }
 
 export interface FinishArrival {
@@ -401,7 +401,7 @@ export function createFinishArrival(deps: FinishArrivalDeps): FinishArrival {
         if (Math.abs(anchorPoint.x) > 1 || Math.abs(anchorPoint.y) > 1 || anchorPoint.z > 1) return null;
         return { x: (anchorPoint.x + 1) / 2, y: (1 - anchorPoint.y) / 2 };
       },
-      getCapture: () => ({ renderer, scene, camera: active.view }),
+      getCapture: () => (run === active ? { renderer, scene, camera: active.view } : null),
     };
     if (options.reducedMotion) {
       // No stop, no swing: one still from the cutaway, as the crash recap does.
