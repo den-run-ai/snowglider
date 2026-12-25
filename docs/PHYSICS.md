@@ -762,33 +762,74 @@ off-60 Hz frames are corrected. Gated by
 | `getClosestDistance(playerPos)` | drives the warning UI | **2D** (x,z) nearest boulder |
 | `hasPassed(playerPos)` | "you survived" → reset | more than 80% of boulders at `z < playerZ - 10` |
 
+Two more reads serve the cosmetic layers only and decide nothing in gameplay:
+`getFrontZ()` (the most downhill boulder as of the last render frame) and
+`reaches(x, z, radius)` (any boulder within a horizontal radius). Tree shedding
+uses them (§7.6).
+
 ### 7.5 Powder cloud (purely cosmetic — issue #49)
 
-So an approaching slide reads as a rolling cloud of snow and not just a cluster of
-spheres, the tumbling boulders trail a **billowing powder plume**. It is a pool of
-`POWDER_COUNT = 260` additive-free (alpha-blended, `depthWrite: false`) sprites —
-the same sprite approach as the ski snow-splash in `snow.ts`, not the boulders'
-`InstancedMesh`, because each puff fades, expands and rotates independently.
+The slide is drawn as snow. The boulders are white, lumpy chunks (a detail-1
+icosphere with fixed radial lumps from `shapeSnowClump`, with a cool emissive so
+shadowed sides stay blue and not grey). They stay flat shaded, so the material
+compiles to the same shader program as before. The clump mesh has a mean
+radius of 1, so a boulder still looks its collision size; the collision radius
+itself is `sizes[]`, not the mesh.
+
+The tumbling boulders throw a **billowing powder cloud**. It is a pool of
+`POWDER_COUNT = 260` alpha-blended (`depthWrite: false`) sprites drawn through the
+shared snow billboard batch, the same approach as the ski snow-splash in
+`snow.ts`, because each puff fades, expands and tints independently. The pool
+size, and so the draw-call and triangle cost, did not change when the cloud was
+reshaped.
 
 - **Lifecycle.** Built once in the constructor (`_initPowder`), but **only when a
   `document` exists** — the headless Node avalanche tests construct the system with
   no DOM, so the pool stays empty and every powder call is a no-op there. Driven
-  from `updateCosmetics(dt)` once per render frame (so it only runs while the slide is `active`), cleared by
-  `reset()` (`_hidePowder`), and freed by `dispose()`. Inactive puffs are kept
-  `visible = false` so three skips them in the render traversal / transparent sort on
-  the idle menu/gameplay path; emission flips a puff visible only while it is live.
-- **Emission.** `_updatePowder` spawns 3–7 puffs per accumulated 1/60 s at random boulders,
-  near each boulder's base, inheriting a fraction of its velocity plus an upward
-  loft and lateral spread. Round-robin over the pool; emission stops early once all
-  puffs are in use, so the cloud reaches a steady density rather than growing
-  unbounded.
-- **Per-puff motion.** Light gravity (`4.5`) and strong air drag (`1.4/s`) so it
-  lofts then billows and settles; the sprite **expands** (up to ~3×) and fades over
-  a `1.1–2.5 s` life (quick fade-in, then fade-out below 55% life remaining).
+  from `updateCosmetics(dt, viewer?, subject?)` once per render frame (so it only
+  runs while the slide is `active`), cleared by `reset()` (`_hidePowder`), and freed
+  by `dispose()`. Inactive puffs are kept `visible = false` so three skips them in
+  the render traversal / transparent sort on the idle menu/gameplay path; emission
+  flips a puff visible only while it is live.
+- **Emission.** `_updatePowder` spawns 3–7 puffs per accumulated 1/60 s. About 62%
+  (`POWDER_FRONT_SHARE`) are **front** puffs: born on the most downhill of three
+  random boulders (`leadingBoulder`, biased toward the rider's lane), dense, carried
+  along at 0.85× the boulder's downhill speed, and a third of them start 2.5–6 m up
+  as the crown of the wall. The rest are the lighter haze the body of the slide
+  trails. Round-robin over the pool; emission stops early once all puffs are in
+  use, so the cloud reaches a steady density.
+- **Per-puff motion.** Light gravity (`4.5`) and air drag (`0.55/s` front,
+  `1.4/s` haze); the sprite expands as it ages (front up to 2.2×, haze up to 3×)
+  over a `0.9–2.3 s` life (quick fade-in, then fade-out below 55% life remaining).
+  Young puffs at the base are tinted cool and brighten to white as they rise.
+- **The rider stays visible.** `powderSightFade` thins each puff by two rules: a
+  lens fade (gone within `POWDER_LENS_NEAR = 3` of the camera, full by
+  `POWDER_LENS_FAR = 13`) and a corridor fade along the line from the camera to the
+  rider (down to `POWDER_SIGHT_MIN = 0.1` on the line, full
+  `POWDER_SIGHT_RADIUS = 3.5` plus half the puff away from it). Puffs beyond the
+  rider are untouched. A faded puff keeps `visible = true`; the batch skips it by
+  opacity.
 - **Determinism.** The powder is entirely cosmetic — it never reads or writes the
-  snowman's `pos`/`velocity` or the boulder physics, so the physics-invariant
+  snowman's `pos`/`velocity` or the boulder physics, and every draw comes from the
+  private `cosmeticRandom('avalanchePowder')` stream, so the physics-invariant
   harness and the burial/`getClosestDistance`/`hasPassed` contracts are unchanged.
   Powder remains active under reduced motion, while the camera shake in §9 is disabled.
+
+### 7.6 Trees in the slide's path (purely cosmetic)
+
+[`src/tree-shed.ts`](../src/tree-shed.ts) takes the running slide as an optional
+`SlideFront`. A tree is **struck** once per slide when the leading boulder is
+within `FRONT_LEAD = 8` of it (and has not passed it by more than
+`FRONT_DEPTH = 14`), a boulder is within `FRONT_REACH = 9.5`, and it is within
+`FRONT_RADIUS = 75` of the rider. The lead is deliberate: the tree reacts a moment
+before the snow arrives, like the air blast ahead of a real slide, so the reaction
+is seen at the edge of the powder wall and not hidden inside it. One tree is
+struck per `FRONT_INTERVAL = 0.2 s`, nearest the rider first. A struck tree
+shudders for `SHAKE_TIME = 0.7 s` (a decaying wobble of its snow load,
+`shudderLoad`), dumps its load to `keep × load`, and throws a burst of the
+existing shed puffs (1.6× size). The tree re-ladens slowly afterwards, and a run
+reset restores every tree. Inert under `prefers-reduced-motion`, like gust
+shedding. Trees are not moved and their colliders are not touched.
 
 ---
 
@@ -822,6 +863,51 @@ then reverted so the camera manager's smoothing never re-ingests its own shake.
   `danger = clamp((WARN_FAR - dist)/(WARN_FAR - WARN_NEAR))`, `WARN_NEAR = 9`,
   `WARN_FAR = 70`.
 - All of the above is disabled under `prefers-reduced-motion`.
+- **No screen tint.** The red screen-edge vignette was removed. A red gradient
+  over white snow came out pink and read as a colour fault, and it sat above the
+  HUD, so it discoloured the panels and buttons. The slide is now in frame (§9.1),
+  so the tint is not needed to tell the player.
+- **Warning strip.** `#avalancheBanner` is one compact row at the top centre: a
+  red alert label (`avalancheWarningLabel`), the danger meter (`#avalancheMeter`)
+  and the distance behind. It replaced a tall red banner with the meter under it,
+  which covered the lane ahead in the chase view.
+
+### 9.1 The avalanche view
+
+The framing math is pure and lives in
+[`src/camera-avalanche.ts`](../src/camera-avalanche.ts); `Camera` applies it. None
+of it reads or writes simulation state, and all of it is dropped on
+`initialize` / `setMode` / `resetView`.
+
+- **Chase (Auto only).** `avalancheChaseWeight(distance)` runs from 0 at
+  `CHASE_FAR = 46` to 1 at `CHASE_NEAR = 18`. With the slide close, Auto drops the
+  old pull-back (which seated the camera inside the powder), lifts its transient
+  pitch toward `CHASE_PITCH = 0.74` and eases its transient yaw to one shoulder
+  (`CHASE_SIDE = 0.3` rad, the side Auto's clear-view choice already leans to, else
+  the outside of the course; the side is held for the whole slide). The persisted
+  manual zoom and orbit are never written. Follow and Orbit keep the player's own
+  framing.
+- **Look back (Auto, Follow, Orbit).** While **B** or the tray button is held the
+  camera sweeps round the rider to a seat `LOOKBACK_RADIUS = 21` ahead of travel
+  and `LOOKBACK_HEIGHT = 8.5` up, off one shoulder, aimed back up the hill
+  (`lookBackPose`). It takes 0.22 s in and 0.24 s out, or cuts under reduced
+  motion. It is a render-only override: the follow smoothing never sees the
+  look-back seat, so releasing lands exactly on the normal view.
+- **Release glance (Auto only).** On the frame the slab breaks the loop offers the
+  camera one glance (`armAvalancheGlance`). The camera takes it only when the
+  rider is on the snow and moving, no steering, brake or jump is held, the view is
+  not being nudged by hand, and `laneObstacleEta` finds no tree or rock within
+  `GLANCE_MIN_ETA = 1.8 s` ahead in a `GLANCE_LANE_HALF_WIDTH = 4.5` lane (widened
+  by each obstacle's own size). A lane
+  clear for `GLANCE_FULL_ETA = 3 s` gets the full glance (0.26 s in, 0.30 s hold,
+  0.30 s out); a shorter clear lane gets a 0.08 s hold. If no clear moment comes
+  within `GLANCE_PENDING = 1.2 s` the offer lapses. Any steering, brake or jump
+  input, or an obstacle inside `GLANCE_ABORT_ETA = 1.1 s`, ends a running glance
+  with a 0.12 s return. Input is never blocked. The glance is skipped under
+  `prefers-reduced-motion` and under automation unless a test sets
+  `window.testHooks.avalancheGlanceEnabled`.
+- **First Person, Cameraman and Drone** take none of this. First Person has no
+  rider to keep in frame, and the two cinematic cameras own their pose.
 
 ---
 

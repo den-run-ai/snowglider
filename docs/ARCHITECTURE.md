@@ -125,6 +125,7 @@ Game modules import named exports from each other. The per-module
 | `Wind` | `wind.ts` | object + fns | Shared deterministic horizontal wind field (a pure clock-advanced sample read by snow drift, the scarf, the tree sway, and the audio bed); cosmetic-only, no `THREE`/DOM import, issue #253 |
 | `TreeShed` | `tree-shed.ts` | IIFE + pure fns | Dynamic per-tree snow load: gust fronts (Wind rising-edge) dump the most laden trees near the player — powder puffs, shelves shrink, branches spring back — then slow re-laden; drives the `trees.ts` load registry, never physics/collision; deterministic (no global `Math.random`), reduced-motion inert (#253 Phase B) |
 | `Camera` | `camera.ts` | `class Camera` | Chase/orbit camera positioning & look-ahead |
+| *(avalanche view)* | `camera-avalanche.ts` | pure fns | Framing math the camera applies while a slide is close: the Auto chase profile, the hold-to-look-back pose and the release glance with its safety rules ([Physics §9.1](PHYSICS.md#91-the-avalanche-view)) |
 | `Snowman` | `snowman.ts` | object + fns | Snowman model, `updateSnowman` physics, test hooks |
 | `Flex` | `snowman-flex.ts` | object + fns | Seats the hips over the boots and animates the torso, head, scarf and ski flex after physics (#53). |
 | `Expression` | `snowman-expression.ts` | object + fns | Poses the face, hat and arms after flex. Pole taps target the fitted ski plane and apply no force (#52, #364). |
