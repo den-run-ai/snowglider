@@ -228,6 +228,37 @@ export function shedGainForDistance(distance: number): number {
   return clamp01((SHED_FAR - d) / (SHED_FAR - SHED_NEAR)) * SHED_MAX_GAIN;
 }
 
+/** One layer of the avalanche release cue: a filtered-noise burst or a swept tone. */
+export interface ReleaseCrackLayer {
+  kind: 'noise' | 'tone';
+  /** Biquad type for a noise layer, oscillator type for a tone layer. */
+  shape: BiquadFilterType | OscillatorType;
+  /** Start / end frequency in Hz (filter cutoff or oscillator pitch). */
+  from: number;
+  to: number;
+  /** Peak gain, 0..1 before the master. */
+  peak: number;
+  attack: number;
+  decay: number;
+  /** Filter Q (noise layers only). */
+  q: number;
+}
+
+/**
+ * The slab breaking: a sharp, bright CRACK (the fracture line racing across the
+ * slope), the hard snap under it, the deep "whumpf" of the slab settling, and the
+ * rumble that swells into the continuous avalanche bed. Pure data so the shape is
+ * unit-tested headlessly; `Sfx.avalancheRelease()` plays it.
+ */
+export function releaseCrackLayers(): ReleaseCrackLayer[] {
+  return [
+    { kind: 'noise', shape: 'highpass', from: 2800, to: 900, peak: 0.5, attack: 0.002, decay: 0.09, q: 0.7 },
+    { kind: 'noise', shape: 'bandpass', from: 1500, to: 480, peak: 0.42, attack: 0.003, decay: 0.17, q: 1.4 },
+    { kind: 'tone', shape: 'sine', from: 78, to: 34, peak: 0.55, attack: 0.008, decay: 0.7, q: 0 },
+    { kind: 'noise', shape: 'lowpass', from: 420, to: 120, peak: 0.4, attack: 0.06, decay: 1.1, q: 0.5 },
+  ];
+}
+
 // --- Web Audio engine ----------------------------------------------------------
 // Everything below is the live engine; it is entirely inert without an AudioContext.
 
@@ -508,6 +539,20 @@ export const Sfx = (function() {
       if (peak <= 0) return;
       tone('sine', 95, 42, peak * 0.6, 0.01, 0.28);
       noiseBurst('lowpass', 650, 220, peak, 0.02, 0.4, 0.6);
+    },
+
+    // One-shot: the avalanche slab just broke (main-loop, on the release edge). The
+    // crack + whumpf from releaseCrackLayers(); the continuous rumble (setAvalanche)
+    // takes over from its tail.
+    avalancheRelease: function() {
+      if (!running || !ctx || muted) return;
+      for (const layer of releaseCrackLayers()) {
+        if (layer.kind === 'tone') {
+          tone(layer.shape as OscillatorType, layer.from, layer.to, layer.peak, layer.attack, layer.decay);
+        } else {
+          noiseBurst(layer.shape as BiquadFilterType, layer.from, layer.to, layer.peak, layer.attack, layer.decay, layer.q);
+        }
+      }
     },
 
     // One-shot: snowman leaves the ground. A short upward-sweeping whoosh.

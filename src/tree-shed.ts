@@ -20,6 +20,11 @@
 //     (like the avalanche powder), so Node tests drive the load dynamics directly.
 //   - **Reduced-motion aware.** Under prefers-reduced-motion the whole system is
 //     inert: loads stay at their static base, no puffs burst.
+//
+// AVALANCHE FRONT. A running slide is a second trigger: as its leading edge reaches a
+// tree, the tree shudders and dumps its snow. update() takes the slide as an optional
+// read-only `SlideFront`; the same load/puff machinery does the rest, so the slide
+// visibly tears through the forest instead of passing through it untouched.
 import * as THREE from 'three';
 import { snowBillboardsFor, type SnowBillboards } from './snow-billboards.js';
 import { Wind } from './wind.js';
@@ -31,6 +36,15 @@ export interface ShedEvent {
   x: number;
   z: number;
   distance: number;
+}
+
+/** The leading edge of a running avalanche, as the shedding front reads it. Both are
+ *  cosmetic reads of the boulder positions; AvalancheSystem implements them. */
+export interface SlideFront {
+  /** Most downhill boulder z; Infinity while no slide is running. */
+  getFrontZ(): number;
+  /** True when any boulder is within `radius` (horizontal) of (x, z). */
+  reaches(x: number, z: number, radius: number): boolean;
 }
 
 /** Tunables; configure() lets tests (and future difficulty tiers) retune them. */
@@ -72,6 +86,21 @@ const PUFF_POOL_SIZE = 18;    // round-robin sprite pool (2-3 puffs per shed tre
 const PUFF_LIFE = 1.5;        // seconds a puff billows before it's reclaimed
 const PROXIMITY_RADIUS = 24;  // world units the rustle bed "hears" trees within
 const PROXIMITY_SATURATION = 5; // ~this many close trees = a full forest around you
+
+// --- Avalanche front ---------------------------------------------------------------
+// A tree reacts a moment BEFORE the snow reaches it (the air blast a slide pushes
+// ahead), so the shudder and the dump play out in clear air at the edge of the
+// powder wall instead of hidden inside it.
+const FRONT_LEAD = 8;          // m ahead of the leading boulder a tree starts to react
+const FRONT_DEPTH = 14;        // m behind the leading edge still counted as "just hit"
+const FRONT_REACH = 9.5;       // m from a boulder that counts as the slide reaching a tree
+const FRONT_RADIUS = 75;       // m from the player beyond which a strike is not staged
+const FRONT_INTERVAL = 0.2;    // s between staged strikes (the 18-puff pool's budget)
+const FRONT_MIN_LOAD = 0.1;    // below this a tree only shudders: nothing left to dump
+const FRONT_BURST = 1.6;       // a slide strike throws a bigger cloud than a gust
+const SHAKE_TIME = 0.7;        // s a struck tree shudders for
+const SHAKE_RATE = 34;         // rad/s of the shudder (about 5.4 Hz)
+const SHAKE_AMOUNT = 0.3;      // load units the shudder swings the canopy by
 
 const clamp01 = (n: number): number => (n < 0 ? 0 : n > 1 ? 1 : n);
 const finite = (n: number, fallback = 0): number => (Number.isFinite(n) ? n : fallback);
@@ -115,6 +144,56 @@ export function selectShedTargets(
   }
   candidates.sort((a, b) => (b.load - a.load) || (a.d2 - b.d2) || (a.i - b.i));
   return candidates.slice(0, opts.maxTrees).map(c => c.i);
+}
+
+/**
+ * Which tree the slide front strikes next: the unstruck tree nearest the player that
+ * the slide has just reached. Pure apart from `struck`, which it marks for trees the
+ * front has already left behind or that are too far to stage, so each tree is
+ * considered once per slide. Returns -1 when no tree is being reached right now.
+ */
+export function selectFrontStrike(
+  positions: readonly TreePosition[],
+  struck: Uint8Array,
+  front: SlideFront,
+  px: number,
+  pz: number
+): number {
+  const frontZ = front.getFrontZ();
+  if (!Number.isFinite(frontZ)) return -1;
+  const count = Math.min(positions.length, struck.length);
+  let best = -1;
+  let bestD2 = Infinity;
+  for (let i = 0; i < count; i++) {
+    if (struck[i]) continue;
+    const t = positions[i]!;
+    if (t.z < frontZ - FRONT_LEAD) continue;   // still downhill of the slide: not yet
+    if (t.z > frontZ + FRONT_DEPTH) {          // the front is long past it
+      struck[i] = 1;
+      continue;
+    }
+    if (!front.reaches(t.x, t.z, FRONT_REACH)) continue; // beside the slide, so far
+    const dx = t.x - px;
+    const dz = t.z - pz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > FRONT_RADIUS * FRONT_RADIUS) {
+      struck[i] = 1;
+      continue;
+    }
+    if (d2 < bestD2) {
+      best = i;
+      bestD2 = d2;
+    }
+  }
+  return best;
+}
+
+/** The canopy load a shuddering tree shows `elapsed` seconds into its shake: the
+ *  real load plus a decaying wobble. Pure; clamps to the load range. */
+export function shudderLoad(load: number, elapsed: number): number {
+  if (!(elapsed >= 0) || elapsed >= SHAKE_TIME) return clamp01(finite(load));
+  const decay = 1 - elapsed / SHAKE_TIME;
+  return clamp01(finite(load) + SHAKE_AMOUNT * Math.sin(elapsed * SHAKE_RATE) * decay);
 }
 
 /** How much forest surrounds (x, z), 0..1: closer trees weigh more, saturating at a
@@ -161,7 +240,12 @@ export const TreeShed = (function() {
   let targets: Float32Array | null = null;
   let baseLoads: Float32Array | null = null;
   let dumping: Uint8Array | null = null;
-  const active = new Set<number>(); // trees currently dumping or recovering
+  // Avalanche front: which trees this slide has already dealt with, and the seconds
+  // of shudder each struck tree has left.
+  let struck: Uint8Array | null = null;
+  let shake: Float32Array | null = null;
+  let frontCooldown = 0;
+  const active = new Set<number>(); // trees currently dumping, shuddering or recovering
   let registryVersion = -1;
   let prevGust = 0;
   let cooldown = 0;
@@ -231,7 +315,7 @@ export const TreeShed = (function() {
     return true;
   }
 
-  function spawnPuffs(scene: THREE.Scene, tree: TreePosition, load: number): void {
+  function spawnPuffs(scene: THREE.Scene, tree: TreePosition, load: number, burst = 1): void {
     if (!ensurePuffPool()) return;
     if (puffScene !== scene) {
       const sprites = puffs.map((puff) => puff.sprite);
@@ -253,7 +337,7 @@ export const TreeShed = (function() {
         crownY - n * 1.1 * scale,
         tree.z + (rng() - 0.5) * 1.6 * scale
       );
-      const startScale = (1.4 + rng() * 0.8) * scale;
+      const startScale = (1.4 + rng() * 0.8) * scale * burst;
       s.scale.set(startScale, startScale * 0.85, 1);
       s.visible = true;
       puff.life = puff.maxLife = PUFF_LIFE * (0.8 + rng() * 0.4);
@@ -261,8 +345,8 @@ export const TreeShed = (function() {
       puff.vx = wv.x * 0.35 + (rng() - 0.5) * 0.6;
       puff.vy = -(1.0 + rng() * 0.8);
       puff.vz = wv.z * 0.35 + (rng() - 0.5) * 0.6;
-      puff.grow = (2.2 + rng() * 1.2) * scale;
-      puff.peakOpacity = 0.28 + 0.32 * clamp01(load);
+      puff.grow = (2.2 + rng() * 1.2) * scale * burst;
+      puff.peakOpacity = Math.min(0.85, (0.28 + 0.32 * clamp01(load)) * (burst > 1 ? 1.3 : 1));
       (s.material).opacity = 0;
     }
   }
@@ -305,6 +389,9 @@ export const TreeShed = (function() {
     targets = Float32Array.from(base);
     baseLoads = Float32Array.from(base);
     dumping = new Uint8Array(base.length);
+    struck = new Uint8Array(base.length);
+    shake = new Float32Array(base.length);
+    frontCooldown = 0;
     active.clear();
     cooldown = 0;
     hidePuffs(); // a rebuilt forest orphans in-flight puffs (and maybe their scene)
@@ -314,30 +401,58 @@ export const TreeShed = (function() {
   function advanceLoads(dt: number): void {
     if (!loads || !targets || !baseLoads || !dumping) return;
     for (const i of active) {
+      // A struck tree shudders: the canopy shows its load plus a decaying wobble,
+      // while `loads` keeps the true value the dump and reload integrate.
+      const shaking = shake !== null && shake[i]! > 0;
+      if (shaking) shake![i] = Math.max(0, shake![i]! - dt);
+      const elapsed = shaking ? SHAKE_TIME - shake![i]! : SHAKE_TIME;
       if (dumping[i]) {
         const next = Math.max(targets[i]!, loads[i]! - config.shedRate * dt);
         loads[i] = next;
-        Trees.setTreeLoad(i, next);
+        Trees.setTreeLoad(i, shaking ? shudderLoad(next, elapsed) : next);
         if (next <= targets[i]! + 1e-4) dumping[i] = 0;
       } else {
         const base = baseLoads[i]!;
         const next = Math.min(base, loads[i]! + config.reloadRate * dt);
         loads[i] = next;
-        Trees.setTreeLoad(i, next);
-        if (next >= base - 1e-4) active.delete(i);
+        Trees.setTreeLoad(i, shaking ? shudderLoad(next, elapsed) : next);
+        if (next >= base - 1e-4 && !(shake !== null && shake[i]! > 0)) active.delete(i);
       }
     }
+  }
+
+  /** The slide front reaches a tree: shudder it, dump its snow, throw a cloud. */
+  function strikeTree(
+    i: number, tree: TreePosition, playerPos: { x: number; z: number },
+    scene: THREE.Scene | null | undefined, events: ShedEvent[]
+  ): void {
+    if (!loads || !targets || !dumping || !struck || !shake) return;
+    struck[i] = 1;
+    shake[i] = SHAKE_TIME;
+    active.add(i);
+    const load = loads[i]!;
+    if (load < FRONT_MIN_LOAD) return; // bare tree: it shudders, with nothing to throw
+    targets[i] = Math.min(targets[i]!, load * config.keep);
+    dumping[i] = 1;
+    if (scene) spawnPuffs(scene, tree, Math.max(load, 0.75), FRONT_BURST);
+    events.push({
+      x: tree.x,
+      z: tree.z,
+      distance: Math.hypot(tree.x - playerPos.x, tree.z - playerPos.z)
+    });
   }
 
   return {
     /** Advance the shed system one render frame. `treePositions` is the live
      *  collision array (pass the collider-gated one so invisible forests don't
-     *  shed); returns this frame's shed events for the caller to voice. */
+     *  shed); returns this frame's shed events for the caller to voice. `front` is a
+     *  running avalanche (or null): trees its leading edge reaches shudder and dump. */
     update: function(
       dt: number,
       playerPos: { x: number; y: number; z: number },
       treePositions: readonly TreePosition[] | null | undefined,
-      scene: THREE.Scene | null | undefined
+      scene: THREE.Scene | null | undefined,
+      front: SlideFront | null = null
     ): ShedEvent[] {
       const events: ShedEvent[] = [];
       const state = Trees.getTreeLoadState();
@@ -380,6 +495,17 @@ export const TreeShed = (function() {
         }
       }
       prevGust = gust;
+
+      // Avalanche front: one tree at a time, nearest the player first, so the pool of
+      // puffs follows the part of the slide the player can see.
+      frontCooldown = Math.max(0, frontCooldown - d);
+      if (front && struck && treePositions && treePositions.length > 0) {
+        const i = selectFrontStrike(treePositions, struck, front, playerPos.x, playerPos.z);
+        if (i >= 0 && frontCooldown === 0) {
+          frontCooldown = FRONT_INTERVAL;
+          strikeTree(i, treePositions[i]!, playerPos, scene, events);
+        }
+      }
       return events;
     },
 
@@ -394,6 +520,9 @@ export const TreeShed = (function() {
         }
       }
       active.clear();
+      struck?.fill(0);
+      shake?.fill(0);
+      frontCooldown = 0;
       cooldown = 0;
       prevGust = 0;
       hidePuffs();
@@ -440,6 +569,9 @@ export const TreeShed = (function() {
       }
       loads = targets = baseLoads = null;
       dumping = null;
+      struck = null;
+      shake = null;
+      frontCooldown = 0;
       active.clear();
       registryVersion = -1;
       // A rebuilt world starts from a clean gust edge, not mid-gust state.

@@ -740,7 +740,7 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
       Sfx.teardown();
     }
     // Remove the subsystem HUD these modules append to document.body (#courseHud /
-    // #courseFlash; the avalanche banner/meter/vignette) — they hold their own node +
+    // #courseFlash; the avalanche banner/meter) — they hold their own node +
     // state handles, so they self-clean here rather than via the scene/DOM sweep.
     CourseModule.teardown();
     EffectsModule.teardown();

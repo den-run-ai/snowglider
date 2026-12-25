@@ -1,9 +1,11 @@
 // effects.ts - Drama and "juice" effects for SnowGlider
 //
 // Two responsibilities:
-//   1. Avalanche telegraphing: a warning banner, a "distance behind you" danger meter,
-//      and a red vignette that intensifies as the slide closes in — plus camera shake
-//      tied to proximity, so a threat from behind is felt and not just discovered.
+//   1. Avalanche telegraphing: one compact warning strip (alert label, a "distance
+//      behind you" danger meter and the distance) plus camera shake tied to
+//      proximity, so a threat from behind is felt and not just discovered. There is
+//      no screen tint: the slide itself is in frame (camera-avalanche.ts), and a red
+//      wash over white snow read as a pink colour fault and discoloured the HUD.
 //   2. General game feel: speed-based field-of-view (widens at speed) and a shared
 //      camera-shake channel that other systems (e.g. hard landings) can poke.
 //
@@ -45,13 +47,18 @@ export interface ShakeCamera {
   position: { x: number; y: number; z: number };
 }
 
-/** Lazily-built avalanche-warning DOM overlays. */
+/** Lazily-built avalanche-warning DOM overlay (one strip). */
 interface EffectsUI {
-  vignette: HTMLDivElement;
   banner: HTMLDivElement;
+  bannerLabel: HTMLSpanElement;
   meterWrap: HTMLDivElement;
   meterFill: HTMLDivElement;
   meterLabelR: HTMLSpanElement;
+}
+
+/** Alert copy for the warning strip: short, so the strip stays narrow. */
+export function avalancheWarningLabel(distance: number, nearDistance: number): string {
+  return distance < nearDistance ? '⚠ RIGHT BEHIND YOU' : '⚠ AVALANCHE';
 }
 
 export const EffectsModule = (function () {
@@ -75,68 +82,54 @@ export const EffectsModule = (function () {
   function buildUI() {
     if (ui) return;
 
-    // Red vignette (full-screen radial gradient overlay)
-    const vignette = document.createElement('div');
-    vignette.id = 'avalancheVignette';
-    Object.assign(vignette.style, {
-      position: 'fixed', inset: '0', zIndex: '850', pointerEvents: 'none',
-      opacity: '0', transition: reduceMotion ? 'none' : 'opacity 0.15s linear',
-      background: 'radial-gradient(ellipse at center, rgba(0,0,0,0) 45%, rgba(200,30,30,0.55) 100%)'
-    });
-    document.body.appendChild(vignette);
-
-    // Warning banner
+    // One compact warning strip: [alert label][danger meter][distance]. It replaces a
+    // tall red banner with a separate meter under it. With the camera looking along
+    // travel the lane ahead runs up the middle of the screen, so whatever sits at the
+    // top centre covers part of it: the strip is a third of the old height, and it is
+    // a dark HUD panel rather than a solid red block over the next gate.
     const banner = document.createElement('div');
     banner.id = 'avalancheBanner';
     Object.assign(banner.style, {
-      position: 'fixed', top: '110px', left: '50%', transform: 'translateX(-50%)',
-      zIndex: '902', padding: '10px 22px', borderRadius: '10px',
-      background: 'rgba(200,30,30,0.85)', color: '#fff', fontFamily: 'Arial, sans-serif',
-      fontSize: '20px', fontWeight: '800', letterSpacing: '0.5px', textAlign: 'center',
-      display: 'none', pointerEvents: 'none', boxShadow: '0 4px 18px rgba(0,0,0,0.5)',
-      textShadow: '0 1px 3px rgba(0,0,0,0.7)'
+      position: 'fixed', top: '108px', left: '50%', transform: 'translateX(-50%)',
+      zIndex: '902', display: 'none', alignItems: 'center', gap: '8px',
+      padding: '4px 10px 4px 4px', borderRadius: '9px', boxSizing: 'border-box',
+      maxWidth: '94vw', whiteSpace: 'nowrap', pointerEvents: 'none',
+      background: 'rgba(16,24,36,0.78)', color: '#fff', fontFamily: 'Arial, sans-serif',
+      boxShadow: '0 2px 10px rgba(0,0,0,0.35)'
     });
-    banner.textContent = '⚠ AVALANCHE — GO!';
-    document.body.appendChild(banner);
+    const bannerLabel = document.createElement('span');
+    Object.assign(bannerLabel.style, {
+      padding: '3px 9px', borderRadius: '6px', background: 'rgba(200,30,30,0.92)',
+      fontSize: '13px', fontWeight: '800', letterSpacing: '0.4px'
+    });
+    bannerLabel.textContent = avalancheWarningLabel(Infinity, 0);
+    banner.appendChild(bannerLabel);
 
-    // Danger meter (label + bar) showing how close the slide is behind you
+    // Danger meter: how close the slide is behind you.
     const meterWrap = document.createElement('div');
     meterWrap.id = 'avalancheMeter';
     Object.assign(meterWrap.style, {
-      position: 'fixed', top: '152px', left: '50%', transform: 'translateX(-50%)',
-      zIndex: '902', width: 'min(300px, 80vw)', display: 'none',
-      fontFamily: 'Arial, sans-serif', textShadow: '0 1px 3px rgba(0,0,0,0.8)'
-    });
-    const meterLabel = document.createElement('div');
-    Object.assign(meterLabel.style, {
-      fontSize: '12px', color: '#fff', fontWeight: '700', marginBottom: '3px',
-      display: 'flex', justifyContent: 'space-between'
-    });
-    const meterLabelL = document.createElement('span');
-    meterLabelL.textContent = 'Avalanche';
-    const meterLabelR = document.createElement('span');
-    meterLabelR.textContent = '';
-    meterLabel.appendChild(meterLabelL);
-    meterLabel.appendChild(meterLabelR);
-
-    const meterTrack = document.createElement('div');
-    Object.assign(meterTrack.style, {
-      width: '100%', height: '10px', borderRadius: '6px',
-      background: 'rgba(0,0,0,0.4)', overflow: 'hidden',
-      border: '1px solid rgba(255,255,255,0.25)'
+      flex: '0 1 96px', width: '96px', minWidth: '48px', height: '8px', borderRadius: '5px',
+      background: 'rgba(255,255,255,0.2)', overflow: 'hidden'
     });
     const meterFill = document.createElement('div');
     Object.assign(meterFill.style, {
-      width: '0%', height: '100%', borderRadius: '6px',
+      width: '0%', height: '100%', borderRadius: '5px',
       background: 'linear-gradient(90deg,#fdcb6e,#e17055,#d63031)',
       transition: reduceMotion ? 'none' : 'width 0.12s linear'
     });
-    meterTrack.appendChild(meterFill);
-    meterWrap.appendChild(meterLabel);
-    meterWrap.appendChild(meterTrack);
-    document.body.appendChild(meterWrap);
+    meterWrap.appendChild(meterFill);
+    banner.appendChild(meterWrap);
 
-    ui = { vignette, banner, meterWrap, meterFill, meterLabelR };
+    const meterLabelR = document.createElement('span');
+    Object.assign(meterLabelR.style, {
+      fontSize: '12px', fontWeight: '700', minWidth: '68px', textAlign: 'right'
+    });
+    meterLabelR.textContent = '';
+    banner.appendChild(meterLabelR);
+    document.body.appendChild(banner);
+
+    ui = { banner, bannerLabel, meterWrap, meterFill, meterLabelR };
   }
 
   function init() {
@@ -152,35 +145,29 @@ export const EffectsModule = (function () {
 
     if (!active || !isFinite(distance)) {
       ui.banner.style.display = 'none';
-      ui.meterWrap.style.display = 'none';
-      ui.vignette.style.opacity = '0';
       proximityShake = 0;
       return;
     }
 
-    ui.banner.style.display = 'block';
+    ui.banner.style.display = 'flex';
     if (!avalancheAnnounced) {
       avalancheAnnounced = true;
       announceGameStatus('Avalanche behind you. Keep skiing!');
     }
-    ui.meterWrap.style.display = 'block';
 
     // Map distance -> danger in [0,1] (closer == higher).
     const danger = Math.max(0, Math.min(1, (WARN_FAR - distance) / (WARN_FAR - WARN_NEAR)));
     ui.meterFill.style.width = `${(danger * 100).toFixed(0)}%`;
     ui.meterLabelR.textContent = `${Math.max(0, distance).toFixed(0)} m behind`;
 
-    // Vignette and shake scale with danger; only really bite when close.
-    // Keep the proximity shake subtle: enough to feel the threat from behind,
-    // but low enough that it doesn't fight the player's steering. The vignette
-    // and danger meter carry most of the telegraphing.
-    ui.vignette.style.opacity = (danger * 0.9).toFixed(2);
+    // Shake scales with danger; it only really bites when close. Keep it subtle:
+    // enough to feel the threat from behind, but low enough that it doesn't fight
+    // the player's steering. The slide in frame, the strip and the rumble carry the
+    // telegraphing; nothing tints the scene or the HUD.
     proximityShake = reduceMotion ? 0 : danger * danger * 0.25;
 
-    // Pulse the banner copy when it's almost on top of you.
-    ui.banner.textContent = distance < WARN_NEAR + 6
-      ? '⚠ AVALANCHE RIGHT BEHIND YOU!'
-      : '⚠ AVALANCHE — GO!';
+    // Change the alert copy when it's almost on top of you.
+    ui.bannerLabel.textContent = avalancheWarningLabel(distance, WARN_NEAR + 6);
   }
 
   // Other systems can request a one-off shake impulse (e.g. a hard landing).
@@ -228,20 +215,16 @@ export const EffectsModule = (function () {
     currentFov = BASE_FOV;
     if (ui) {
       ui.banner.style.display = 'none';
-      ui.meterWrap.style.display = 'none';
-      ui.vignette.style.opacity = '0';
     }
   }
 
   // Remove the avalanche-warning DOM and reset transient state (dispose-audit teardown
-  // / dev-HMR). buildUI appends three fixed-position overlays to document.body; without
-  // this they linger over the host page after disposeGame. Idempotent; init() rebuilds.
+  // / dev-HMR). buildUI appends the fixed-position warning strip to document.body; without
+  // this it lingers over the host page after disposeGame. Idempotent; init() rebuilds.
   function teardown() {
     avalancheAnnounced = false;
     if (ui) {
-      ui.vignette.remove();
-      ui.banner.remove();
-      ui.meterWrap.remove();
+      ui.banner.remove(); // the meter and labels are its children
       ui = null;
     }
     shake = 0;

@@ -184,7 +184,7 @@ export function disposeGame(ctx: SceneContext, teardownListeners?: () => void): 
     document.querySelectorAll('.touch-control').forEach((el) => el.remove());
   }
   // Subsystem HUD owned by CourseModule/EffectsModule (#courseHud, #courseFlash, the
-  // avalanche banner/meter/vignette) is removed by their own teardown(), invoked from
+  // avalanche banner/meter) is removed by their own teardown(), invoked from
   // the coordinator's disposeSnowGlider — those modules hold the node + state handles.
 
   // 7. Game-lifetime DOM listeners (resize, keyboard/touch, buttons, …) — one abort

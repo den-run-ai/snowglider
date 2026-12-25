@@ -96,7 +96,11 @@ async function main() {
   // Phase 3.0 (issue #84): avalanche is now `.ts`. Transpile it to temporary ESM
   // for Node tests so this suite does not depend on Node's native type-stripping
   // support. The browser/dev/build paths still exercise Vite's TypeScript loader.
-  const { AvalancheSystem, resolveBurialOutcome } = await importTranspiledTypeScriptModule(
+  const {
+    AvalancheSystem, resolveBurialOutcome,
+    powderSightFade, leadingBoulder, shapeSnowClump,
+    POWDER_LENS_NEAR, POWDER_LENS_FAR, POWDER_SIGHT_MIN, POWDER_LANE_HALF_WIDTH,
+  } = await importTranspiledTypeScriptModule(
     path.join(__dirname, '..', 'src', 'avalanche.ts')
   );
 
@@ -347,6 +351,200 @@ async function main() {
     assertEquals(resolveBurialOutcome(true, true, true, dodgeAwarded), 'dodgedFirst',
       'a fresh slide can be dodged (and awarded) again');
   });
+
+  // --- The slide in view (cosmetic layer): the player has to be able to SEE it. -----
+
+  // Test 15: boulders are snow clumps — a rounder, lumpy white mesh. The physics
+  // radius (sizes[]) is not the mesh, so the collision rule is unchanged by the look.
+  runTest('Boulders are lumpy white snow clumps of unit mean radius', () => {
+    const avalanche = makeSystem(8);
+    const position = avalanche.mesh.geometry.getAttribute('position');
+    let sum = 0, min = Infinity, max = -Infinity;
+    for (let i = 0; i < position.count; i++) {
+      const r = Math.hypot(position.getX(i), position.getY(i), position.getZ(i));
+      sum += r; min = Math.min(min, r); max = Math.max(max, r);
+    }
+    assertApprox(sum / position.count, 1, 0.06, 'mean radius stays 1, so a boulder still looks its collision size');
+    assert(max - min > 0.12, 'the clump is lumpy, not a sphere');
+    assert(min > 0.7 && max < 1.3, 'and never spiky');
+    assert(position.count > 60, 'rounder than the old 20-face icosahedron');
+    const material = avalanche.mesh.material;
+    assertEquals(material.color.getHex(), 0xffffff, 'snow white');
+    // Flat shading is kept so the material compiles to the same shader program as
+    // before: colour and emissive are uniforms, a smooth variant is one more program.
+    assert(material.flatShading === true, 'flat shaded: no extra shader program for the boulders');
+    assert(material.emissive.b > material.emissive.r, 'shadowed sides stay cool blue, not grey');
+    const sphere = avalanche.mesh.geometry.boundingSphere;
+    assert(sphere && sphere.radius >= max - 1e-6, 'the bounding sphere was recomputed after shaping');
+    // Deterministic: a second clump is byte-identical (no random draws in the shape).
+    const again = new THREE.IcosahedronGeometry(1, 1);
+    shapeSnowClump(again);
+    const other = again.getAttribute('position');
+    for (let i = 0; i < position.count; i++) {
+      assertEquals(other.getX(i), position.getX(i), 'shape is deterministic');
+    }
+    again.dispose();
+    avalanche.dispose();
+  });
+
+  // Test 16: the powder never hides the rider. Puffs fade near the lens and in the
+  // corridor between camera and rider; the slide beyond the rider keeps its full body.
+  runTest('Powder sight fade: clear at the lens and along the camera-to-rider line', () => {
+    const cam = [0, 20, 20], rider = [0, 4, 0];
+    const fade = (x, y, z, size = 4) => powderSightFade(x, y, z, size, cam[0], cam[1], cam[2], rider[0], rider[1], rider[2]);
+    assertEquals(fade(cam[0], cam[1], cam[2] - 1), 0, 'a puff on the lens is gone (no white-out)');
+    assert(fade(0, 20, 20 - (POWDER_LENS_NEAR + 2 + 0.5 * (POWDER_LENS_FAR - POWDER_LENS_NEAR))) > 0,
+      'and it comes back with distance');
+    assertEquals(fade(40, 4, -30), 1, 'a puff well off the sightline, far from the lens, is untouched');
+    assertEquals(fade(0, 4, -25), 1, 'the slide BEYOND the rider keeps its full body');
+    const onLine = fade(0, 9, 6.25);
+    assert(onLine <= POWDER_SIGHT_MIN + 0.02 && onLine >= 0, 'a puff between camera and rider is thinned to a wisp');
+    const beside = fade(9, 9, 6.25);
+    assert(beside > onLine + 0.3, 'beside the corridor the cloud keeps most of its body');
+    // Monotonic across the corridor: further off the sightline is never thinner.
+    let last = -1;
+    for (let x = 0; x <= 12; x += 0.5) {
+      const v = fade(x, 9, 6.25);
+      assert(v >= last - 1e-9 && v >= 0 && v <= 1, 'fade grows with distance off the sightline');
+      last = v;
+    }
+    // Camera on top of the rider (degenerate axis): only the lens rule applies.
+    assertEquals(powderSightFade(30, 0, 0, 2, 0, 0, 0, 0, 0, 0), 1, 'no sightline: the lens rule alone');
+    assert(Number.isFinite(powderSightFade(0, 0, 0, 0, 0, 0, 0, 1, 1, 1)), 'finite at the camera');
+  });
+
+  // Test 17: front puffs are born at the leading edge, in the rider's lane.
+  runTest('Leading boulder: the most downhill of three, biased to the rider lane', () => {
+    //                x   y   z
+    const positions = [0, 0, -10, /* 0 */ 5, 0, -30, /* 1 */ -4, 0, -20, /* 2 */ 80, 0, -34 /* 3 */];
+    assertEquals(leadingBoulder(positions, 0, 1, 2), 1, 'the most downhill (lowest z) wins');
+    assertEquals(leadingBoulder(positions, 2, 2, 2), 2, 'one candidate is itself');
+    assertEquals(leadingBoulder(positions, 0, 1, 3), 3, 'with no lane, the far-flank leader wins');
+    assertEquals(leadingBoulder(positions, 0, 1, 3, 0), 1, 'in the rider lane it loses to the leader near him');
+    assertEquals(leadingBoulder(positions, 0, 1, 3, 80), 3, 'unless the rider is over there');
+    assertEquals(leadingBoulder(positions, 0, 1, 3, NaN), 3, 'a NaN lane is no lane');
+    assert(POWDER_LANE_HALF_WIDTH > 0);
+  });
+
+  // Test 18: the cosmetic front queries the tree-shed layer reads.
+  runTest('Slide front queries: getFrontZ / reaches are cosmetic reads of the boulders', () => {
+    const avalanche = makeSystem(12);
+    avalanche.setTerrainFunction(() => 0);
+    assertEquals(avalanche.getFrontZ(), Infinity, 'no slide: no front');
+    assertEquals(avalanche.reaches(0, 0, 1000), false, 'no slide: nothing is reached');
+    avalanche.trigger({ x: 0, y: 0, z: -50 });
+    const before = Array.from(avalanche.positions);
+    avalanche.updateCosmetics(1 / 60);
+    let lead = Infinity;
+    for (let i = 0; i < avalanche.count; i++) lead = Math.min(lead, avalanche.positions[i * 3 + 2]);
+    assertEquals(avalanche.getFrontZ(), lead, 'the front is the most downhill boulder');
+    assert(avalanche.reaches(avalanche.positions[0], avalanche.positions[2], 0.5), 'a boulder reaches its own spot');
+    assertEquals(avalanche.reaches(avalanche.positions[0] + 500, avalanche.positions[2], 5), false, 'not half a kilometre away');
+    // Cosmetics with a viewer and subject never move a boulder.
+    avalanche.updateCosmetics(1 / 60, { x: 0, y: 20, z: -30 }, { x: 0, y: 0, z: -50 });
+    assert(before.every((v, i) => v === avalanche.positions[i]), 'updateCosmetics leaves boulder positions untouched');
+    avalanche.updatePhysics(1 / 60);
+    avalanche.updateCosmetics(1 / 60);
+    let next = Infinity;
+    for (let i = 0; i < avalanche.count; i++) next = Math.min(next, avalanche.positions[i * 3 + 2]);
+    assertEquals(avalanche.getFrontZ(), next, 'and tracks the slide as physics advances it');
+    avalanche.reset();
+    assertEquals(avalanche.getFrontZ(), Infinity, 'reset clears the front');
+    assertEquals(avalanche.reaches(0, -50, 1000), false);
+    avalanche.dispose();
+  });
+
+  // Test 19: the live powder under a (stubbed) DOM. The rider stays visible from the
+  // camera, the cloud beyond him keeps its body, and the pool size (the batch budget)
+  // is unchanged.
+  await (async () => {
+    const { JSDOM } = require('jsdom');
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    const g = /** @type {any} */ (globalThis);
+    const hadWindow = 'window' in g, hadDocument = 'document' in g;
+    g.window = dom.window;
+    g.document = dom.window.document;
+    const origCreate = dom.window.document.createElement.bind(dom.window.document);
+    dom.window.document.createElement = function (tag) {
+      const el = origCreate(tag);
+      if (tag === 'canvas') {
+        el.getContext = () => ({
+          fillStyle: '', createRadialGradient: () => ({ addColorStop() {} }),
+          createLinearGradient: () => ({ addColorStop() {} }), fillRect() {},
+        });
+      }
+      return el;
+    };
+    const { setRunSeed, resetRunStreams } = await import('../src/run-context.ts');
+    runTest('Live powder: the rider stays in view and the pool budget is unchanged', () => {
+      setRunSeed(null);
+      resetRunStreams();
+      const realRandom = Math.random;
+      const avalanche = makeSystem(60);
+      avalanche.setTerrainFunction(() => 0);
+      assertEquals(avalanche.powder.length, 260, 'the powder pool (billboard budget) is still 260 sprites');
+      let seed = 7;
+      Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+      avalanche.trigger({ x: 0, y: 0, z: -50 });
+      Math.random = () => { throw new Error('powder drew from global Math.random'); };
+      // The camera sits uphill of the rider, INSIDE the slide: the old white-out.
+      const rider = { x: 0, y: 0, z: -50 };
+      const viewer = { x: 0, y: 12, z: -24 };
+      try {
+        for (let f = 0; f < 90; f++) {
+          avalanche.updatePhysics(1 / 60);
+          avalanche.updateCosmetics(1 / 60, viewer, rider);
+        }
+      } finally {
+        Math.random = realRandom;
+      }
+      const live = avalanche.powder.filter(p => p.userData.active);
+      assert(live.length > 100, `a live slide fills the cloud (${live.length} puffs)`);
+      let nearLens = 0, corridor = 0, corridorSolid = 0, bodySolid = 0;
+      for (const p of live) {
+        const d = Math.hypot(p.position.x - viewer.x, p.position.y - viewer.y, p.position.z - viewer.z);
+        const half = p.scale.x * 0.5;
+        if (d - half < POWDER_LENS_NEAR) {
+          nearLens++;
+          assertEquals(p.material.opacity, 0, 'a puff on the lens is fully faded');
+        }
+        // In the corridor: between camera and rider, within 1 m of the sightline.
+        const ax = rider.x - viewer.x, ay = rider.y + 4 - viewer.y, az = rider.z - viewer.z;
+        const t = ((p.position.x - viewer.x) * ax + (p.position.y - viewer.y) * ay + (p.position.z - viewer.z) * az) / (ax * ax + ay * ay + az * az);
+        const off = Math.hypot(p.position.x - viewer.x - ax * t, p.position.y - viewer.y - ay * t, p.position.z - viewer.z - az * t);
+        if (t > 0.05 && t < 0.95 && off < 1) {
+          corridor++;
+          if (p.material.opacity > 0.2) corridorSolid++;
+        } else if (p.material.opacity > 0.3) {
+          bodySolid++;
+        }
+        assert(p.material.opacity >= 0 && p.material.opacity <= 1, 'opacity stays in range');
+        assert(p.material.color.r <= 1 && p.material.color.r >= 0.79 && p.material.color.b >= 0.96, 'tint runs cool to white');
+        assert(p.visible === true, 'a faded puff is still counted live (the batch skips it by opacity)');
+      }
+      assert(nearLens > 0 && corridor > 0, 'the scenario puts puffs on the lens and in the corridor');
+      assertEquals(corridorSolid, 0, `nothing solid between camera and rider (${corridor} puffs in the corridor)`);
+      assert(bodySolid > 20, `the rest of the slide keeps its body (${bodySolid} solid puffs)`);
+      // Without a viewer (harness entry point update(dt)) nothing is faded by sight.
+      const plain = makeSystem(60);
+      plain.setTerrainFunction(() => 0);
+      seed = 7;
+      Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+      plain.trigger({ x: 0, y: 0, z: -50 });
+      Math.random = realRandom;
+      for (let f = 0; f < 90; f++) plain.update(1 / 60);
+      assert(plain.powder.filter(p => p.userData.active && p.material.opacity > 0.3).length > bodySolid,
+        'with no viewer the cloud is denser (no sight fade applied)');
+      // A reset hides every puff.
+      avalanche.reset();
+      assert(avalanche.powder.every(p => !p.visible && p.material.opacity === 0), 'reset clears the cloud');
+      console.log(`   live ${live.length}, on the lens ${nearLens}, in the corridor ${corridor}, solid elsewhere ${bodySolid}`);
+      avalanche.dispose();
+      plain.dispose();
+    });
+    if (!hadWindow) delete g.window;
+    if (!hadDocument) delete g.document;
+  })();
 
   // Print test summary
   console.log(`\n==================================`);
