@@ -59,7 +59,10 @@ const assert = require('node:assert/strict');
     for (const quality of ['clean', 'ok', 'clean', 'clean']) store.noteGradedLanding(quality);
     const expertCrash = { counts: true, finished: false, difficulty: 'expert', dailyStreakDays: 0 };
     assert.deepEqual(store.settleRun(expertCrash), [], 'two in a row is not three');
+    // The step that ends a run shows its result before the loop reports that
+    // step's landing, so the landing arrives after the run was settled.
     store.noteGradedLanding('clean');
+    assert.deepEqual(read(env).owned, ['hat:bobble', 'eyewear:goggles'], 'a landing on the run\'s last step is stored');
     assert.deepEqual(store.settleRun(expertCrash), ['eyewear:goggles'], 'three clean in a row, even in a crashed run');
     store.beginRunTally();
     const blueFinish = { counts: true, finished: true, difficulty: 'blue', dailyStreakDays: 0 };
@@ -82,8 +85,11 @@ const assert = require('node:assert/strict');
     assert.equal(store.readWardrobe().owned.length, 4, 'pieces this page knows about are kept');
     env.teardown();
 
-    // Corrupt or foreign values fall back to the starting outfit, then heal.
-    for (const corrupt of ['{{{', '[]', '{"owned":["hat:crown"],"worn":{"hat":"bobble","scarf":"plaid"}}']) {
+    // Corrupt or foreign values fall back to the starting outfit, then heal. A
+    // piece this build does not have may be a newer build's: it is never owned
+    // here, and a write hands it back.
+    const later = '{"owned":["hat:crown"],"worn":{"hat":"bobble","scarf":"plaid"}}';
+    for (const corrupt of ['{{{', '[]', later]) {
       env = setupDom();
       setNavigator(player);
       env.localStorage.setItem(KEY, corrupt);
@@ -92,7 +98,9 @@ const assert = require('node:assert/strict');
       assert.deepEqual(store.wornOutfit(), DEFAULT_OUTFIT);
       store.beginRunTally();
       assert.deepEqual(store.settleRun(bunnyFinish), ['hat:bobble']);
-      assert.deepEqual(read(env), { v: 1, owned: ['hat:bobble'], worn: DEFAULT_OUTFIT });
+      assert.deepEqual(read(env), { v: 1, owned: corrupt === later ? ['hat:bobble', 'hat:crown'] : ['hat:bobble'],
+        worn: DEFAULT_OUTFIT });
+      assert.deepEqual(store.readWardrobe().owned, ['hat:bobble'], 'only pieces this build has are owned');
       env.teardown();
     }
 
@@ -113,12 +121,21 @@ const assert = require('node:assert/strict');
     env = setupDom();
     setNavigator(player);
     env.localStorage.setItem(KEY, JSON.stringify({ v: 1, owned: ['hat:bobble'], worn: DEFAULT_OUTFIT }));
-    const full = { getItem: env.localStorage.getItem, setItem() { throw new Error('quota'); }, removeItem() {} };
+    let room = false;
+    const full = {
+      getItem: env.localStorage.getItem,
+      setItem(key, value) { if (!room) throw new Error('quota'); env.localStorage.setItem(key, value); },
+      removeItem() {},
+    };
     /** @type {any} */ (globalThis).localStorage = full;
     store = await load();
     assert.equal(store.chooseItem('hat', 'bobble'), true);
     assert.equal(store.wornOutfit().hat, 'bobble');
     assert.equal(read(env).worn.hat, 'classic', 'storage kept the old value');
+    // Once there is room again, the next read stores what the page was holding.
+    room = true;
+    assert.equal(store.wornOutfit().hat, 'bobble');
+    assert.equal(read(env).worn.hat, 'bobble', 'the failed write is tried again');
     env.teardown();
 
     // Automation wears the starting outfit, earns nothing and stores nothing.

@@ -161,8 +161,13 @@ const { join } = require('node:path');
     // The Daily Mountain is a practice-stamped world, and it counts. A run that
     // earns two pieces offers both with one button.
     const now = new Date();
-    const daily = buildDailyChallengeUrl(createDailyChallenge(utcDayString(now), 'blue'), 'https://snowglider.ai/');
-    assert.equal(configureDailySession(new URL(daily).search, now).kind, 'daily');
+    const playDaily = (daysAgo, tier) => {
+      const challenge = createDailyChallenge(utcDayString(now.getTime() - daysAgo * 86_400_000), tier);
+      const url = buildDailyChallengeUrl(challenge, 'https://snowglider.ai/');
+      assert.equal(configureDailySession(new URL(url).search, now).kind, 'daily');
+      setWorldContext(challenge.seed, true);
+    };
+    playDaily(0, 'blue');
     env.localStorage.setItem('snowgliderDailyStreak', JSON.stringify({ day: today, days: 7 }));
     store.beginRunTally();
     store.noteAvalancheReleased();
@@ -173,6 +178,17 @@ const { join } = require('node:path');
     both.click();
     assert.deepEqual(store.wornOutfit(), { hat: 'bobble', band: 'gold', eyewear: 'none', scarf: 'striped' });
     assert.equal(both.textContent, 'Wearing them');
+
+    // An older Daily Mountain date is a world the player picked, like a practice
+    // seed, so it earns nothing. Yesterday's counts: a run can cross midnight UTC.
+    const expertCrash = { finished: false, validFinish: false, tier: 'expert' };
+    store.beginRunTally();
+    for (let landing = 0; landing < 3; landing++) store.noteGradedLanding('clean');
+    playDaily(2, 'expert');
+    assert.equal(ui.buildOutfitNotice(expertCrash), null, 'a Daily Mountain from two days ago does not count');
+    assert.equal(store.readWardrobe().owned.includes('eyewear:goggles'), false);
+    playDaily(1, 'expert');
+    assert.equal(ui.buildOutfitNotice(expertCrash)?.querySelector('p')?.textContent, 'New: Goggles');
     clearDailySession();
     setWorldContext(CANONICAL_WORLD_SEED, false);
     picker.dispose();

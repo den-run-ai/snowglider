@@ -65,6 +65,18 @@ const { join } = require('node:path');
   })), { owned: ['band:gold'], worn: { hat: 'classic', band: 'gold', eyewear: 'none', scarf: 'classic' } });
   assert.deepEqual(w.parseWardrobe('{"owned":["hat:bobble"]}'), { owned: ['hat:bobble'], worn: w.DEFAULT_OUTFIT });
   assert.deepEqual(w.parseWardrobe('{"worn":{"hat":"bobble"}}'), empty);
+  // Pieces a newer build stored are handed back on the next write, never owned here.
+  const newer = JSON.stringify({ v: 2, owned: ['hat:bobble', 'hat:crown', 'boots:red', 'hat:crown', 'hat:classic',
+    42, 'Hat:Crown', 'hat:', `hat:${'x'.repeat(25)}`, 'no colon'], worn: { hat: 'crown' } });
+  assert.deepEqual(w.unknownOwned(newer), ['hat:crown', 'boots:red']);
+  assert.deepEqual(w.parseWardrobe(newer), { owned: ['hat:bobble'], worn: w.DEFAULT_OUTFIT });
+  assert.deepEqual(JSON.parse(w.serializeWardrobe(w.parseWardrobe(newer), w.unknownOwned(newer))).owned,
+    ['hat:bobble', 'hat:crown', 'boots:red']);
+  for (const corrupt of [null, undefined, '', 'not json', '[]', '7', 'null', '{"owned":7}']) {
+    assert.deepEqual(w.unknownOwned(corrupt), [], `${String(corrupt)} lists nothing to keep`);
+  }
+  const flood = JSON.stringify({ owned: Array.from({ length: 80 }, (_, i) => `hat:later-${i}`) });
+  assert.equal(w.unknownOwned(flood).length, 32, 'stored text cannot grow the record without bound');
   // Another tab's pieces fold in without changing this tab's choice.
   const merged = w.mergeOwned(wearing, { owned: ['band:gold', 'hat:bobble'], worn: w.DEFAULT_OUTFIT });
   assert.deepEqual(merged, { owned: ['hat:bobble', 'band:gold'], worn: wearing.worn });

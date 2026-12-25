@@ -142,9 +142,36 @@ export function parseWardrobe(raw: string | null | undefined): WardrobeState {
   return next;
 }
 
-/** The text a device stores. parseWardrobe reads it back unchanged. */
-export function serializeWardrobe(state: WardrobeState): string {
-  return JSON.stringify({ v: 1, owned: [...state.owned], worn: { ...state.worn } });
+const UNKNOWN_KEY = /^[a-z]{1,16}:[a-z0-9-]{1,24}$/;
+const UNKNOWN_KEPT = 32;
+
+/**
+ * Pieces a stored record lists that this build does not have. A newer build on
+ * the same device may have earned them, so a write from this one hands them
+ * back untouched (serializeWardrobe) and an older tab cannot erase them. They
+ * are never owned or worn here. Bounded, so stored text cannot grow the record.
+ */
+export function unknownOwned(raw: string | null | undefined): string[] {
+  if (typeof raw !== 'string') return [];
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { return []; }
+  const list = value && typeof value === 'object' ? (value as { owned?: unknown }).owned : null;
+  if (!Array.isArray(list)) return [];
+  const kept: string[] = [];
+  for (const key of list) {
+    if (kept.length >= UNKNOWN_KEPT) break;
+    if (typeof key !== 'string' || !UNKNOWN_KEY.test(key) || itemForKey(key) || kept.includes(key)) continue;
+    kept.push(key);
+  }
+  return kept;
+}
+
+/**
+ * The text a device stores. parseWardrobe reads it back unchanged. `keep` is
+ * what unknownOwned found in the record being replaced.
+ */
+export function serializeWardrobe(state: WardrobeState, keep: readonly string[] = []): string {
+  return JSON.stringify({ v: 1, owned: [...state.owned, ...keep], worn: { ...state.worn } });
 }
 
 /** Put a piece on. A piece that is unknown or not owned changes nothing. */

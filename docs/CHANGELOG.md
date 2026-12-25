@@ -23,13 +23,18 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
     seven days.
 - An **Outfit** disclosure on the start screen lists every piece by slot. Owned
   pieces can be worn. Locked pieces say how to earn them, and the scarf shows
-  the streak day. It sits below the play controls and the help row.
+  the streak day. On phones it sits below the play controls and the help row.
+  On the two-column desktop layout it sits in the left column, and opening it
+  takes the artwork's place so Start Game stays on screen.
 - A run that earns a piece adds one line to the result ("New: Bobble hat") with a
   **Wear it** button for the next run. He wears the outfit in the run, in the
   crash break-apart, in the downloaded run image and in the crash clip.
-- The regular mountain, the Daily Mountain and a friend's link count. A `?seed=`
-  practice world does not. Pieces are kept on the device under
-  `snowgliderWardrobe`, with no account or Firestore involved.
+- The regular mountain, today's or yesterday's Daily Mountain and a friend's
+  link count. A `?seed=` practice world and an older Daily Mountain date do not,
+  because the player picks the world. Pieces are kept on the device under
+  `snowgliderWardrobe`, with no account or Firestore involved. A write that
+  fails is tried again on the next read, and pieces a newer build stored are
+  left in place.
 - Automation wears the starting outfit and earns nothing unless a test sets
   `window.testHooks.wardrobeEnabled`.
 

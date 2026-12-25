@@ -149,14 +149,18 @@ export interface EndedRun {
  * Returns null when nothing is new, and never throws: an outfit must not be
  * able to block a result.
  *
- * Which runs count: the regular mountain, the Daily Mountain and a friend's
- * link all do. A ?seed= practice world does not, because its obstacles can be
- * chosen. Automation never counts (src/wardrobe-store.ts).
+ * Which runs count: the regular mountain, today's or yesterday's Daily
+ * Mountain and a friend's link all do. A ?seed= practice world does not,
+ * because its obstacles can be chosen; an older Daily Mountain date is the
+ * same choice across hundreds of fixed worlds, so it does not either.
+ * Yesterday's is allowed for a run that crosses midnight UTC. Automation never
+ * counts (src/wardrobe-store.ts).
  */
 export function buildOutfitNotice(run: EndedRun): HTMLElement | null {
   try {
+    const daily = getDailyChallenge();
     const earned = settleRun({
-      counts: !getRunStamp().practice || getDailyChallenge() !== null,
+      counts: !getRunStamp().practice || (daily !== null && daily.day >= today() - 1),
       finished: run.finished && run.validFinish,
       difficulty: run.tier,
       dailyStreakDays: currentDailyStreak(today()),
