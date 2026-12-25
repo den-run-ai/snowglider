@@ -665,6 +665,169 @@ body.result-active :is(#hudLeft, #hudRight, #courseHud, #resetBtn, #cameraToggle
   .crash-result #finishDifficultyPicker { grid-column: 1 / -1; }
 }
 
+/* Finish arrival. The scene stays clear while he stops and celebrates and
+   the time lands on the arch. The recap then arrives as a compact sheet:
+   along the bottom on a tall screen, docked right on a wide one, where the
+   arrival camera leaves room for it (ARRIVAL_WIDE_ASPECT and fitArrivalFrame
+   in game/arrival-timeline.ts). */
+#gameOverOverlay.arrival-result {
+  justify-content: flex-end;
+  background: linear-gradient(#09203700, #05152c3d);
+}
+#gameOverOverlay.showing-arrival { background: transparent; }
+#gameOverOverlay.showing-arrival :is(#gameOverContent, #gameOverActions) { display: none; }
+#skipArrival {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: 24px;
+  border: 1px solid #ffffff70;
+  background: #0b1c30cf;
+  color: white;
+  font: 600 15px Arial, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+/* The time board, hung on the banner over his head (placed by script). */
+#arrivalTime {
+  position: absolute;
+  z-index: -1; /* above the scene, under the recap */
+  left: 50%;
+  top: 14%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 0.5em 1.1em 0.42em;
+  border-radius: 0.9em;
+  border: 2px solid #ffffffd9;
+  background: #0b2238f0;
+  box-shadow: 0 5px 22px #04101f80;
+  font-size: clamp(11px, min(2.4vh, 3.4vw), 17px);
+  pointer-events: none;
+  white-space: nowrap;
+  animation: arrival-land 0.42s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+#arrivalTime.best { border-color: #ffd23d; }
+#arrivalTime[hidden], .options-open #arrivalTime { display: none; }
+#arrivalTime strong {
+  font: 800 3.7em/1 Arial, sans-serif;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+#arrivalTime span {
+  color: #ffd23d;
+  font: 800 1em/1.1 Arial, sans-serif;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  animation: arrival-best 0.4s 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+@keyframes arrival-land {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(1.9); }
+  60% { opacity: 1; transform: translate(-50%, -50%) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes arrival-best {
+  from { opacity: 0; transform: scale(0.4); }
+  to { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #arrivalTime, #arrivalTime span { animation: none; }
+}
+#gameOverOverlay.arrival-result :is(#gameOverContent, #gameOverActions) {
+  width: min(100%, 420px);
+  box-sizing: border-box;
+  background: #0e2135;
+  padding-inline: clamp(12px, 4vw, 20px);
+}
+.arrival-result #gameOverContent {
+  border-radius: 22px 22px 0 0;
+  padding-top: 16px;
+  box-shadow: 0 -5px 36px #06132033;
+}
+/* The finish panel sets its own card inline. Here it is the sheet's headline. */
+.arrival-result #gameOverContent #courseResult {
+  width: 100% !important;
+  margin: 0 0 6px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+/* The result leads the compact sheet. Saving it comes next. */
+.arrival-result:not(.options-open) #gameOverContent { display: flex; flex-direction: column; }
+.arrival-result:not(.options-open) #gameOverContent #saveScoreActions { order: 1; }
+.arrival-result #gameOverContent #saveScoreActions { margin-block: 6px 2px; }
+/* Everything else is one tap away under "Splits & more". */
+#gameOverOverlay.arrival-result:not(.options-open) :is(#gameOverMessage, #gameOverDetail,
+    #bestTimeDisplay, #dailyReturn, #dailyRunResult, #leaderboard, #authContainer, #leaveDailyRun,
+    #resultSplitTable, #resultSplitTable ~ *) {
+  display: none !important;
+}
+.arrival-result.options-open :is(#gameOverMessage, #gameOverDetail) { display: none; }
+.arrival-result #gameOverActions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  padding-block: 12px 18px;
+  border: 0;
+  border-radius: 0 0 22px 22px;
+  gap: 12px 10px;
+}
+.arrival-result .difficulty-heading { display: none; }
+.arrival-result #finishDifficultyPicker {
+  grid-column: 1 / -1;
+  padding: 3px;
+  box-sizing: border-box;
+  background: #091827;
+  border-radius: 12px;
+  gap: 2px;
+}
+.arrival-result #finishDifficultyPicker .difficulty-option {
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+}
+.arrival-result #finishDifficultyPicker .difficulty-option.selected {
+  background: #233e56;
+  border-color: #8eb2cc;
+}
+.arrival-result #finishDifficultyPicker .difficulty-name { color: #c3d1e1; }
+.arrival-result #finishDifficultyPicker .selected .difficulty-name { color: white; }
+.arrival-result #leaveDailyRun { grid-column: 1 / -1; color: #cfe6ff; text-align: center; }
+.arrival-result #gameOverActions #restartButton {
+  min-height: 50px;
+  min-width: 0;
+  width: auto;
+  padding: 0 15px;
+  border-radius: 12px;
+  font: 700 17px Arial, sans-serif;
+  letter-spacing: 0.04em;
+  color: #052538;
+  background: #81eed0;
+}
+.arrival-result #gameOverActions #restartButton:hover { background: #a2f9e0; }
+@media (max-width: 365px) {
+  .arrival-result #finishDifficultyPicker .difficulty-name { font-size: 11px; }
+}
+@media (min-aspect-ratio: 5/4) {
+  #gameOverOverlay.arrival-result {
+    align-items: flex-end;
+    padding-right: max(20px, env(safe-area-inset-right));
+    padding-bottom: max(20px, env(safe-area-inset-bottom));
+  }
+  #gameOverOverlay.arrival-result :is(#gameOverContent, #gameOverActions) { width: min(44%, 400px); }
+}
+@media (min-aspect-ratio: 5/4) and (max-height: 430px) {
+  #gameOverOverlay.arrival-result { padding-block: 8px; }
+  .arrival-result #gameOverContent { padding-top: 10px; }
+  .arrival-result #gameOverActions { padding-block: 8px 10px; gap: 8px; }
+  .arrival-result #gameOverActions #restartButton, .arrival-result #moreRunOptions { min-height: 44px; font-size: 14px; }
+}
+
 #startMenu {
   display: flex;
   flex-direction: column;

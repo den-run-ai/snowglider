@@ -33,6 +33,7 @@ import { createDailyReturn } from './daily-return.js';
 import { buildResultShareData } from '../share.js';
 import { buildShareControls } from './share-menu.js';
 import { showCrashPreview } from './crash-preview.js';
+import { showArrivalPreview, type ArrivalEffect } from './arrival-preview.js';
 import type { CrashClip } from './crash-clip.js';
 import { buildDailyResultSummary, formatFriendComparison, regularMountainUrl } from './daily-mountain.js';
 
@@ -119,6 +120,10 @@ interface CrashEffect {
   getCapture?: typeof CourseModule.getCaptureContext;
 }
 
+interface FinishEffect extends ArrivalEffect {
+  getCapture?: typeof CourseModule.getCaptureContext;
+}
+
 // Overlay DOM the result screen writes into. Owned by the coordinator for now.
 export interface ResultOverlayDeps {
   state: ResultOverlayState;
@@ -131,6 +136,10 @@ export interface ResultOverlayDeps {
   // renderer are in scope. Kept as an injected hook so this UI module stays free of
   // three.js. Only a real, full-motion effect requests time before the recap.
   onCrash?: (reason: string, shareUrl: string) => CrashEffect | void;
+  // Optional finish-only counterpart: the arrival (hockey stop, camera on his face,
+  // time at the arch) played before a compact recap. Called after the time, the
+  // records and the save have been decided, so it cannot change any of them.
+  onFinish?: (result: { time: number; best: boolean }) => FinishEffect | void;
   /** Cancel pending run-only UI work before opening the result dialog. */
   onEndRun?: () => void;
   // The run's difficulty tier, so the score/best-time/leaderboard go to that tier.
@@ -243,6 +252,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       ...(stamp.practice && !daily && stamp.seed !== null ? { practiceSeed: stamp.seed } : {}),
     } : null;
     let effect: CrashEffect | undefined;
+    let arrival: FinishEffect | undefined;
+    let arrivalBest = false;
     if (onCrash && crash) {
       try {
         effect = onCrash(reason, buildResultShareData(0, false, undefined, crash).url) || undefined;
@@ -342,6 +353,15 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         // (#400; Codex review PR #407). Practice runs never reach here
         // (isNewBestTime is force-false above).
         persistLocalBest(tier, currentTime);
+      }
+
+      // Start the arrival now that the outcome above is settled and the save is
+      // under way. A daily finish is a best when its daily record was just saved.
+      if (deps.onFinish) {
+        arrivalBest = daily ? dailyResult?.status === 'saved' : isNewBestTime;
+        try {
+          arrival = deps.onFinish({ time: currentTime, best: arrivalBest }) || undefined;
+        } catch (e) { console.warn("Finish arrival failed:", (e as Error).message); }
       }
 
       // Show appropriate message based on time
@@ -533,7 +553,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
           // A timing-compromised run may not commit ghost/splits either — its
           // slow-motion trajectory is as non-comparable as its time (#403 review).
           const panel = CourseModule.onFinish(finishTime, previousBest,
-            state.timingCompromised !== true, dailyResult ?? undefined);
+            state.timingCompromised !== true, dailyResult ?? undefined, arrival?.getCapture);
           if (panel) {
             // Keep save/sign-in immediately below the finish time on short
             // screens; the detailed splits and sharing follow, then the board.
@@ -569,7 +589,10 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       }
     }
     const preview = effect?.preview
-      ? showCrashPreview(gameOverOverlay, restartButton, effect.preview, recordReveal) : null;
+      ? showCrashPreview(gameOverOverlay, restartButton, effect.preview, recordReveal)
+      : arrival ? showArrivalPreview(gameOverOverlay, restartButton, arrival,
+        { time: `${finishTime.toFixed(2)}s`, best: arrivalBest }, recordReveal)
+        : null;
     gameOverOverlay.style.display = 'flex';
     content.scrollTop = 0;
     gameOverOverlay.scrollTop = 0;

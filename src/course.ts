@@ -176,6 +176,8 @@ export const CourseModule = (function () {
   let createSnowman: CreateSnowmanFn | null = null;
   let renderer: THREE.WebGLRenderer | null = null;  // for share-image frame capture
   let camera: THREE.Camera | null = null;
+  // The finish panel's image source: the live camera unless the arrival supplies its own.
+  let finishCapture: () => CaptureContext | null = getCaptureContext;
   let getDifficulty: (() => Difficulty) | null = null;  // for the result-screen tier label
 
   let gateGroup: THREE.Group | null = null;        // container for all gate meshes
@@ -752,8 +754,11 @@ export const CourseModule = (function () {
 
   // Called from showGameOver() on a successful finish.
   // Returns a DOM node (the result panel) to insert into the game-over overlay.
-  function onFinish(totalTime: number, previousBest: number, recordEligible = true, dailyResult?: DailyBestResult): HTMLDivElement {
+  // `getCapture` lets the finish arrival supply the camera a result image uses.
+  function onFinish(totalTime: number, previousBest: number, recordEligible = true, dailyResult?: DailyBestResult,
+    getCapture?: () => CaptureContext | null): HTMLDivElement {
     hideHud();
+    finishCapture = getCapture ?? getCaptureContext;
 
     // A record-ineligible finish (timing-compromised, #403 review) saved nothing,
     // so it must not CLAIM a record either: no "First descent!"/"New record!"
@@ -992,7 +997,7 @@ export const CourseModule = (function () {
       ...(stamp.practice && !dailyForShare && stamp.seed !== null ? { practiceSeed: stamp.seed } : {}),
       ...(dailyForShare ? { dailyChallenge: dailyForShare } : {}),
       dailyEligible: dailyForShare !== null && compareBest,
-      getCapture: getCaptureContext,
+      getCapture: finishCapture,
     }));
 
     return panel;

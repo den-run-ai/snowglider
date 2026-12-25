@@ -190,6 +190,8 @@ declare global {
     diagnosticsEnabled?: boolean;
     sfxEnabled?: boolean;
     steerPromptEnabled?: boolean;
+    arrivalEnabled?: boolean;
+    isArrivalActive?(): boolean;
   }
 
   // Window members below are the remaining boot/auth/test seams. They are not

@@ -68,7 +68,7 @@ export default defineConfig({
       // this is where the touch-control and responsive HUD specs run.
       name: 'Mobile Safari',
       use: { ...devices['iPhone 13'] },
-      testMatch: /(mobile|panels|onboarding|auth-sharing|start-replay|leaderboard|daily-mountain|performance-capture)\.spec\.ts/,
+      testMatch: /(mobile|panels|onboarding|auth-sharing|start-replay|finish-arrival|leaderboard|daily-mountain|performance-capture)\.spec\.ts/,
     },
     {
       name: 'Mobile Safari landscape',
@@ -83,7 +83,7 @@ export default defineConfig({
     {
       name: 'Android Chrome landscape',
       use: { ...devices['Pixel 7 landscape'] },
-      testMatch: /(panels|onboarding|auth-sharing|start-replay|leaderboard|daily-mountain|performance-capture)\.spec\.ts/,
+      testMatch: /(panels|onboarding|auth-sharing|start-replay|finish-arrival|leaderboard|daily-mountain|performance-capture)\.spec\.ts/,
     },
   ],
   webServer: {

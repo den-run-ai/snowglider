@@ -643,6 +643,159 @@ async function main() {
     check('a failed animation still offers Restart', !document.getElementById('skipCrash') && document.activeElement === deps.restartButton);
   }
 
+  // --- Finish arrival: the scene plays before a compact recap, the save has
+  // already started, and closing the dialog cancels every way to reveal it. ---
+  {
+    analyticsEvents = [];
+    window.firebaseModules = { logEvent: (name, params) => analyticsEvents.push([name, params]) };
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    /** @type {string[]} */
+    const order = [];
+    window.AuthModule = { recordScore: () => { order.push('save'); return undefined; }, getCurrentUser: () => null };
+    const deps = makeDeps({ bestTime: 30, simElapsed: 21.5 });
+    let reveal = () => {}, land = () => {}, disposed = 0;
+    /** @type {any} */
+    let asked = null;
+    /** @type {any} */
+    let seen = null;
+    const preview = new Promise(/** @param {(value: void) => void} resolve */ resolve => { reveal = () => resolve(undefined); });
+    const landed = new Promise(/** @param {(value: void) => void} resolve */ resolve => { land = () => resolve(undefined); });
+    const show = createShowGameOver(/** @type {any} */ ({ ...deps, onFinish: (/** @type {any} */ result) => {
+      order.push('arrival');
+      asked = result;
+      seen = { active: deps.state.gameActive, best: deps.state.bestTime };
+      return { preview, landed, anchor: () => ({ x: 0.4, y: 0.1 }), dispose() { disposed++; } };
+    } }));
+    show(FINISH);
+    await settle();
+    const overlay = deps.gameOverOverlay;
+    const skip = document.getElementById('skipArrival');
+    const readout = document.getElementById('arrivalTime');
+    check('a finish asks for the arrival with the recorded time and that it is a best',
+      asked && asked.time === 21.5 && asked.best === true);
+    check('the run has ended and its save has started before the arrival is asked for',
+      order.join() === 'save,arrival' && seen.active === false && deps.state.bestTime === 21.5);
+    check('the arrival keeps the scene clear and gives Skip the focus',
+      overlay.classList.contains('showing-arrival') && overlay.classList.contains('arrival-result')
+      && !!skip && document.activeElement === skip && skip.getAttribute('aria-label') === 'Skip to the result');
+    check('the arrival is not a visible recap yet', !analyticsEvents.some(([n]) => n === 'result_shown'));
+    check('the finish itself was reported at the line, not after the animation',
+      analyticsEvents.some(([n, params]) => n === 'complete_run' && Math.abs(Number(params.finish_time ?? params.time ?? params.value ?? 21.5) - 21.5) < 1e-9));
+    check('the time board waits for its moment and is not announced twice',
+      !!readout && readout.hidden && readout.getAttribute('aria-hidden') === 'true');
+    land();
+    await settle();
+    check('the time lands with the recorded time and the best flag',
+      !readout.hidden && /21\.50s/.test(readout.textContent) && /New best/i.test(readout.textContent)
+      && readout.classList.contains('best'));
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', repeat: true, bubbles: true }));
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    overlay.click();
+    check('a held steering key, Tab, and a stray press or tap in the first half second do not skip',
+      overlay.classList.contains('showing-arrival'));
+    const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.dispatchEvent(escape);
+    check('Escape skips straight to the recap and moves focus to Restart',
+      !overlay.classList.contains('showing-arrival') && !document.getElementById('skipArrival')
+      && document.activeElement === deps.restartButton && escape.defaultPrevented);
+    check('the recap is recorded once, when it becomes visible',
+      analyticsEvents.filter(([n]) => n === 'result_shown').length === 1);
+    reveal();
+    await settle();
+    check('the animation ending later does not reveal or record again',
+      analyticsEvents.filter(([n]) => n === 'result_shown').length === 1 && document.activeElement === deps.restartButton);
+    const more = document.getElementById('moreRunOptions');
+    check('the compact recap folds the rest behind one control',
+      !!more && more.getAttribute('aria-expanded') === 'false' && !overlay.classList.contains('options-open')
+      && more.getAttribute('aria-controls') === 'gameOverContent');
+    more.click();
+    check('opening it shows everything and says how to get back',
+      overlay.classList.contains('options-open') && more.getAttribute('aria-expanded') === 'true' && /Back/.test(more.textContent));
+    more.click();
+    check('and it folds away again', !overlay.classList.contains('options-open') && more.getAttribute('aria-expanded') === 'false');
+    closeResultFocus(overlay, false);
+    check('closing the dialog stops the arrival and removes everything it added',
+      disposed === 1 && !document.getElementById('arrivalTime') && !document.getElementById('moreRunOptions')
+      && !overlay.classList.contains('arrival-result') && !overlay.classList.contains('options-open'));
+    more.click();
+    land();
+    await settle();
+    check('an old control cannot reopen the options on the next run', !overlay.classList.contains('options-open'));
+  }
+  {
+    // After the first half second any key, tap or click skips.
+    analyticsEvents = [];
+    const realNow = performance.now;
+    for (const how of ['key', 'tap', 'skip']) {
+      const deps = makeDeps({ bestTime: 10, simElapsed: 25 });
+      /** @type {any} */
+      let asked = null;
+      createShowGameOver(/** @type {any} */ ({ ...deps, onFinish: (/** @type {any} */ result) => {
+        asked = result;
+        return { preview: new Promise(() => {}) };
+      } }))(FINISH);
+      await settle();
+      const overlay = deps.gameOverOverlay;
+      if (how === 'key') {
+        check('a slower finish is not a best and shows no best flag',
+          asked.best === false && !/New best/i.test(document.getElementById('arrivalTime').textContent));
+      }
+      let consumed = true;
+      if (how === 'skip') {
+        document.getElementById('skipArrival').click(); // works at once, inside the guard
+      } else {
+        performance.now = () => realNow.call(performance) + 1000;
+        if (how === 'key') {
+          const press = new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+          document.dispatchEvent(press);
+          consumed = press.defaultPrevented;
+        } else {
+          overlay.click();
+        }
+        performance.now = realNow;
+      }
+      check(`${how === 'key' ? 'any key' : how === 'tap' ? 'a tap or click' : 'the Skip button'} skips to the recap with Restart focused`,
+        !overlay.classList.contains('showing-arrival') && document.activeElement === deps.restartButton && consumed);
+      closeResultFocus(overlay, false);
+    }
+    check('each skipped arrival recorded its recap once', analyticsEvents.filter(([n]) => n === 'result_shown').length === 3);
+  }
+  {
+    // Reduced motion: no preview to wait for. The compact recap is there at once.
+    analyticsEvents = [];
+    const deps = makeDeps({ bestTime: Infinity, simElapsed: 22 });
+    let disposed = 0;
+    createShowGameOver(/** @type {any} */ ({ ...deps, onFinish: () => ({ dispose() { disposed++; } }) }))(FINISH);
+    await settle();
+    const overlay = deps.gameOverOverlay;
+    check('without a preview the compact recap shows at once, with Restart focused and no Skip',
+      overlay.classList.contains('arrival-result') && !overlay.classList.contains('showing-arrival')
+      && !document.getElementById('skipArrival') && document.activeElement === deps.restartButton
+      && analyticsEvents.filter(([n]) => n === 'result_shown').length === 1);
+    check('and no time board ever appears', document.getElementById('arrivalTime').hidden);
+    closeResultFocus(overlay, false);
+    check('closing still stops the arrival', disposed === 1);
+
+    // A crash, an invalid time and a failing effect never start an arrival.
+    let calls = 0;
+    const crash = makeDeps({ bestTime: 30, simElapsed: 21 });
+    createShowGameOver(/** @type {any} */ ({ ...crash, onFinish: () => { calls++; } }))('BANG!!! You hit a tree!');
+    const invalid = makeDeps({ bestTime: 30, simElapsed: 0.4 });
+    createShowGameOver(/** @type {any} */ ({ ...invalid, onFinish: () => { calls++; } }))(FINISH);
+    check('a crash and an unrecordable finish time play no arrival',
+      calls === 0 && !invalid.gameOverOverlay.classList.contains('arrival-result'));
+    const broken = makeDeps({ bestTime: 30, simElapsed: 21 });
+    createShowGameOver(/** @type {any} */ ({ ...broken, onFinish: () => { throw new Error('arrival boom'); } }))(FINISH);
+    await settle();
+    check('an arrival that fails to start leaves the classic recap, with Restart focused',
+      broken.gameOverOverlay.style.display === 'flex' && !broken.gameOverOverlay.classList.contains('arrival-result')
+      && document.activeElement === broken.restartButton);
+    closeResultFocus(broken.gameOverOverlay, false);
+    Reflect.deleteProperty(document, 'hidden');
+  }
+
   // --- onCrash hook throwing is swallowed; getSignedInUser error path is swallowed ---
   {
     window.AuthModule = { getCurrentUser: () => { throw new Error('auth read boom'); } };

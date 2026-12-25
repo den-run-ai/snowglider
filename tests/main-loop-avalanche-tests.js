@@ -147,14 +147,17 @@ async function main() {
         // without a second frame ever running.
         shadow: { normalBias: 0 }
       },
-      snowman,
+      snowman: overrides.snowman ?? snowman,
       snowSplash: null,
       treePositions: [],
       rockPositions: [],
-      showGameOver: (reason) => { gameOverReasons.push(reason); },
+      showGameOver: (reason) => { gameOverReasons.push(reason); overrides.showGameOver?.(reason, state); },
     }));
 
-    return { loop, state, player, snowman, avalanche, gameOverReasons, getResetCalls: () => resetCalls };
+    return {
+      loop, state, player, snowman: overrides.snowman ?? snowman, avalanche, gameOverReasons,
+      getResetCalls: () => resetCalls,
+    };
   }
 
   console.log('--- Main-loop avalanche dodge integration (outcomes on the fixed grid) ---');
@@ -501,6 +504,114 @@ async function main() {
     h.state.gameActive = false;
     h.loop.animate(t0 + STEP_MS);
     check('no avalanche outcome resolves once the run is over', h.gameOverReasons.length === 0);
+  }
+
+  console.log('--- A finish ends the run on a fixed step; the arrival after it is render-only ---');
+  {
+    // The real loop crosses the line with the real snowman, then the finish
+    // arrival (src/game/finish-arrival.ts) plays on what the loop left behind.
+    const THREE = await import('three');
+    const { createSnowman } = await import('../src/snowman/model.ts');
+    const { createFinishArrival } = await import('../src/game/finish-arrival.ts');
+    const { ARRIVAL_END_AT } = await import('../src/game/arrival-timeline.ts');
+    const { FINISH_Z } = await import('../src/snowman/collision.ts');
+    /** @type {any} */ (globalThis).cancelAnimationFrame ??= () => {};
+    const scene = new THREE.Scene();
+    const canvasProto = /** @type {any} */ (env.window).HTMLCanvasElement.prototype;
+    const realGetContext = canvasProto.getContext;
+    canvasProto.getContext = () => null; // the model's optional canvas textures
+    const model = createSnowman(scene);
+    canvasProto.getContext = realGetContext;
+    /** Every transform under the rider, to compare one start pose with another. */
+    const transforms = () => {
+      /** @type {number[]} */
+      const out = [];
+      model.traverse((/** @type {any} */ node) => {
+        out.push(...node.position.toArray(), node.rotation.x, node.rotation.y, node.rotation.z, ...node.scale.toArray());
+      });
+      return out;
+    };
+    const view = new THREE.PerspectiveCamera(75, 16 / 9, 0.1, 2000);
+    let drawn = 0;
+    /** @type {any} */
+    let arrival = null;
+    let started = 0;
+    const h = makeLoop({
+      snowman: model,
+      state: { avalancheTriggered: false },
+      avalanche: { active: false },
+      showGameOver: (/** @type {string} */ _reason, /** @type {any} */ state) => {
+        // What the result overlay does: end the run, then ask for the arrival.
+        state.gameActive = false;
+        started++;
+        arrival.start({ best: true, reducedMotion: false });
+      },
+    });
+    arrival = createFinishArrival({
+      scene, camera: view, renderer: /** @type {any} */ ({ render() { drawn++; } }), snowman: model,
+      velocity: h.player.velocity, state: h.state, snowSplash: null, treePositions: [], rockPositions: [],
+      getTerrainHeight: Snow.getTerrainHeight, advanceWeather() {}, isHeadView: () => false, archX: () => 0,
+    });
+    const lifecycle = createLifecycle(/** @type {any} */ ({
+      state: h.state, player: h.player, snowman: model,
+      cameraManager: { initialize() {} },
+      gameOverOverlay: document.createElement('div'),
+      restartButton: document.createElement('button'),
+      startLoop: h.loop.startLoop,
+      // The coordinator's wiring: a new run stops the arrival before it resets the loop.
+      resetLoopState: () => { arrival.reset(); h.loop.resetLoopState(); },
+    }));
+    lifecycle.resetSnowman();
+    const startPose = transforms();
+    h.state.gameActive = true;
+    h.player.pos.x = 0;
+    h.player.pos.z = FINISH_Z + 1.2;
+    h.player.pos.y = Snow.getTerrainHeight(0, h.player.pos.z);
+    h.player.velocity.x = 0;
+    h.player.velocity.z = -6;
+    h.loop.startLoop();
+    const t0 = performance.now();
+    let frames = 0;
+    while (h.state.gameActive && frames < 120) h.loop.animate(t0 + ++frames * STEP_MS);
+    const steps = h.state.simElapsed * 60;
+    check('crossing the line ends the run once, on a whole fixed step',
+      h.gameOverReasons.length === 1 && /end of the slope/.test(h.gameOverReasons[0]) && started === 1
+      && h.player.pos.z < FINISH_Z && Math.abs(steps - Math.round(steps)) < 1e-6 && Math.round(steps) === frames);
+    check('the arrival starts from the pose that step left: the rider at his last physics position',
+      arrival.active && model.position.x === h.player.pos.x && model.position.z === h.player.pos.z);
+    const record = () => JSON.stringify([h.player.pos, h.player.velocity, h.state.simElapsed, h.state.startTime,
+      h.state.timingCompromised === true, h.gameOverReasons]);
+    const atLine = record();
+    // The stopped loop may still be handed frames. The arrival draws its own.
+    for (let i = 1; i <= 150; i++) {
+      h.loop.animate(t0 + (frames + i) * STEP_MS);
+      arrival.update(1 / 60);
+    }
+    check('through the stop he moves on screen while the run, its clock and its result stay as recorded',
+      record() === atLine && model.position.z < h.player.pos.z - 2.5 && drawn >= 150 && arrival.active);
+    // Restart in the middle of the celebration.
+    const before = drawn;
+    lifecycle.resetSnowman();
+    check('a restart mid-arrival stops it and puts the rider back on the start',
+      !arrival.active && model.position.x === h.player.pos.x && model.position.z === h.player.pos.z
+      && h.player.pos.z > FINISH_Z + 100);
+    const restarted = transforms();
+    const stale = startPose.findIndex((value, i) => Math.abs(value - restarted[i]) > 1e-9);
+    check('and every part he moved (skis, body, arms, hat, face) is back in its start pose',
+      restarted.length === startPose.length && stale === -1);
+    h.state.gameActive = true;
+    check('the stopped arrival never poses or draws over the new run',
+      arrival.update(1 / 60) === false && drawn === before && model.position.z === h.player.pos.z);
+    // A second finish plays again from a clean start, to its own end.
+    h.player.pos.z = FINISH_Z + 0.4;
+    h.player.pos.y = Snow.getTerrainHeight(0, h.player.pos.z);
+    h.player.velocity.z = -6;
+    h.loop.startLoop();
+    const t1 = performance.now();
+    for (let f = 1; h.state.gameActive && f < 120; f++) h.loop.animate(t1 + f * STEP_MS);
+    for (let i = 0; i < Math.ceil(ARRIVAL_END_AT * 60) + 2; i++) arrival.update(1 / 60);
+    check('the next finish plays its own arrival to the end', started === 2 && !arrival.active && h.gameOverReasons.length === 2);
+    arrival.reset();
   }
 
   console.log('--- Wind observers share the fresh field and current camera ---');
