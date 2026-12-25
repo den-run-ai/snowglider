@@ -268,6 +268,14 @@ body.game-active #localModeNotice { display: none; }
 #cameraControlsContent button[aria-pressed="true"] { background: #f6c35a; color: #1a2432; font-weight: 700; }
 #cameraControlsContent button:disabled, #cameraControls input:disabled { opacity: 0.45; cursor: default; }
 #cameraControls .cam-zoom-label { width: 48px; text-align: center; }
+/* Hold-to-look-back: a press-and-hold control, so no scroll, callout or selection. */
+#cameraLookBackBtn {
+  flex: 1;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
 #cameraControls input[type="range"] { flex: 1; min-width: 0; width: 100%; height: 44px; accent-color: #9ac9ff; }
 
 @media (max-width: 1000px) {

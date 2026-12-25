@@ -347,6 +347,110 @@ async function main() {
     }
   }
 
+  // The warning is one compact strip and nothing tints the screen: the red edge
+  // vignette is gone (over snow it read as a pink colour fault, and it sat above the
+  // HUD), so the module must not export or build one.
+  {
+    const effects = await import('../src/effects.ts');
+    check('warning strip: far copy', effects.avalancheWarningLabel(40, 15) === '⚠ AVALANCHE');
+    check('warning strip: close copy', effects.avalancheWarningLabel(14.9, 15) === '⚠ RIGHT BEHIND YOU');
+    check('warning strip: an unknown distance reads as far',
+      effects.avalancheWarningLabel(Infinity, 15) === '⚠ AVALANCHE'
+      && effects.avalancheWarningLabel(NaN, 15) === '⚠ AVALANCHE');
+    check('no screen tint helper is left behind', !('vignetteOpacityForDanger' in effects));
+  }
+
+  // The slab breaks. The fixed step owns
+  // the trigger; the render frame voices the crack once and offers the Auto camera
+  // one glance back — never under automation unless a test opts in, and the camera
+  // is told when the player is holding a manoeuvre.
+  {
+    const { Controls } = await import('../src/controls.ts');
+    const savedRelease = Sfx.avalancheRelease;
+    const savedTestMode = window.isTestMode;
+    const keys = Controls.getControls();
+    /** @param {boolean} optIn */
+    function releaseCase(optIn) {
+      let triggers = 0, cracks = 0, armed = 0;
+      /** @type {any[]} */
+      const contexts = [];
+      /** @type {any[]} */
+      const cosmetics = [];
+      const cameraPosition = { x: 3, y: 40, z: 9 };
+      window.testHooks.avalancheGlanceEnabled = optIn ? true : undefined;
+      Sfx.avalancheRelease = () => { cracks++; };
+      const h = makeLoop({
+        state: { avalancheTriggered: false, lastAvalancheZ: 200 },
+        avalanche: {
+          enabled: true, active: false, triggerDistance: 50,
+          trigger() { triggers++; this.active = true; },
+          updateCosmetics(_dt, viewer, subject) { cosmetics.push({ viewer, subject }); },
+          getFrontZ: () => Infinity, reaches: () => false,
+          getClosestDistance: () => 25,
+        },
+        camera: { position: cameraPosition, quaternion: new Quaternion(), fov: 75, updateProjectionMatrix() {} },
+        cameraManager: {
+          update(_p, _r, _v, _terrain, context) { contexts.push(context); },
+          handleResize() {},
+          armAvalancheGlance() { armed++; },
+        },
+      });
+      h.loop.startLoop();
+      const t0 = performance.now();
+      stepFrames(h, 3, t0);
+      return { h, t0, triggers, cracks, armed, contexts, cosmetics, cameraPosition,
+        counts: () => ({ triggers, cracks, armed }) };
+    }
+    try {
+      window.isTestMode = true;
+      const quiet = releaseCase(false);
+      check('the slab breaks once and is voiced once', quiet.counts().triggers === 1 && quiet.counts().cracks === 1);
+      check('under automation the camera is not asked to glance', quiet.counts().armed === 0);
+      check('powder cosmetics receive the camera seat and the rider',
+        quiet.cosmetics.length > 0 && quiet.cosmetics.every(c => c.viewer === quiet.cameraPosition && c.subject === quiet.h.snowman.position));
+      stepFrames(quiet.h, 20, quiet.t0 + 3 * STEP_MS);
+      check('later frames of the same slide do not crack again', quiet.counts().cracks === 1 && quiet.counts().triggers === 1);
+
+      const opted = releaseCase(true);
+      check('a test that opts in gets exactly one glance offer', opted.counts().armed === 1 && opted.counts().cracks === 1);
+      stepFrames(opted.h, 20, opted.t0 + 3 * STEP_MS);
+      check('the glance is offered on the release edge only', opted.counts().armed === 1);
+
+      window.isTestMode = false;
+      const player = releaseCase(false);
+      check('a real player (no automation) is offered the glance', player.counts().armed === 1);
+
+      // The camera learns about steering / brake / jump, but not a tuck.
+      const last = () => player.contexts.at(-1);
+      check('coasting reports no manoeuvre', last().steerInput === false);
+      let frame = 30;
+      const tick = () => { player.h.loop.animate(player.t0 + (++frame) * STEP_MS); };
+      keys.up = true; tick();
+      check('a tuck does not count as a manoeuvre', last().steerInput === false);
+      keys.up = false; keys.left = true; tick();
+      check('steering reaches the camera as a manoeuvre', last().steerInput === true);
+      keys.left = false; tick();
+      check('releasing the key clears it', last().steerInput === false);
+      keys.down = true; tick();
+      check('braking counts as a manoeuvre', last().steerInput === true);
+      keys.down = false; keys.jump = true; tick();
+      check('so does jump', last().steerInput === true);
+      keys.jump = false;
+      keys.right = true; tick();
+      player.h.loop.resetLoopState(false, player.t0 + (++frame) * STEP_MS);
+      keys.right = false; tick();
+      check('a run reset clears the held-manoeuvre flag', last().steerInput === false);
+
+    } catch (error) {
+      check('release edge cases ran without throwing: ' + (error instanceof Error ? error.message : error), false);
+    } finally {
+      Sfx.avalancheRelease = savedRelease;
+      window.isTestMode = savedTestMode;
+      delete window.testHooks.avalancheGlanceEnabled;
+      Controls.resetControls();
+    }
+  }
+
   // A landing on the first of several physics ticks must reach the same
   // render once. The timer, normal impact speed and sound gain have different
   // units. Repainting before the next tick must not re-trigger absorption.
