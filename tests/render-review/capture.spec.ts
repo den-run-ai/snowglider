@@ -91,6 +91,12 @@ test('capture the finish dialog and replay controls', async ({ page }, testInfo)
     w.showGameOver('You reached the end of the slope!');
   });
   await expect(page.locator('#gameOverOverlay')).toBeVisible();
+  // A revision with the finish arrival plays it before the recap. Its frames
+  // come from the stepped render clock, which this fixture does not advance, so
+  // go to the recap the way a player does. Waiting instead leaves the recap to
+  // the arrival's five-second wall-clock fallback, which races this timeout.
+  const skipArrival = page.locator('#skipArrival');
+  if (await skipArrival.count()) await skipArrival.click();
   await expect(page.locator('#courseResult')).toBeVisible();
   await page.screenshot({ path: path.join(output, `${testInfo.project.name}-finish-dialog.png`), animations: 'disabled' });
   expect(errors).toEqual([]);
