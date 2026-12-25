@@ -11,6 +11,22 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## Long descent preview — 2026-12-25
+
+- `?descent=long` opens an unranked preview of a longer mountain. The run
+  continues past today's finish arch through thinning forest, rolling meadows
+  with a frozen creek and a lane between cabins, and finishes on the frozen
+  lake: 340 m instead of 180 m. See [`LONG_DESCENT.md`](LONG_DESCENT.md).
+- The preview is off by default and appears in no menu. Without the flag the
+  height field, mesh, obstacles, boards and Daily Mountain are unchanged.
+- A preview run is a practice run: it stores no best, ghost, board entry,
+  distance mark or Daily result. Daily links, shared invitations and in-page
+  suites ignore the flag, and share links never carry it.
+- On the long course a slide starts only in the forest and ends in the
+  meadows, before the cabins.
+- `npm run test:floor -- --descent=long` reports finish times per level on the
+  long course. All four levels finish.
+
 ## First-run diagnostics and steering — 2026-12-21
 
 - A first desktop run shows the steering, speed and brake keys until the player
