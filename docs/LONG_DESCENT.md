@@ -293,7 +293,8 @@ lost on the added ground.
 
 - Not run on a physical phone. The counters above are a regression guard, not
   a frame-time measurement.
-- The browser spec runs on Chromium only.
+- The browser spec runs on desktop Chromium and WebKit, not on the phone
+  projects. Its rendering counters are Chromium only.
 - A no-input rider takes several minutes. The game expects the tuck key.
 - The preview keeps today's side boundary: |x| > 120 ends the run.
 - The scenery lodge near the east edge stands about 3 m into the apron's

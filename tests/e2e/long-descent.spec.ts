@@ -260,10 +260,14 @@ test.describe('long descent preview', () => {
 
 type PerfInfo = { calls: number; triangles: number; geometries: number; textures: number; programs: number };
 
+// Every frame here is drawn by a software renderer, at about a second each on a
+// busy runner, and one test visits eight stations: keep the frames per station few.
+const SAMPLE_FRAMES = 4;
+
 async function samplePeak(page: Page): Promise<PerfInfo> {
-  const samples = await page.evaluate(async () => {
+  const samples = await page.evaluate(async (count) => {
     const frames: PerfInfo[] = [];
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < count; i++) {
       frames.push(await new Promise<PerfInfo>(resolve => requestAnimationFrame(() => {
         const info = (window as unknown as RunWindow).renderer!.info;
         resolve({
@@ -273,7 +277,7 @@ async function samplePeak(page: Page): Promise<PerfInfo> {
       })));
     }
     return frames;
-  });
+  }, SAMPLE_FRAMES);
   const peak = (key: keyof PerfInfo) => Math.max(...samples.map(sample => sample[key]));
   return { calls: peak('calls'), triangles: peak('triangles'), geometries: peak('geometries'), textures: peak('textures'), programs: peak('programs') };
 }
@@ -295,7 +299,7 @@ async function seedCosmetics(page: Page): Promise<void> {
 /** Hold the rider still at `z` on the line, looking downhill in Follow, and sample the renderer. */
 async function measureAt(page: Page, z: number): Promise<PerfInfo> {
   await page.evaluate(([at]) => {
-    const w = window as unknown as RunWindow & Pick<SceneContext, 'cameraManager'>;
+    const w = window as unknown as RunWindow & Pick<SceneContext, 'cameraManager' | 'snowman'>;
     w.cameraManager.setMode('follow');
     w.pos.x = 0;
     w.pos.z = at!;
@@ -305,11 +309,16 @@ async function measureAt(page: Page, z: number): Promise<PerfInfo> {
     w.lastAvalancheZ = at!;
   }, [z]);
   expect(await page.evaluate(() => (window as unknown as RunWindow).gameActive), `the run is live at z=${z}`).toBe(true);
-  // Let the camera settle on the new position before sampling.
+  // The next frame moves the rider's model to the new position. Seat the camera
+  // behind it there and draw one frame from that seat before sampling. Waiting
+  // for the follow smoothing to arrive instead cost twenty frames a station,
+  // which put this test minutes from its timeout on a slow runner.
   await page.evaluate(() => new Promise<void>(resolve => {
-    let frames = 0;
-    const tick = () => { if (++frames >= 20) resolve(); else requestAnimationFrame(tick); };
-    requestAnimationFrame(tick);
+    const w = window as unknown as RunWindow & Pick<SceneContext, 'cameraManager' | 'snowman'>;
+    requestAnimationFrame(() => {
+      w.cameraManager.initialize(w.snowman.position, w.snowman.rotation, w.velocity);
+      requestAnimationFrame(() => resolve());
+    });
   }));
   return samplePeak(page);
 }
