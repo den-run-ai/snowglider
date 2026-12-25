@@ -36,6 +36,7 @@ import { Diag } from '../diagnostics.js';
 import { EffectsModule, type ShakeOffset } from '../effects.js';
 import { Physics, type PlayerState } from '../player-state.js';
 import { resolveBurialOutcome } from '../avalanche.js';
+import { canStartSlide, getActiveDescent, shouldRetireSlide } from '../descent.js';
 import { comboMultiplier, comboLabel, nextComboStep } from './combo.js';
 import { getDifficultyConfig } from '../difficulty.js';
 import { startRunTelemetry, endRunTelemetry, markRunStep } from '../run-telemetry.js';
@@ -287,7 +288,11 @@ export function createMainLoop(deps: MainLoopDeps) {
     const avalanche = state.avalanche;
     if (avalanche) {
       const distanceTraveled = state.lastAvalancheZ - pos.z;
-      if (avalanche.enabled && !state.avalancheTriggered && distanceTraveled > avalanche.triggerDistance) {
+      // On a long descent a slide breaks loose only in a stretch that allows one
+      // (the forest). No active descent: the canonical rule, unchanged.
+      const descent = getActiveDescent();
+      if (avalanche.enabled && !state.avalancheTriggered && distanceTraveled > avalanche.triggerDistance &&
+          (descent === null || canStartSlide(descent, pos.z))) {
         avalanche.trigger(snowman.position);
         state.avalancheTriggered = true;
         console.log("Avalanche triggered! Distance traveled:", distanceTraveled.toFixed(1));
@@ -381,6 +386,19 @@ export function createMainLoop(deps: MainLoopDeps) {
         state.avalancheTriggered = false;
         state.lastAvalancheZ = pos.z; // Reset trigger point for potential next avalanche
         state.dodgeAwarded = false;   // the next slide re-arms the once-per-slide bonus
+      }
+
+      // A long descent outlasts the slide. Canonically a slide the rider outruns
+      // lives to the finish; here it follows the rider out of the forest and then
+      // runs out once it is left far enough behind (src/descent.ts). Same grid and
+      // same order as the re-arm above: after this substep's burial test.
+      const descent = getActiveDescent();
+      if (descent !== null && state.gameActive && state.avalancheTriggered && avalanche.active &&
+          shouldRetireSlide(descent, pos.z, avalanche.getClosestDistance(pos))) {
+        avalanche.reset();
+        state.avalancheTriggered = false;
+        state.lastAvalancheZ = pos.z;
+        state.dodgeAwarded = false;
       }
     }
 

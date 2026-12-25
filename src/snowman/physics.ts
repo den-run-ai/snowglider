@@ -9,6 +9,7 @@ import { resetGroundPose } from './pose.js';
 
 import { BLUE_PHYSICS_TUNING, type SnowmanPhysicsTuning } from '../difficulty.js';
 import { gameplayRandom } from '../run-context.js';
+import { getActiveDescent, iceFrictionScale, onLakeIce } from '../descent.js';
 import type {
   CameraManagerLike,
   LandingQuality,
@@ -832,7 +833,15 @@ export function stepSnowmanPhysics(
       : controls.up ? TUCK_DRAG_FACTOR : 1;
     // A sliding edge loses most speed as it crosses neutral. Continuous
     // pressure reduces that loss, while chattering still pays the full tax.
-    const totalFriction = friction * dragScale + skidScrub * (1 - 0.85 * Math.abs(edge));
+    let totalFriction = friction * dragScale + skidScrub * (1 - 0.85 * Math.abs(edge));
+    // Long-descent preview only (src/descent.ts): the finish stands on lake ice, and
+    // a slow rider glides on ice instead of stalling on the flat short of the line.
+    // With no active descent this branch is never taken and the value above is
+    // used unchanged.
+    const descent = getActiveDescent();
+    if (descent !== null && onLakeIce(descent, pos.x, pos.z, terrainHeightAtPosition)) {
+      totalFriction *= iceFrictionScale(currentSpeed);
+    }
     const totalDrag = dragFactor(totalFriction);
     velocity.x *= totalDrag;
     velocity.z *= totalDrag;
