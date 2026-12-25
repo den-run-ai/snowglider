@@ -169,9 +169,14 @@ test('the open picker fits desktop and phone widths and leaves Start in reach', 
       const options = [...document.querySelectorAll('#outfitPicker .outfit-option')].map(rect);
       const summary = rect(document.querySelector('#outfitDetails > summary')!);
       const picker = rect(document.getElementById('outfitPicker')!);
+      // What is left on screen with the card scrolled as far as it goes.
+      const end = {
+        card: rect(card), start: rect(document.getElementById('startGameButton')!),
+        level: rect(document.getElementById('difficultyPicker')!),
+      };
       card.scrollTop = 0;
       return {
-        options, summary, picker, card: rect(card), start: rect(document.getElementById('startGameButton')!),
+        options, summary, picker, end, card: rect(card), start: rect(document.getElementById('startGameButton')!),
         overflowX: Math.max(card.scrollWidth - card.clientWidth, document.documentElement.scrollWidth - innerWidth),
         viewport: { width: innerWidth, height: innerHeight },
       };
@@ -190,6 +195,25 @@ test('the open picker fits desktop and phone widths and leaves Start in reach', 
     expect(layout.start.bottom, `${label}: Start on screen`).toBeLessThanOrEqual(layout.viewport.height);
     expect(layout.start.height, `${label}: Start target`).toBeGreaterThanOrEqual(44);
     await expect(page.locator('#startGameButton'), label).toBeInViewport({ ratio: 1 });
+    // The two-column desktop layout seats the open picker beside the play
+    // controls, so no amount of scrolling takes the level picker or Start off
+    // screen, and every piece shows at once at 1280x720.
+    // Phones stack the picker under the play controls, and with locked pieces it
+    // is taller than the room below Start (at 390x664, far more than Start's own
+    // height), so there Start scrolls away with the last slots. Phones promise
+    // only what is checked above: opening the picker leaves Start where it was.
+    if (size.width >= 900 && size.height >= 600) {
+      const top = Math.max(0, layout.end.card.top) - 0.5;
+      const bottom = Math.min(layout.viewport.height, layout.end.card.bottom) + 0.5;
+      for (const [name, box] of [['Start', layout.end.start], ['level picker', layout.end.level]] as const) {
+        expect(box.top, `${label}: ${name} on screen at the end of the scroll`).toBeGreaterThanOrEqual(top);
+        expect(box.bottom, `${label}: ${name} on screen at the end of the scroll`).toBeLessThanOrEqual(bottom);
+      }
+      for (const box of layout.options) {
+        expect(box.top, `${label}: every piece on screen beside Start`).toBeGreaterThanOrEqual(top);
+        expect(box.bottom, `${label}: every piece on screen beside Start`).toBeLessThanOrEqual(bottom);
+      }
+    }
   }
 });
 

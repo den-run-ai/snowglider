@@ -27,9 +27,13 @@ difficulty or action on its own.
   time to beat and preserve the date for a daily challenge.
 - Unlock audio directly in the start or replay gesture, before a slow terrain
   rebuild. Keep local play available if sound or network initialization fails.
-- The outfit picker is a disclosure below the play controls and the help row,
-  so opening it never moves Start. Each slot is a `radiogroup` with one tab stop
-  on the worn piece; arrow keys move within it. A locked piece stays focusable,
+- The outfit picker is a disclosure that follows the play controls and the help
+  row in the document, so Start comes first for keyboard users and opening it on
+  a phone never moves Start. In the two-column desktop layout it sits under the
+  title; when open, the title becomes one line and the picker takes the
+  artwork's column, so the level picker and Start stay on screen beside it. On
+  a phone the open picker is taller than the room below Start. Each slot is a
+  `radiogroup` with one tab stop on the worn piece; arrow keys move within it. A locked piece stays focusable,
   is marked `aria-disabled`, and names how to earn it in its label and in visible
   text. A tick and a padlock mark the chosen and locked states without relying
   on colour.
