@@ -127,15 +127,31 @@ function wrapAngle(angle: number): number {
 }
 
 /**
+ * The shoulder a look back that starts now would finish on: the one the short way
+ * round from the normal seat `base` arrives at. The camera takes this once, when a
+ * look back begins, and holds it (see {@link lookBackPose}).
+ */
+export function lookBackSide(player: FramePoint, base: FramePoint, aheadYaw: number): 1 | -1 {
+  const offX = base.x - player.x, offZ = base.z - player.z;
+  if (!(Math.hypot(offX, offZ) > 1e-6)) return 1;
+  return wrapAngle(aheadYaw - Math.atan2(offX, offZ)) >= 0 ? 1 : -1;
+}
+
+/**
  * Blend the normal camera pose toward the reverse angle. `weight` 0 returns the base
  * pose untouched and 1 the full look-back: a seat {@link LOOKBACK_RADIUS} AHEAD of the
  * rider along `aheadYaw` (his direction of travel, `atan2(vx, vz)`), a shoulder to one
  * side, aimed back uphill past his head. In between the seat ORBITS the rider by the
  * short way round, so the view swings around him and never cuts through him.
+ *
+ * `side` holds the look back to one shoulder. The normal seat sits almost exactly
+ * behind the rider, so the short way round changes sides with any small sideways lag
+ * of that seat: left to itself, a look back held through a turn would jump from one
+ * shoulder to the other. Without `side` the shoulder is chosen from `base` each call.
  */
 export function lookBackPose(
   weight: number, player: FramePoint, base: FramePoint, baseLook: FramePoint,
-  aheadYaw: number, out: LookBackPose,
+  aheadYaw: number, out: LookBackPose, side?: 1 | -1,
 ): LookBackPose {
   const w = smooth01(weight);
   const offX = base.x - player.x, offZ = base.z - player.z;
@@ -144,8 +160,13 @@ export function lookBackPose(
   // Finish on the shoulder the sweep arrives from: a shorter move than a full half
   // turn, and the rider stands beside the slide in frame instead of in front of it.
   const sweep = wrapAngle(aheadYaw - baseAngle);
-  const targetAngle = aheadYaw - (sweep >= 0 ? 1 : -1) * LOOKBACK_SIDE;
-  const angle = baseAngle + wrapAngle(targetAngle - baseAngle) * w;
+  const shoulder = side ?? (sweep >= 0 ? 1 : -1);
+  const targetAngle = aheadYaw - shoulder * LOOKBACK_SIDE;
+  // Keep going round the way the look began, even once the seat has drifted across
+  // the rider's tail line and the other way round has become the shorter one.
+  let travel = wrapAngle(targetAngle - baseAngle);
+  if (travel * shoulder < 0 && Math.abs(travel) > Math.PI / 2) travel += shoulder * Math.PI * 2;
+  const angle = baseAngle + travel * w;
   const radius = baseRadius + (LOOKBACK_RADIUS - baseRadius) * w;
   const height = (base.y - player.y) + (LOOKBACK_HEIGHT - (base.y - player.y)) * w;
   out.x = player.x + Math.sin(angle) * radius;

@@ -86,6 +86,15 @@ test.describe('avalanche view', () => {
     await page.evaluate(() => window.dispatchEvent(new Event('blur')));
     await expect.poll(async () => (await view(page)).weight, { timeout: 15_000 }).toBe(0);
     await page.keyboard.up('b');
+
+    // A camera change while B is still down drops the look back in the camera;
+    // the tray button must not go on showing it as held.
+    await page.keyboard.down('b');
+    await expect(page.locator('#cameraLookBackBtn')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('v');
+    expect((await view(page)).held, 'a mode change drops the look back').toBe(false);
+    await expect(page.locator('#cameraLookBackBtn')).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.up('b');
     expect(errors).toEqual([]);
   });
 

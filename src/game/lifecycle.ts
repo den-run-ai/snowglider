@@ -89,6 +89,8 @@ export function createLifecycle(deps: LifecycleDeps) {
     // Reset the snowman + player physics state (position, velocity, camera, and the
     // air/auto-turn scalars) to the start of a run.
     Physics.resetPlayer(player, snowman, Snow.getTerrainHeight, cameraManager);
+    // Re-seating the camera drops a held look back; the tray button follows.
+    syncLookBackButton();
 
     // Snap the cosmetic flex layer (squash/jiggle/head-bob) back to a neutral pose so a
     // new run starts clean (issue #53). Purely visual; no physics impact.
@@ -256,6 +258,8 @@ export function createLifecycle(deps: LifecycleDeps) {
 
     const summary = document.getElementById('cameraModeSummary');
     if (summary) summary.textContent = label;
+    // A mode change or a view reset drops a held look back inside the camera.
+    syncLookBackButton();
 
     // Highlight the active mode chip in the camera tray, and disable the orbit/zoom widgets
     // in the modes that ignore manual view controls (first person + the cinematic follows).
@@ -416,12 +420,12 @@ export function createLifecycle(deps: LifecycleDeps) {
     zoomRow.append(zoomOut, zoomLabel, zoomIn);
     content.appendChild(zoomRow);
 
-    // Look-back row: a HOLD button (the touch / pointer twin of the B key). While it is
+    // Look back: a HOLD button (the touch / pointer twin of the B key). While it is
     // held the camera faces back up the hill at the rider; letting go returns it. It
     // sits in the tray, clear of the Jump and Brake pads, and tray touches are already
     // excluded from steering, so a second finger keeps skiing while one holds it.
-    const lookRow = document.createElement('div');
-    lookRow.className = 'cam-row';
+    // It fills the spare width of the zoom row: a row of its own made the open tray
+    // tall enough to reach the Controls panel on a 720-high window.
     const lookBackBtn = document.createElement('button');
     lookBackBtn.type = 'button';
     lookBackBtn.id = 'cameraLookBackBtn';
@@ -452,8 +456,7 @@ export function createLifecycle(deps: LifecycleDeps) {
     lookBackBtn.addEventListener('keyup', (event) => {
       if (event.key === ' ' || event.key === 'Enter') releaseLookBack();
     }, listenerOpts);
-    lookRow.appendChild(lookBackBtn);
-    content.appendChild(lookRow);
+    zoomRow.appendChild(lookBackBtn);
 
     document.body.appendChild(tray);
 
@@ -511,6 +514,10 @@ export function createLifecycle(deps: LifecycleDeps) {
       if (event.key === 'b' || event.key === 'B') setLookBack(false);
     }, listenerOpts);
     window.addEventListener('blur', () => setLookBack(false), listenerOpts);
+    // A hidden tab can swallow the keyup, as it can for the ski keys (controls.ts).
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) setLookBack(false);
+    }, listenerOpts);
 
     // --- Mouse wheel: zoom the third-person rig (ignored over scrollable UI / FP) ---
     const handleWheel = (event: WheelEvent) => {
@@ -561,6 +568,11 @@ export function createLifecycle(deps: LifecycleDeps) {
     const reduceMotion = typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     cameraManager.setLookBack(held && state.gameActive, reduceMotion);
+    syncLookBackButton();
+  }
+
+  // Show the tray button as pressed only while the camera is really looking back.
+  function syncLookBackButton() {
     const button = document.getElementById('cameraLookBackBtn');
     if (button) button.setAttribute('aria-pressed', cameraManager.isLookingBack() ? 'true' : 'false');
   }

@@ -16,7 +16,7 @@ import { seatCameraAboveTerrain } from './camera-terrain.js';
 import { chooseAutoView, previewAutoTerrain, type CameraTree, type CameraRock } from './camera-auto.js';
 import {
   avalancheChaseWeight, chaseFrameTargets, chaseSide, chaseShoulderYaw, CHASE_MAX_AUTOPITCH,
-  lookBackPose, stepLookBackWeight, laneObstacleEta, planGlance, glanceDuration, glanceLooking,
+  lookBackPose, lookBackSide, stepLookBackWeight, laneObstacleEta, planGlance, glanceDuration, glanceLooking,
   GLANCE_IN, GLANCE_OUT, GLANCE_CANCEL_OUT, GLANCE_PENDING, GLANCE_ABORT_ETA,
   type GlancePlan, type LookBackPose,
 } from './camera-avalanche.js';
@@ -325,6 +325,8 @@ export class Camera {
   private lookBackInstant = false;
   /** Linear 0..1 progress toward the reverse angle; the pose eases it. */
   private lookBackWeight = 0;
+  /** Shoulder the current look back keeps from start to finish; 0 = none running. */
+  private lookBackShoulder: 0 | 1 | -1 = 0;
   /** Seconds the current return to the normal view takes. */
   private lookBackOutSeconds = LOOKBACK_OUT;
   /** A running release glance, or null. */
@@ -547,6 +549,7 @@ export class Camera {
     this.chaseSideLock = 0;
     this.lookBackHeld = false;
     this.lookBackWeight = 0;
+    this.lookBackShoulder = 0;
     this.lookBackOutSeconds = LOOKBACK_OUT;
     this.glance = null;
     this.glancePending = 0;
@@ -1258,13 +1261,20 @@ export class Camera {
     const inSeconds = manual ? (this.lookBackInstant ? 0 : LOOKBACK_IN) : GLANCE_IN;
     this.lookBackWeight = stepLookBackWeight(
       this.lookBackWeight, manual || glancing ? 1 : 0, dtSeconds, inSeconds, this.lookBackOutSeconds);
-    if (!(this.lookBackWeight > 0)) return;
+    if (!(this.lookBackWeight > 0)) {
+      this.lookBackShoulder = 0;
+      return;
+    }
 
     // Ahead of TRAVEL (the eased chase heading), not the model yaw: a trick spin or a
     // pose flip must not whip the reverse angle around the rider.
     const aheadYaw = (this.chaseHeading ?? (playerRotation.y - Math.PI)) + Math.PI;
+    // One shoulder per look back, chosen as it starts (as the chase holds its side).
+    if (this.lookBackShoulder === 0) {
+      this.lookBackShoulder = lookBackSide(playerPosition, this.camera.position, aheadYaw);
+    }
     const pose = lookBackPose(this.lookBackWeight, playerPosition, this.camera.position,
-      this.smoothingVectors.lookAtPosition, aheadYaw, this.lookBackScratch);
+      this.smoothingVectors.lookAtPosition, aheadYaw, this.lookBackScratch, this.lookBackShoulder);
     this.lookBackBase.copy(this.camera.position);
     this.lookBackApplied = true;
     this.camera.position.set(pose.x, pose.y, pose.z);

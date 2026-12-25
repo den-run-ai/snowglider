@@ -33,7 +33,7 @@ async function main() {
   const {
     avalancheChaseWeight, chaseFrameTargets, chaseSide, chaseShoulderYaw,
     CHASE_FAR, CHASE_NEAR, CHASE_PITCH, CHASE_SIDE, CHASE_MAX_YAW, CHASE_MAX_AUTOPITCH,
-    lookBackPose, stepLookBackWeight, LOOKBACK_RADIUS, LOOKBACK_HEIGHT,
+    lookBackPose, lookBackSide, stepLookBackWeight, LOOKBACK_RADIUS, LOOKBACK_HEIGHT,
     planGlance, glanceDuration, glanceHold, glanceLooking, laneObstacleEta, releaseGlanceWanted,
     GLANCE_IN, GLANCE_OUT, GLANCE_CANCEL_OUT, GLANCE_PENDING, GLANCE_FULL_ETA, GLANCE_MIN_ETA,
     GLANCE_ABORT_ETA, GLANCE_LANE_HALF_WIDTH, GLANCE_TREE_REACH,
@@ -108,6 +108,31 @@ async function main() {
     const shoulder = { x: rider.x + side * 6, y: 114, z: -21 };
     lookBackPose(0.5, rider, shoulder, baseLook, ahead, out);
     assert(Math.sign(out.x - rider.x) === side, 'mid-sweep stays on the side it started from');
+  }
+  // A held shoulder survives the seat drifting across the rider's tail line: the
+  // seat moves by the drift, not from one shoulder to the other.
+  for (const side of /** @type {const} */ ([1, -1])) {
+    assert.equal(lookBackSide(rider, { x: rider.x + side * 0.01, y: 114, z: -20 }, ahead), side);
+    for (const w of [0.5, 1]) {
+      const here = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0 };
+      const there = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0 };
+      lookBackPose(w, rider, { x: rider.x - 0.01, y: 114, z: -20 }, baseLook, ahead, here, side);
+      lookBackPose(w, rider, { x: rider.x + 0.01, y: 114, z: -20 }, baseLook, ahead, there, side);
+      assert(Math.hypot(here.x - there.x, here.z - there.z) < 0.05,
+        `a held shoulder does not jump when the seat crosses the tail line (weight ${w})`);
+      assert(Math.sign(here.x - rider.x) === Math.sign(there.x - rider.x));
+      // Well past the tail line it still goes round the way it began.
+      lookBackPose(w, rider, { x: rider.x + side * 8, y: 114, z: -20 }, baseLook, ahead, there, side);
+      assert(Math.sign(there.x - rider.x) === Math.sign(here.x - rider.x));
+    }
+  }
+  // Left to choose, the shoulder follows the seat (the look back's first frame).
+  {
+    const left = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0 };
+    const right = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0 };
+    lookBackPose(1, rider, { x: rider.x - 0.01, y: 114, z: -20 }, baseLook, ahead, left);
+    lookBackPose(1, rider, { x: rider.x + 0.01, y: 114, z: -20 }, baseLook, ahead, right);
+    assert(Math.sign(left.x - rider.x) === -Math.sign(right.x - rider.x));
   }
   // A seat directly above the rider has no direction of its own: still finite.
   lookBackPose(0.5, rider, { x: rider.x, y: 120, z: rider.z }, baseLook, ahead, out);
@@ -268,6 +293,39 @@ async function main() {
   assert(looker.camera.quaternion.angleTo(twin.camera.quaternion) < 1e-9);
   assert(looker.zoom === 1 && looker.orbitYaw === 0 && looker.orbitPitch === 0, 'looking back is not a manual orbit');
   pass('hold to look back swings to the reverse angle and releases exactly onto the normal view');
+
+  // Held through S-turns the look back keeps one shoulder. The normal seat's small
+  // sideways lag used to re-pick the shoulder each frame and throw the camera across.
+  for (const mode of ['follow', 'auto', 'orbit']) {
+    for (const slide of mode === 'auto' ? [undefined, 40, 12] : [undefined]) {
+      const cam = new Camera(new THREE.Scene());
+      if (mode !== 'auto') cam.setMode(/** @type {any} */ (mode));
+      const rider = new THREE.Vector3(0, 0, 0);
+      const heading = new THREE.Euler(0, Math.PI, 0);
+      const travel = { x: 0, z: -12 };
+      cam.initialize(rider, heading, travel);
+      let last = null, widest = 0, flips = 0, shoulder = 0;
+      for (let frame = 0; frame < 900; frame++) {
+        if (frame === 120) cam.setLookBack(true);
+        travel.x = 8 * Math.sin((frame / 60) * 1.6);
+        rider.x += travel.x / 60; rider.z += travel.z / 60;
+        heading.y = Math.atan2(travel.x, travel.z);
+        cam.update(rider, heading, travel, flat, { frameDt: 1 / 60, avalancheDistance: slide });
+        if (frame < 150) continue; // past the sweep in
+        const seat = { x: cam.camera.position.x - rider.x, z: cam.camera.position.z - rider.z };
+        const side = Math.sign(seat.x * travel.z - seat.z * travel.x);
+        if (last) {
+          widest = Math.max(widest, Math.hypot(seat.x - last.x, seat.z - last.z));
+          if (side !== shoulder) flips++;
+        }
+        last = seat; shoulder = side;
+      }
+      assert.equal(cam.getLookBackWeight(), 1);
+      assert.equal(flips, 0, `${mode}: a held look back keeps its shoulder through turns`);
+      assert(widest < 1, `${mode}: the held seat moves smoothly, largest step ${widest.toFixed(2)} m`);
+    }
+  }
+  pass('a look back held through turns keeps one shoulder in Follow, Auto and Orbit');
 
   // Reduced motion: a cut, both ways.
   const cutter = create();
