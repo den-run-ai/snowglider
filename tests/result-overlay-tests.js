@@ -748,6 +748,12 @@ async function main() {
       } else {
         performance.now = () => realNow.call(performance) + 1000;
         if (how === 'key') {
+          const reload = new window.KeyboardEvent('keydown', { key: 'r', ctrlKey: true, bubbles: true, cancelable: true });
+          const refresh = new window.KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true });
+          document.dispatchEvent(reload);
+          document.dispatchEvent(refresh);
+          check('a browser shortcut is left alone and does not skip',
+            !reload.defaultPrevented && !refresh.defaultPrevented && overlay.classList.contains('showing-arrival'));
           const press = new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
           document.dispatchEvent(press);
           consumed = press.defaultPrevented;

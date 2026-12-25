@@ -153,8 +153,10 @@ export function showArrivalPreview(overlay: HTMLElement, restart: HTMLElement, e
   }
   function onKey(event: KeyboardEvent): void {
     // A held steering key repeats; Tab and modifiers are not a request to skip.
+    // Browser shortcuts (reload, dev tools) keep their own meaning.
     if (event.repeat || event.key === 'Tab' || event.key === 'Shift' || event.key === 'Control'
       || event.key === 'Alt' || event.key === 'Meta') return;
+    if (event.ctrlKey || event.metaKey || event.altKey || /^F\d+$/.test(event.key)) return;
     const pressedSkip = event.target === skip && (event.key === 'Enter' || event.key === ' ');
     if (guarded() && event.key !== 'Escape' && !pressedSkip) return;
     // Do not let the same press reach the Restart button that takes focus.
