@@ -173,9 +173,10 @@ arrays.
 - **Boulders:** 15 on the canonical world, merged into one batch, at least 8 m
   from the lane. As on today's course, only those of size 1.25 or more are
   hazards (13 of the 15); the smaller ones are detail.
-- **Cabins:** one merged, vertex-coloured mesh. Each cabin has two circle
-  colliders in the rock list, marked `kind: 'cabin'`. Three more guard the
-  scenery lodge that stands near the apron's east edge.
+- **Cabins:** one merged, vertex-coloured mesh. Each cabin has a grid of six
+  circle colliders in the rock list, marked `kind: 'cabin'`, that covers its
+  whole footprint and stands no more than 0.75 m outside a wall. Three more
+  guard the middle of the scenery lodge that stands near the apron's east edge.
 
 Mesh construction is wrapped in `withPrivateThreeRandom()`.
 
@@ -296,7 +297,11 @@ lost on the added ground.
 - A no-input rider takes several minutes. The game expects the tuck key.
 - The preview keeps today's side boundary: |x| > 120 ends the run.
 - The scenery lodge near the east edge stands about 3 m into the apron's
-  flank. It has colliders and is outside the playable width.
+  flank, about 100 m off the lane. Its size and turn are seeded, so its three
+  colliders guard only its middle: its outer walls can be skied through.
+- The lake is level. A rider who brakes to a stop on the ice, or on the flat
+  beside the bay, stays there until the tuck key is pressed. A rider who does
+  not brake carries enough speed off the bank to cross the line.
 - Render-review scenarios do not cover the preview.
 
 ## Building the stretches above the start
