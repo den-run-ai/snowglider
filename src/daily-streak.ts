@@ -34,3 +34,13 @@ export function dailyStreak(today: number, finishedToday: boolean): { days: numb
     return null;
   }
 }
+
+/** The streak as it stands today, without changing it. Zero when it is broken,
+ * absent or unreadable. */
+export function currentDailyStreak(today: number): number {
+  try {
+    return parseStreak(localStorage.getItem(STREAK_KEY), today)?.days ?? 0;
+  } catch {
+    return 0;
+  }
+}
