@@ -146,6 +146,9 @@ export interface ResultOverlayDeps {
   onReplayDifficultyChange?: (tier: Difficulty) => void;
   /** Optional observer for callers that mirror the displayed picker tier. */
   setPickerTier?: (tier: Difficulty) => void;
+  /** Optional short notice for the recap, such as a newly earned outfit piece.
+   *  Built after the run's records are settled, shown under the run summary. */
+  buildRunNotice?: (run: { finished: boolean; validFinish: boolean; tier: Difficulty }) => HTMLElement | null;
 }
 
 // Build the showGameOver(reason) handler bound to the injected overlay/state. The
@@ -179,6 +182,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
   let saveControls: ResultSaveControls | null = null;
   let leaderboardPanel: LeaderboardPanel | null = null;
   let dailyReturn: ReturnType<typeof createDailyReturn> | null = null;
+  let runNotice: HTMLElement | null = null;
   const finishPicker = finishDifficultyPicker ? buildDifficultyPicker(finishDifficultyPicker, {
     initial: getDifficulty ? getDifficulty() : readStoredDifficulty(),
     heading: 'Play again on',
@@ -454,6 +458,10 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       : state.bestTime === Infinity || getRunStamp().practice);
     dailyReturn = createDailyReturn(tier, dailyResult, deps.onPlayDaily);
     (saveControls?.element ?? bestTimeDisplay).after(dailyReturn.element);
+    // After the daily card: it is what records today's finish in the streak.
+    runNotice?.remove();
+    runNotice = deps.buildRunNotice?.({ finished, validFinish: hasValidFinishTime, tier }) ?? null;
+    if (runNotice) (progress ?? gameOverDetail).after(runNotice);
 
     const targetMs = getSharedRun(tier)?.targetMs;
     if (targetMs && finished && hasValidFinishTime && tierRanked) {
@@ -607,6 +615,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         leaderboardPanel?.dispose();
         dailyReturn?.dispose();
         dailyReturn = null;
+        runNotice?.remove();
+        runNotice = null;
         // The board belongs to the page. A tier change removes this entire
         // overlay, so put the shared node back before disposing the scene.
         if (leaderboardElement && boardParent && leaderboardElement.parentNode === extra) {

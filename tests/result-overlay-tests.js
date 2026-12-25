@@ -195,6 +195,51 @@ async function main() {
       document.querySelectorAll('#gameOverContent').length === 1 && document.querySelectorAll('#gameOverActions').length === 1);
   }
 
+  // An optional run notice (a newly earned outfit piece) sits under the run
+  // summary, never among the pinned actions, and never outlives its result.
+  {
+    const deps = makeDeps();
+    const runs = [];
+    let next = 0;
+    const show = createShowGameOver({ ...deps, buildRunNotice: (run) => {
+      runs.push(run);
+      if (next < 0) return null;
+      const notice = document.createElement('section');
+      notice.id = 'runNotice';
+      notice.textContent = `notice ${++next}`;
+      return notice;
+    } });
+    show(FINISH);
+    const content = document.getElementById('gameOverContent');
+    const actions = document.getElementById('gameOverActions');
+    let notice = document.getElementById('runNotice');
+    check('a finish hands the notice builder the finished run',
+      runs.length === 1 && runs[0].finished === true && runs[0].validFinish === true && runs[0].tier === 'blue');
+    check('the notice follows the result line inside the scrolling content',
+      deps.gameOverDetail.nextElementSibling === notice && content.contains(notice) && !actions.contains(notice));
+    check('the notice is built after the daily card has recorded the finish',
+      document.querySelectorAll('#dailyReturn').length === 1);
+    deps.state.gameActive = true;
+    show('You hit a tree!');
+    notice = document.getElementById('runNotice');
+    check('a crash hands over an unfinished run', runs.length === 2 && runs[1].finished === false);
+    check('a new result replaces the previous notice, under the crash recap',
+      document.querySelectorAll('#runNotice').length === 1 && notice.textContent === 'notice 2'
+      && document.getElementById('runProgress').nextElementSibling === notice);
+    check('replay stays pinned below a result that carries a notice',
+      deps.restartButton.parentElement === actions && !content.contains(deps.restartButton));
+    next = -1;
+    deps.state.gameActive = true;
+    show('You hit a tree!');
+    check('a run with nothing new shows no notice', document.getElementById('runNotice') === null);
+    next = 2;
+    deps.state.gameActive = true;
+    show(FINISH);
+    check('a later notice is shown again', document.getElementById('runNotice')?.textContent === 'notice 3');
+    closeResultFocus(deps.gameOverOverlay, false);
+    check('closing the result removes its notice', document.getElementById('runNotice') === null);
+  }
+
   // --- Practice world (?seed=, #403 review): shows the time, records NOTHING ---
   {
     local.clear();
