@@ -31,6 +31,7 @@ import { createScenery, type ScenerySystem } from '../scenery/scenery.js';
 import { scenerySeedFor } from '../scenery/scenery-budget.js';
 import { getRunStamp } from '../run-context.js';
 import { configureDailySession } from '../daily-session.js';
+import { wornOutfit } from '../wardrobe-store.js';
 
 // The shipped Blue avalanche numbers, re-exported from the difficulty spine so there is
 // ONE source of truth (difficulty.ts BLUE_AVALANCHE). The winnability harness reads these
@@ -398,7 +399,10 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty())
   // Ski top sheets are themed per tier (cosmetic; the default keeps the shipped red).
   // Keyed off `builtDifficulty` like everything else setupScene builds — a run locked
   // on a different tier gets a fresh scene.
-  const snowman = Snowman.createSnowman(scene, { skiTopSheet: SKI_TOP_SHEET[builtDifficulty] });
+  const snowman = Snowman.createSnowman(scene, {
+    skiTopSheet: SKI_TOP_SHEET[builtDifficulty],
+    outfit: wornOutfit(), // cosmetic; always the starting outfit under automation
+  });
   Snow.createSnowflakes(scene);
 
   // Create snow splash particle system for ski effects using sprites

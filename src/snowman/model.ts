@@ -2,11 +2,12 @@
 import * as THREE from 'three';
 import { setSnowmanUserData, type BaseTransform, type SnowmanUserData } from './user-data.js';
 import { getSnowmanSnowMaterial } from './snow-material.js';
-import { createHat, createScarf, createButtons } from './outfit.js';
+import { applyOutfit, createHat, createScarf, createButtons } from './outfit.js';
 import { createSkis } from './ski.js';
 import { createSkiArms } from './arms.js';
 import { createCarrotGeometry, createFace } from './face.js';
 import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
+import type { Outfit } from '../wardrobe.js';
 
 // The shaped skis (issue #189) — geometry, loft builder, and per-tier top-sheet
 // colours — live in ./ski.ts. SKI_TOP_SHEET is re-exported here so existing importers
@@ -17,6 +18,8 @@ export { SKI_TOP_SHEET } from './ski.js';
 export interface SnowmanModelOptions {
   /** Ski top-sheet colour (default: the blue-tier red, SKI_TOP_SHEET.blue). */
   skiTopSheet?: number;
+  /** What he wears (default: the outfit he starts with). See src/wardrobe.ts. */
+  outfit?: Readonly<Outfit>;
 }
 
 // --- Junction-crease shading (completion-plan PR-V4, the last #17 item) -----
@@ -270,6 +273,9 @@ export function createSnowman(scene: THREE.Scene, opts: SnowmanModelOptions = {}
   };
   const userData: SnowmanUserData & typeof modelData = modelData;
   const snowman = setSnowmanUserData(group, userData);
+  // Dress him once the registries exist, so the pieces go through the same
+  // registered meshes the animation layers use. The starting outfit is a no-op.
+  if (opts.outfit) applyOutfit(snowman, opts.outfit);
 
   scene.add(group);
   return snowman;

@@ -10,6 +10,8 @@ import { prepareRunTelemetry, requestReplay } from '../run-telemetry.js';
 import { Snow } from '../snow.js';
 import { Flex } from '../snowman-flex.js';
 import { Expression } from '../snowman-expression.js';
+import { applyOutfit } from '../snowman.js';
+import { wornOutfit } from '../wardrobe-store.js';
 import { AudioModule } from '../audio.js';
 import { Sfx } from '../sfx.js';
 import { Diag } from '../diagnostics.js';
@@ -101,6 +103,10 @@ export function createLifecycle(deps: LifecycleDeps) {
     // Clear any crash-shatter wipeout: dispose its (debris-owned) fragments and re-show
     // the snowman, so a restart always begins with a clean, visible snowman (#53).
     if (state.debris) state.debris.reset();
+
+    // Wear what was picked on the start screen or the last result. After the
+    // debris is gone: its fragments borrow the geometry this replaces. Cosmetic.
+    applyOutfit(snowman, wornOutfit());
 
     // Clear ski trails so a new run starts on a fresh, untracked slope (#17).
     if (state.snowTrails) state.snowTrails.reset();
