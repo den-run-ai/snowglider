@@ -110,6 +110,7 @@ test.describe('avalanche view', () => {
     await expect(button).toBeVisible();
     await expect(button).toBeEnabled();
     await expect(button).toHaveText('Hold to look back');
+    await expect(button).toHaveCSS('touch-action', 'none');
 
     const box = (await button.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

@@ -79,6 +79,8 @@ export interface RockPos {
   z: number;
   size: number;
   topY?: number;
+  /** Set on a long descent's cabin colliders, which share the rock list. */
+  kind?: 'cabin';
 }
 
 /** The camera-manager seam resetSnowman drives (satisfied by the Camera class). */
@@ -266,6 +268,8 @@ export const Snowman = {
 // Difficulty-themed ski top sheets (cosmetic): re-exported through the facade so
 // scene-setup can theme the skis per tier without importing model.ts directly.
 export { SKI_TOP_SHEET, type SnowmanModelOptions } from './model.js';
+// The outfit he wears (cosmetic, src/wardrobe.ts): dress a built snowman, or read it back.
+export { applyOutfit, getOutfit } from './outfit.js';
 
 // Snowman is imported directly by snowglider.js and the gameplay browser tests
 // (issue #84).

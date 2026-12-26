@@ -37,12 +37,14 @@ import { EffectsModule, type ShakeOffset } from '../effects.js';
 import { Physics, type PlayerState } from '../player-state.js';
 import { resolveBurialOutcome } from '../avalanche.js';
 import { releaseGlanceWanted } from '../camera-avalanche.js';
+import { canStartSlide, getActiveDescent, shouldRetireSlide } from '../descent.js';
 import { comboMultiplier, comboLabel, nextComboStep } from './combo.js';
 import { getDifficultyConfig } from '../difficulty.js';
 import { startRunTelemetry, endRunTelemetry, markRunStep } from '../run-telemetry.js';
 import { updateStatsHud, updateTimerDisplay, updateLevelHud } from '../ui/hud.js';
 import { showFatalErrorOverlay } from '../ui/fatal-error-overlay.js';
 import { showSteerPrompt, hideSteerPrompt, steerPromptSteered } from '../ui/steer-prompt.js';
+import { beginRunTally, noteAvalancheReleased, noteGradedLanding } from '../wardrobe-store.js';
 import { type SceneContext } from './scene-setup.js';
 import { type RunClockGuard } from './run-clock.js';
 import type { RenderQualityController } from './render-quality.js';
@@ -197,6 +199,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       comboStep = nextComboStep(comboStep, 'clear');
     }
     if (result.justLanded && result.landingQuality) {
+      noteGradedLanding(result.landingQuality); // outfit tally (cosmetic, src/wardrobe-store.ts)
       comboStep = nextComboStep(comboStep,
         result.landingQuality === 'clean' ? 'clean'
           : result.landingQuality === 'ok' ? 'ok'
@@ -293,10 +296,15 @@ export function createMainLoop(deps: MainLoopDeps) {
     const avalanche = state.avalanche;
     if (avalanche) {
       const distanceTraveled = state.lastAvalancheZ - pos.z;
-      if (avalanche.enabled && !state.avalancheTriggered && distanceTraveled > avalanche.triggerDistance) {
+      // On a long descent a slide breaks loose only in a stretch that allows one
+      // (the forest). No active descent: the canonical rule, unchanged.
+      const descent = getActiveDescent();
+      if (avalanche.enabled && !state.avalancheTriggered && distanceTraveled > avalanche.triggerDistance &&
+          (descent === null || canStartSlide(descent, pos.z))) {
         avalanche.trigger(snowman.position);
         state.avalancheTriggered = true;
         avalancheReleased = true; // voiced + glanced at from the render frame
+        noteAvalancheReleased(); // outfit tally: this flag clears once the slide passes
         console.log("Avalanche triggered! Distance traveled:", distanceTraveled.toFixed(1));
       }
       avalanche.updatePhysics(dt);
@@ -388,6 +396,19 @@ export function createMainLoop(deps: MainLoopDeps) {
         state.avalancheTriggered = false;
         state.lastAvalancheZ = pos.z; // Reset trigger point for potential next avalanche
         state.dodgeAwarded = false;   // the next slide re-arms the once-per-slide bonus
+      }
+
+      // A long descent outlasts the slide. Canonically a slide the rider outruns
+      // lives to the finish; here it follows the rider out of the forest and then
+      // runs out once it is left far enough behind (src/descent.ts). Same grid and
+      // same order as the re-arm above: after this substep's burial test.
+      const descent = getActiveDescent();
+      if (descent !== null && state.gameActive && state.avalancheTriggered && avalanche.active &&
+          shouldRetireSlide(descent, pos.z, avalanche.getClosestDistance(pos))) {
+        avalanche.reset();
+        state.avalancheTriggered = false;
+        state.lastAvalancheZ = pos.z;
+        state.dodgeAwarded = false;
       }
     }
 
@@ -980,6 +1001,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     lastResult = null;
     prevInAir = false;
     comboStep = 0; // a new run starts its style chain from ×1 (JP-7)
+    beginRunTally(); // and its outfit tally from nothing
     interpPrev.x = interpCur.x = pos.x;
     interpPrev.y = interpCur.y = pos.y;
     interpPrev.z = interpCur.z = pos.z;

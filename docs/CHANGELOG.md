@@ -34,6 +34,50 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
   less of the lane ahead.
 - Boulder physics, the trigger, the burial rule and dodge scoring are unchanged.
 
+## A snowman that becomes yours — 2026-12-25
+
+- The snowman can now wear four pieces earned on the mountain. They change how
+  he looks and nothing else: no speed, score, timing or seeded stream reads them.
+  - **Bobble hat:** finish a Bunny run.
+  - **Gold hat band:** outrun the avalanche to the finish on Blue, Black or Expert.
+  - **Goggles:** land three clean jumps in a row within one Expert run. The run
+    need not finish.
+  - **Striped scarf:** finish a run while the Daily Mountain streak stands at
+    seven days.
+- An **Outfit** disclosure on the start screen lists every piece by slot. Owned
+  pieces can be worn. Locked pieces say how to earn them, and the scarf shows
+  the streak day. On phones it sits below the play controls and the help row.
+  On the two-column desktop layout it sits in the left column, and opening it
+  takes the artwork's place so Start Game stays on screen.
+- A run that earns a piece adds one line to the result ("New: Bobble hat") with a
+  **Wear it** button for the next run. He wears the outfit in the run, in the
+  crash break-apart, in the downloaded run image and in the crash clip.
+- The regular mountain, today's or yesterday's Daily Mountain and a friend's
+  link count. A `?seed=` practice world and an older Daily Mountain date do not,
+  because the player picks the world. Runs with compromised timing and the
+  long preview earn nothing. Pieces are kept on the device under
+  `snowgliderWardrobe`, with no account or Firestore involved. A write that
+  fails is tried again on the next read, and pieces a newer build stored are
+  left in place.
+- Automation wears the starting outfit and earns nothing unless a test sets
+  `window.testHooks.wardrobeEnabled`.
+
+## Long descent preview — 2026-12-25
+
+- `?descent=long` opens an unranked preview of a longer mountain. The run
+  continues past today's finish arch through thinning forest, rolling meadows
+  with a frozen creek and a lane between cabins, and finishes on the frozen
+  lake: 340 m instead of 180 m. See [`LONG_DESCENT.md`](LONG_DESCENT.md).
+- The preview is off by default and appears in no menu. Without the flag the
+  height field, mesh, obstacles, boards and Daily Mountain are unchanged.
+- A preview run is a practice run: it stores no best, ghost, board entry,
+  distance mark or Daily result. Daily links, shared invitations and in-page
+  suites ignore the flag, and share links never carry it.
+- On the long course a slide starts only in the forest and ends in the
+  meadows, before the cabins.
+- `npm run test:floor -- --descent=long` reports finish times per level on the
+  long course. All four levels finish.
+
 ## First-run diagnostics and steering — 2026-12-21
 
 - A first desktop run shows the steering, speed and brake keys until the player

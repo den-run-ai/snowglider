@@ -26,7 +26,8 @@ import { mountLeaderboardPanel, type LeaderboardPanel } from './leaderboard-pane
 import { buildDifficultyPicker } from './difficulty-picker.js';
 import { createResultSaveControls, type ResultSaveControls } from './result-save.js';
 import type { ScoreSaveResult } from '../scores.js';
-import { getDailyChallenge, getSharedRun } from '../daily-session.js';
+import { getDailyChallenge, getSharedRun, sharePracticeSeed } from '../daily-session.js';
+import { getActiveDescent } from '../descent.js';
 import { readDailyBest, recordDailyBest, type DailyBestResult } from '../daily-records.js';
 import { buildRunProgress } from './run-progress.js';
 import { createDailyReturn } from './daily-return.js';
@@ -146,6 +147,9 @@ export interface ResultOverlayDeps {
   onReplayDifficultyChange?: (tier: Difficulty) => void;
   /** Optional observer for callers that mirror the displayed picker tier. */
   setPickerTier?: (tier: Difficulty) => void;
+  /** Optional short notice for the recap, such as a newly earned outfit piece.
+   *  Built after the run's records are settled, shown under the run summary. */
+  buildRunNotice?: (run: { finished: boolean; validFinish: boolean; tier: Difficulty }) => HTMLElement | null;
 }
 
 // Build the showGameOver(reason) handler bound to the injected overlay/state. The
@@ -179,6 +183,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
   let saveControls: ResultSaveControls | null = null;
   let leaderboardPanel: LeaderboardPanel | null = null;
   let dailyReturn: ReturnType<typeof createDailyReturn> | null = null;
+  let runNotice: HTMLElement | null = null;
   const finishPicker = finishDifficultyPicker ? buildDifficultyPicker(finishDifficultyPicker, {
     initial: getDifficulty ? getDifficulty() : readStoredDifficulty(),
     heading: 'Play again on',
@@ -237,10 +242,12 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     // The hook handles its own test-mode gate + reduced-motion; failures here must not
     // block the overlay below.
     const stamp = getRunStamp();
+    // A long-descent preview on the canonical world shares no seed (and never the flag).
+    const crashSeed = daily ? undefined : sharePracticeSeed(stamp);
     const crash = reason !== FINISH_REASON ? {
       crashed: true, time: 0, isBest: false, difficulty: tier,
       ...(daily ? { dailyChallenge: daily } : {}),
-      ...(stamp.practice && !daily && stamp.seed !== null ? { practiceSeed: stamp.seed } : {}),
+      ...(crashSeed !== undefined ? { practiceSeed: crashSeed } : {}),
     } : null;
     let effect: CrashEffect | undefined;
     if (onCrash && crash) {
@@ -385,6 +392,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         // A ?seed= practice WORLD saves nothing at all (no local best, no ghost),
         // which needs different copy than an unranked TIER (Codex review PR #407).
         practiceWorld: getRunStamp().practice,
+        // A long-descent preview is a practice world with its own, clearer copy.
+        descentPreview: getActiveDescent() !== null,
         // A timing-compromised run recorded nothing either — its copy must not
         // claim a local best/ghost exist (Codex review PR #409).
         timingCompromised: state.timingCompromised === true,
@@ -454,6 +463,12 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       : state.bestTime === Infinity || getRunStamp().practice);
     dailyReturn = createDailyReturn(tier, dailyResult, deps.onPlayDaily);
     (saveControls?.element ?? bestTimeDisplay).after(dailyReturn.element);
+    // After the daily card: it is what records today's finish in the streak.
+    runNotice?.remove();
+    // A stalled clock disqualifies the run from device rewards as well as records.
+    runNotice = state.timingCompromised === true ? null
+      : deps.buildRunNotice?.({ finished, validFinish: hasValidFinishTime, tier }) ?? null;
+    if (runNotice) (progress ?? gameOverDetail).after(runNotice);
 
     const targetMs = getSharedRun(tier)?.targetMs;
     if (targetMs && finished && hasValidFinishTime && tierRanked) {
@@ -607,6 +622,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         leaderboardPanel?.dispose();
         dailyReturn?.dispose();
         dailyReturn = null;
+        runNotice?.remove();
+        runNotice = null;
         // The board belongs to the page. A tier change removes this entire
         // overlay, so put the shared node back before disposing the scene.
         if (leaderboardElement && boardParent && leaderboardElement.parentNode === extra) {

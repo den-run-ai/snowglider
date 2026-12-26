@@ -192,6 +192,8 @@ declare global {
     steerPromptEnabled?: boolean;
     /** Re-enable the avalanche release glance under automation (camera-avalanche.ts). */
     avalancheGlanceEnabled?: boolean;
+    /** Lets a test earn, store and wear outfit pieces (src/wardrobe-store.ts). */
+    wardrobeEnabled?: boolean;
   }
 
   // Window members below are the remaining boot/auth/test seams. They are not
@@ -233,7 +235,8 @@ declare global {
     // Cross-module/test handles published by snowglider.js (docs/ARCHITECTURE.md §3).
     terrainMesh?: THREE.Mesh;
     treePositions?: TreePosition[];
-    rockPositions?: Array<{ x: number; y: number; z: number; size: number; topY?: number }>;
+    // `kind` marks a long-descent cabin collider, which shares the rock list (src/descent.ts).
+    rockPositions?: Array<{ x: number; y: number; z: number; size: number; topY?: number; kind?: 'cabin' }>;
     isTestMode?: boolean;
     /** Live run provenance for the classic local-auth fallback and separately
      *  copied Firebase scoring graph. Published by setupScene; read at save time. */

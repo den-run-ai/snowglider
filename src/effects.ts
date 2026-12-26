@@ -89,18 +89,18 @@ export const EffectsModule = (function () {
     // a dark HUD panel rather than a solid red block over the next gate.
     const banner = document.createElement('div');
     banner.id = 'avalancheBanner';
+    banner.hidden = true;
     Object.assign(banner.style, {
-      position: 'fixed', top: '108px', left: '50%', transform: 'translateX(-50%)',
-      zIndex: '902', display: 'none', alignItems: 'center', gap: '8px',
+      zIndex: '902', alignItems: 'center', gap: '6px',
       padding: '4px 10px 4px 4px', borderRadius: '9px', boxSizing: 'border-box',
-      maxWidth: '94vw', whiteSpace: 'nowrap', pointerEvents: 'none',
+      width: '100%', pointerEvents: 'none',
       background: 'rgba(16,24,36,0.78)', color: '#fff', fontFamily: 'Arial, sans-serif',
       boxShadow: '0 2px 10px rgba(0,0,0,0.35)'
     });
     const bannerLabel = document.createElement('span');
     Object.assign(bannerLabel.style, {
-      padding: '3px 9px', borderRadius: '6px', background: 'rgba(200,30,30,0.92)',
-      fontSize: '13px', fontWeight: '800', letterSpacing: '0.4px'
+      padding: '3px 5px', borderRadius: '6px', background: 'rgba(200,30,30,0.92)',
+      fontWeight: '800'
     });
     bannerLabel.textContent = avalancheWarningLabel(Infinity, 0);
     banner.appendChild(bannerLabel);
@@ -109,7 +109,7 @@ export const EffectsModule = (function () {
     const meterWrap = document.createElement('div');
     meterWrap.id = 'avalancheMeter';
     Object.assign(meterWrap.style, {
-      flex: '0 1 96px', width: '96px', minWidth: '48px', height: '8px', borderRadius: '5px',
+      width: '96px', minWidth: '24px', height: '8px', borderRadius: '5px',
       background: 'rgba(255,255,255,0.2)', overflow: 'hidden'
     });
     const meterFill = document.createElement('div');
@@ -127,7 +127,9 @@ export const EffectsModule = (function () {
     });
     meterLabelR.textContent = '';
     banner.appendChild(meterLabelR);
-    document.body.appendChild(banner);
+    // Flow below the controls in the left HUD so the strip clears Stats
+    // on phones and leaves the next gate visible in the centre of the run.
+    (document.getElementById?.('hudLeft') ?? document.body).appendChild(banner);
 
     ui = { banner, bannerLabel, meterWrap, meterFill, meterLabelR };
   }
@@ -144,12 +146,12 @@ export const EffectsModule = (function () {
     if (!ui) return;
 
     if (!active || !isFinite(distance)) {
-      ui.banner.style.display = 'none';
+      if (!ui.banner.hidden) ui.banner.hidden = true;
       proximityShake = 0;
       return;
     }
 
-    ui.banner.style.display = 'flex';
+    if (ui.banner.hidden) ui.banner.hidden = false;
     if (!avalancheAnnounced) {
       avalancheAnnounced = true;
       announceGameStatus('Avalanche behind you. Keep skiing!');
@@ -213,13 +215,11 @@ export const EffectsModule = (function () {
     shake = 0;
     proximityShake = 0;
     currentFov = BASE_FOV;
-    if (ui) {
-      ui.banner.style.display = 'none';
-    }
+    if (ui) ui.banner.hidden = true;
   }
 
   // Remove the avalanche-warning DOM and reset transient state (dispose-audit teardown
-  // / dev-HMR). buildUI appends the fixed-position warning strip to document.body; without
+  // / dev-HMR). buildUI appends a strip to the HUD. Without
   // this it lingers over the host page after disposeGame. Idempotent; init() rebuilds.
   function teardown() {
     avalancheAnnounced = false;

@@ -181,6 +181,16 @@ body.start-screen-active #gameStatsContainer { visibility: hidden; }
   width: min(420px, calc(100vw - 620px));
 }
 
+#avalancheBanner:not([hidden]) { display: flex; }
+#avalancheMeter { flex: 0 1 96px; }
+#avalancheBanner { font-size: 12px; flex-shrink: 0; white-space: nowrap; }
+@media (max-width: 580px) {
+  /* In a narrow column place the distance and meter together under the alert. */
+  #avalancheBanner { flex-wrap: wrap; justify-content: space-between; font-size: 11px; }
+  #avalancheBanner > span:first-child { flex: 1 0 100%; box-sizing: border-box; text-align: center; white-space: normal; }
+  #avalancheBanner > #avalancheMeter { flex: 1 1 24px; }
+}
+
 #resetBtn, #cameraToggleBtn {
   position: fixed;
   bottom: var(--hud-bottom);
@@ -269,7 +279,7 @@ body.game-active #localModeNotice { display: none; }
 #cameraControlsContent button:disabled, #cameraControls input:disabled { opacity: 0.45; cursor: default; }
 #cameraControls .cam-zoom-label { width: 48px; text-align: center; }
 /* Hold-to-look-back: a press-and-hold control, so no scroll, callout or selection. */
-#cameraLookBackBtn {
+#cameraControlsContent #cameraLookBackBtn {
   flex: 1;
   touch-action: none;
   user-select: none;
@@ -314,4 +324,15 @@ body.game-active #localModeNotice { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .panel-chevron { transition: none; }
+}
+
+/* Reserve space for the alert when the controls or camera tray is open. */
+@media (min-width: 601px) and (min-height: 501px) {
+  body:has(#avalancheBanner:not([hidden])) #controlsContent { max-height: max(64px, calc(100dvh - var(--hud-top) - var(--hud-bottom) - 466px)); }
+  body:has(#avalancheBanner:not([hidden])) #cameraControlsContent { max-height: calc(100dvh - var(--hud-top) - var(--hud-bottom) - 296px); }
+}
+@media (max-width: 600px), (max-height: 500px) {
+  body:has(#avalancheBanner:not([hidden])) :is(#controlsContent, #cameraControlsContent) {
+    max-height: max(44px, calc(100dvh - var(--hud-top) - var(--hud-bottom) - 264px));
+  }
 }
