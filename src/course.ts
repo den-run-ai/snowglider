@@ -30,10 +30,11 @@
 import * as THREE from 'three';
 import { announceGameStatus } from './ui/accessibility.js';
 import { getRunStamp, PHYSICS_VERSION } from './run-context.js';
-import { getDailyChallenge } from './daily-session.js';
+import { getDailyChallenge, sharePracticeSeed } from './daily-session.js';
 import { isDailyRunEligible } from './daily-challenge.js';
 import type { DailyBestResult } from './daily-records.js';
 import { FINISH_Z } from './snowman/collision.js'; // single source of truth for the finish trigger
+import { descentLaneX, getActiveDescent, type DescentPlan } from './descent.js';
 import { buildShareControls } from './ui/share-menu.js';
 import type { CaptureContext } from './share-card.js';
 import { getDifficultyConfig, DEFAULT_DIFFICULTY, type Difficulty } from './difficulty.js';
@@ -148,11 +149,20 @@ export const CourseModule = (function () {
   // --- Course geometry (world units; 1 unit == 1 metre for the HUD) ---
   // FINISH_Z is imported from the collision kernel (the real finish trigger) so the HUD,
   // gates, ghost, and splits can't drift from where the run actually ends.
-  const START_Z = -15;
-  const CHECKPOINT_Z = [-60, -105, -150]; // intermediate gates; finish handled separately
+  // These are the CANONICAL course. A long-descent preview (src/descent.ts) swaps in
+  // its own start, gates, finish and length while it is active: syncLayout() below
+  // copies the active plan into the working values, and restores these without one.
+  const CANONICAL_START_Z = -15;
+  const CANONICAL_CHECKPOINT_Z = [-60, -105, -150]; // intermediate gates; finish handled separately
   const GATE_HALF_WIDTH = 9;              // poles sit at x = +/- this, framing the lane
   const FINISH_HALF_WIDTH = 14;
-  const COURSE_LENGTH = Math.abs(FINISH_Z - START_Z);
+  let START_Z = CANONICAL_START_Z;
+  let courseFinishZ = FINISH_Z;
+  let CHECKPOINT_Z: number[] = CANONICAL_CHECKPOINT_Z;
+  let gateHalfWidths: number[] = CANONICAL_CHECKPOINT_Z.map(() => GATE_HALF_WIDTH);
+  let finishHalfWidth = FINISH_HALF_WIDTH;
+  let COURSE_LENGTH = Math.abs(FINISH_Z - START_Z);
+  let layoutPlan: DescentPlan | null = null;
 
   // Ghost sampling cadence
   const SAMPLE_INTERVAL = 0.05; // seconds between recorded trajectory samples (~20 Hz)
@@ -194,8 +204,33 @@ export const CourseModule = (function () {
   let airScore = 0;            // accumulated air-score for this run (meaningful jumps #47)
 
   // Combined list of split gates (checkpoints then finish)
-  const splitPoints: SplitPoint[] = CHECKPOINT_Z.map((z, i) => ({ z, label: `CHECKPOINT ${i + 1}` }))
-    .concat([{ z: FINISH_Z, label: 'Finish' }]);
+  function buildSplitPoints(): SplitPoint[] {
+    return CHECKPOINT_Z.map((z, i) => ({ z, label: `CHECKPOINT ${i + 1}` }))
+      .concat([{ z: courseFinishZ, label: 'Finish' }]);
+  }
+  let splitPoints: SplitPoint[] = buildSplitPoints();
+
+  /** Adopt the active descent's layout, or the canonical one when none is active.
+   *  Cheap when nothing changed; called wherever the layout is about to be read. */
+  function syncLayout(): void {
+    const plan = getActiveDescent();
+    if (plan === layoutPlan) return;
+    layoutPlan = plan;
+    START_Z = plan ? plan.startZ : CANONICAL_START_Z;
+    courseFinishZ = plan ? plan.finishZ : FINISH_Z;
+    CHECKPOINT_Z = plan ? plan.checkpoints.map(gate => gate.z) : CANONICAL_CHECKPOINT_Z;
+    gateHalfWidths = plan
+      ? plan.checkpoints.map(gate => gate.halfWidth)
+      : CANONICAL_CHECKPOINT_Z.map(() => GATE_HALF_WIDTH);
+    finishHalfWidth = plan ? plan.finish.halfWidth : FINISH_HALF_WIDTH;
+    COURSE_LENGTH = Math.abs(courseFinishZ - START_Z);
+    splitPoints = buildSplitPoints();
+  }
+
+  /** Centre of the run at `z`: the descent's lane below the forest, else the course line. */
+  function gateLaneX(z: number): number {
+    return layoutPlan ? descentLaneX(z, activeLaneX) : activeLaneX(z);
+  }
 
   const reduceMotion = typeof window !== 'undefined' &&
     window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -321,11 +356,11 @@ export const CourseModule = (function () {
   // `laneOffset` shifts the whole gate laterally onto the run's centerline at this z
   // (0 for straight tiers ⇒ the gate is built exactly as before). The terrain heights
   // are sampled at the shifted pole positions so the poles still meet the ground.
-  function makeGate(zPos: number, colorHex: number, label: string, isFinish: boolean, laneOffset = 0): THREE.Group {
+  function makeGate(zPos: number, colorHex: number, label: string, isFinish: boolean, laneOffset = 0,
+    halfW = isFinish ? FINISH_HALF_WIDTH : GATE_HALF_WIDTH): THREE.Group {
     const sampleHeight = getTerrainHeight;
     if (!sampleHeight) throw new Error('CourseModule.makeGate called before init()');
     const group = new THREE.Group();
-    const halfW = isFinish ? FINISH_HALF_WIDTH : GATE_HALF_WIDTH;
     const poleMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6 });
     const poleHeight = isFinish ? 9 : 6;
     const poleRadius = isFinish ? 0.35 : 0.25;
@@ -398,9 +433,9 @@ export const CourseModule = (function () {
     CHECKPOINT_Z.forEach((z, i) => {
       // Single source of truth for the label so the 3D banner and the HUD/result
       // table never drift apart (was "CHECKPOINT n" here vs "CP n" in the HUD).
-      group.add(makeGate(z, palette[i % palette.length]!, splitPoints[i]!.label, false, activeLaneX(z)));
+      group.add(makeGate(z, palette[i % palette.length]!, splitPoints[i]!.label, false, gateLaneX(z), gateHalfWidths[i]));
     });
-    group.add(makeGate(FINISH_Z, 0xffd700, 'FINISH', true, activeLaneX(FINISH_Z)));
+    group.add(makeGate(courseFinishZ, 0xffd700, 'FINISH', true, gateLaneX(courseFinishZ), finishHalfWidth));
 
     scene.add(group);
   }
@@ -578,6 +613,7 @@ export const CourseModule = (function () {
   // ---------------------------------------------------------------------------
 
   function init(opts: CourseInitOptions) {
+    syncLayout();
     scene = opts.scene;
     getTerrainHeight = opts.getTerrainHeight;
     createSnowman = opts.createSnowman;
@@ -599,6 +635,7 @@ export const CourseModule = (function () {
 
   // Called from resetSnowman(): start a fresh timed run.
   function reset() {
+    syncLayout();
     nextIndex = 0;
     furthestZ = START_Z;
     runSplits = [];
@@ -638,6 +675,7 @@ export const CourseModule = (function () {
   /** A collision can end the run inside the kernel, before update sees that
    * step. Include its position without committing a split or a ghost sample. */
   function getProgress(z = furthestZ) {
+    syncLayout();
     const reached = Number.isFinite(z) ? Math.min(z, furthestZ) : furthestZ;
     return {
       fraction: distanceDown(reached) / COURSE_LENGTH,
@@ -791,8 +829,8 @@ export const CourseModule = (function () {
         recordSamples.push({
           t: totalTime,
           x: lastReal ? lastReal.x : 0,
-          y: lastReal ? lastReal.y : (getTerrainHeight ? getTerrainHeight(0, FINISH_Z) : 0),
-          z: FINISH_Z,
+          y: lastReal ? lastReal.y : (getTerrainHeight ? getTerrainHeight(0, courseFinishZ) : 0),
+          z: courseFinishZ,
           rot: lastReal ? lastReal.rot : Math.PI
         });
         localStorage.setItem(ghostKey(), JSON.stringify(recordSamples));
@@ -828,7 +866,9 @@ export const CourseModule = (function () {
     }
     if (getRunStamp().practice) {
       return buildResultPanel(totalTime, previousBest, false, false,
-        { key: 'finish', icon: '\u{1F9EA}', label: 'Practice run \u2014 custom mountain' }, false);
+        { key: 'finish', icon: '\u{1F9EA}', label: layoutPlan
+          ? 'Preview run \u2014 long descent, unranked'
+          : 'Practice run \u2014 custom mountain' }, false);
     }
     if (!recordEligible) {
       return buildResultPanel(totalTime, previousBest, false, false,
@@ -983,13 +1023,15 @@ export const CourseModule = (function () {
     // Capture the played world, not the next tier chosen in the replay picker.
     const dailyForShare = getDailyChallenge();
     const stamp = getRunStamp();
+    // A long-descent preview on the canonical world shares no seed (and never the flag).
+    const sharedSeed = dailyForShare ? undefined : sharePracticeSeed(stamp);
     panel.appendChild(buildShareControls({
       time: totalTime,
       isBest,
       difficulty: getDifficulty ? getDifficulty() : DEFAULT_DIFFICULTY,
       airScore,
       practice: stamp.practice || !compareBest,
-      ...(stamp.practice && !dailyForShare && stamp.seed !== null ? { practiceSeed: stamp.seed } : {}),
+      ...(sharedSeed !== undefined ? { practiceSeed: sharedSeed } : {}),
       ...(dailyForShare ? { dailyChallenge: dailyForShare } : {}),
       dailyEligible: dailyForShare !== null && compareBest,
       getCapture: getCaptureContext,
@@ -1041,7 +1083,7 @@ export const CourseModule = (function () {
     reset,
     update,
     getProgress,
-    firstCheckpointZ: CHECKPOINT_Z[0]!,
+    get firstCheckpointZ(): number { syncLayout(); return CHECKPOINT_Z[0]!; },
     flashAir,
     flashClear,
     flashDodge,
@@ -1052,7 +1094,10 @@ export const CourseModule = (function () {
     getCaptureContext,
     teardown,
     // exposed for potential tests
-    _config: { START_Z, FINISH_Z, CHECKPOINT_Z, COURSE_LENGTH, splitPoints }
+    get _config() {
+      syncLayout();
+      return { START_Z, FINISH_Z: courseFinishZ, CHECKPOINT_Z, COURSE_LENGTH, splitPoints };
+    }
   };
 })();
 

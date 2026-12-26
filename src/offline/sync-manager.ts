@@ -190,11 +190,15 @@ export interface ResultSyncState {
   anonymous: boolean;
   /** True for a ?seed= practice WORLD (#403): nothing is saved at all. */
   practiceWorld?: boolean;
+  /** True for a long-descent preview (?descent=long): a different, unranked course. */
+  descentPreview?: boolean;
   /** True when the run was flagged timing-compromised (#403 review): heavy
    *  stalls gave it slow motion, so nothing was recorded at all. */
   timingCompromised?: boolean;
 }
 
+/** Long-descent preview copy: the course is not the ranked one, so nothing is kept. */
+export const RESULT_DESCENT_PREVIEW_COPY = 'Long descent preview. This run is unranked and nothing was saved.';
 /** Practice-tier copy (unranked): best times stay local, no global board. */
 export const RESULT_UNRANKED_COPY = 'Practice run. Best times stay on this device.';
 /**
@@ -233,6 +237,7 @@ export const RESULT_LEADERBOARD_UNAVAILABLE_COPY = 'The leaderboard is unavailab
  * leaderboard-unavailable.
  */
 export function resultSyncStatusCopy(state: ResultSyncState): string | null {
+  if (state.descentPreview) return RESULT_DESCENT_PREVIEW_COPY;
   if (state.practiceWorld) return RESULT_PRACTICE_WORLD_COPY;
   if (state.timingCompromised) return RESULT_TIMING_COMPROMISED_COPY;
   if (!state.ranked) return RESULT_UNRANKED_COPY;

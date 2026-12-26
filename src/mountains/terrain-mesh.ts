@@ -19,12 +19,15 @@ import {
   applySnowVertexColors,
   applySmoothShadingNormals,
 } from './snow-surface.js';
-import { addRocks, type RockPosition } from './rocks.js';
+import { addDescentRocks, addRocks, type RockHazardPosition, type RockPosition } from './rocks.js';
 import { applyBankRock } from './bank-rock.js';
 import { addContactShadows } from './contact-shadows.js';
 import { getTerrainHeight as sampleTerrainHeight } from './terrain.js';
 import { Sky } from '../sky.js';
-import { withGameplayStream } from '../run-context.js';
+import { getRunStamp, withGameplayStream } from '../run-context.js';
+import { descentObstacles, getActiveDescent } from '../descent.js';
+import { activeLaneX } from '../course-line.js';
+import { addDescentGround, addDescentVillage } from './descent-ground.js';
 
 // Create Terrain (Natural Mountain).
 //
@@ -139,10 +142,31 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
     console.warn("Trees module not found, skipping tree creation");
   }
 
+  // Long-descent preview (src/descent.ts): boulders and cabin colliders for the
+  // added ground. Placed after the canonical rocks and trees, so the forest
+  // stretch keeps today's obstacles exactly. Trees.addTrees appended its own.
+  const descent = getActiveDescent();
+  if (descent) {
+    const obstacles = descentObstacles(descent, getRunStamp().seed ?? 0, activeLaneX);
+    rockPositions.push(...addDescentRocks(scene, obstacles.rocks, allRocks));
+    for (const collider of descent.colliders) {
+      const y = sampleTerrainHeight(collider.x, collider.z);
+      // The kernel derives a hazard's radius from its size; 3 gives the 3-unit cap.
+      const hazard: RockHazardPosition = { x: collider.x, y, z: collider.z, size: collider.radius, topY: y + collider.height, kind: collider.kind };
+      rockPositions.push(hazard);
+    }
+  }
+
   // Baked contact-AO blobs under each tree + large rock (issue #17) so obstacles read
   // as grounded against the bright snow instead of floating. One InstancedMesh (one draw
   // call) — reuses the positions trees/rocks already produced; render-only, no physics.
   addContactShadows(scene, treePositions, allRocks, sampleTerrainHeight);
+
+  // The added sheet and its cabins come last and draw no shared random numbers.
+  if (descent) {
+    addDescentGround(scene, descent, terrain, banked);
+    addDescentVillage(scene, descent, sampleTerrainHeight);
+  }
 
   return { terrain, treePositions, rockPositions };
 }

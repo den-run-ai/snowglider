@@ -2,6 +2,11 @@
 // Measure every tier using the SAME corridor/kicker controller as winnability G5.
 // These are sampled, hazard-cleared engine runs, not a proof of the fastest possible
 // input sequence or a real-player success rate. Keep unmeasured tiers unranked.
+//
+// `npm run test:floor -- --descent=long` measures the long-descent preview
+// (docs/LONG_DESCENT.md) with the same riders instead. The preview is unranked,
+// so that mode reports distributions and checks finishability only: it has no
+// floor to validate. The default mode is unchanged.
 const { pathToFileURL } = require('url');
 const path = require('path');
 const g = /** @type {any} */ (globalThis);
@@ -17,6 +22,49 @@ try { Object.defineProperty(global, 'navigator', { value: { webdriver: false }, 
   const { FIXED_DT } = await import('../../src/game/main-loop.ts');
   const { MIN_SCORE_TIME_BY_DIFFICULTY } = await import('../../src/score-limits.ts');
   const { JUMP_BOOST_CAP, JUMP_BOOST_PER_SEC, LANDING_CLEAN_ALIGN } = await import('../../src/snowman/physics.ts');
+
+  if (process.argv.includes('--descent=long')) {
+    const { createLongDescent, descentLaneX } = await import('../../src/descent.ts');
+    console.log('=== Long-descent preview: per-tier finish distributions (unranked; no floor applies) ===');
+    console.log(`dt ${FIXED_DT} | ${ENSEMBLE_SEEDS.length} predetermined seeds per tier/policy | canonical course ${CourseModule._config.COURSE_LENGTH} m`);
+    console.log('Real tier tuning, seeded corridor and kickers, the level\'s avalanche with the preview\'s start and run-out rules; trees/rocks cleared.');
+    console.log('  tier    policy  finish   min/median/p95/max (seconds)       top speed   canonical median');
+    let lost = 0;
+    for (const config of DIFFICULTIES) {
+      const creek = !config.ski.manualJump ? 'swale' : config.line.curviness > 0 ? 'gully' : 'dip';
+      const plan = createLongDescent({ creek });
+      // A rider who steers but never tucks: the slowest honest way down.
+      const coast = ({ pos, line }) => {
+        const err = pos.x - descentLaneX(pos.z - 10, line.laneX);
+        return { left: err > 1, right: err < -1, up: false, down: false, jump: false };
+      };
+      const policies = [
+        { name: 'tuck', options: { mode: 'none' }, mustFinish: true },
+        { name: 'single', options: { mode: 'single' }, mustFinish: false },
+        { name: 'chain', options: { mode: 'chain' }, mustFinish: false },
+        { name: 'coast', options: { steer: coast, withAvalanche: false }, mustFinish: true },
+      ];
+      for (const policy of policies) {
+        if (!config.ski.manualJump && (policy.name === 'single' || policy.name === 'chain')) continue;
+        const seeds = policy.name === 'coast' ? ENSEMBLE_SEEDS.slice(0, 6) : ENSEMBLE_SEEDS;
+        const runs = seeds.map(seed => runTierDescent(seed, config.id, { ...policy.options, descent: plan }));
+        const times = summarizeTimes(runs);
+        const canonical = policy.name === 'coast' ? null
+          : summarizeTimes(seeds.map(seed => runTierDescent(seed, config.id, policy.options)));
+        const distribution = [times.min, times.median, times.p95, times.max]
+          .map(t => Number.isFinite(t) ? t.toFixed(2) : 'DNF').join('/');
+        const reference = canonical ? (Number.isFinite(canonical.median) ? `${canonical.median.toFixed(2)}s` : 'DNF') : 'n/a';
+        console.log(`  ${config.id.padEnd(7)} ${policy.name.padEnd(6)} ${String(times.count).padStart(2)}/${seeds.length}    ${distribution.padEnd(34)} ${Math.max(...runs.map(r => r.maxSpeed)).toFixed(2)} m/s   ${reference}`);
+        if (policy.mustFinish && times.count !== seeds.length) lost++;
+        if (!runs.every(r => Number.isFinite(r.maxSpeed) && Number.isFinite(r.z))) lost++;
+      }
+      console.log(`    ${config.id}: course ${plan.courseLength} m, creek ${creek}`);
+    }
+    console.log('\nLimits: one lane-following controller per policy; hazards cleared (tests/descent-world-tests.js runs the real hazards).');
+    console.log('Jump policies may be buried by the slide on Black and Expert, as they are on the canonical course.');
+    console.log(`\nLONG DESCENT FINISHABILITY: ${lost ? 'FAIL' : 'OK'} (${lost} failed gates)`);
+    process.exit(lost ? 1 : 0);
+  }
 
   console.log('=== Per-tier finish distributions and plausibility-floor evidence ===');
   console.log(`dt ${FIXED_DT} | course ${CourseModule._config.COURSE_LENGTH} m | ${ENSEMBLE_SEEDS.length} predetermined seeds per tier/policy`);

@@ -46,6 +46,8 @@ export interface RenderedRockPosition {
  *  depth (see rotatedSummit) and is REQUIRED on every hazard addRocks returns. */
 export interface RockHazardPosition extends RenderedRockPosition {
   topY: number;
+  /** Set on a long descent's cabin colliders, which share this list. */
+  kind?: 'cabin';
 }
 
 /** Back-compat alias (the pre-#348 name most callers import). */
@@ -1224,4 +1226,35 @@ export function addRocks(
 
   console.log(`Mountains.addRocks: Created ${collisionRockPositions.length} rock positions for collision detection`);
   return collisionRockPositions;
+}
+
+/**
+ * Boulders for a long descent's added ground (src/descent.ts). Called after the
+ * canonical rocks AND trees are placed, so the draws a rock's shape makes cannot
+ * move any canonical obstacle. Returns the collidable ones; every rendered rock
+ * is also pushed to `outAllRendered` for its contact shadow.
+ */
+export function addDescentRocks(
+  scene: THREE.Scene,
+  spots: ReadonlyArray<{ x: number; z: number; size: number }>,
+  outAllRendered?: RenderedRockPosition[],
+): RockHazardPosition[] {
+  const hazards: RockHazardPosition[] = [];
+  for (const spot of spots) {
+    const terrainHeight = getTerrainHeight(spot.x, spot.z);
+    const gradient = getTerrainGradient(spot.x, spot.z);
+    const seed = (Math.imul(Math.round(spot.x * 100), 73856093) ^ Math.imul(Math.round(spot.z * 100), 19349663)) >>> 0;
+    const { rock, summit } = buildRock(spot.size, { seed }, { x: spot.x, z: spot.z, slope: gradient });
+    const sink = rockSinkDepth(spot.size, Math.hypot(gradient.x, gradient.z), false);
+    rock.position.set(spot.x, terrainHeight - sink, spot.z);
+    rock.userData.descentRock = true;
+    scene.add(rock);
+    outAllRendered?.push({ x: spot.x, y: terrainHeight, z: spot.z, size: spot.size });
+    if (spot.size >= ROCK_COLLISION_MIN_SIZE) {
+      hazards.push({ x: spot.x, y: terrainHeight, z: spot.z, size: spot.size, topY: terrainHeight - spot.size * 0.3 + summit });
+    }
+  }
+  // Merge them like the canonical rocks, leaving the canonical batches as built.
+  batchStaticRocks(scene, rock => rock.userData.descentRock === true);
+  return hazards;
 }
