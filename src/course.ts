@@ -34,7 +34,7 @@ import { getDailyChallenge, sharePracticeSeed } from './daily-session.js';
 import { isDailyRunEligible } from './daily-challenge.js';
 import type { DailyBestResult } from './daily-records.js';
 import { FINISH_Z } from './snowman/collision.js'; // single source of truth for the finish trigger
-import { descentLaneX, getActiveDescent, type DescentPlan } from './descent.js';
+import { descentLaneX, getActiveDescent, inFinishBay, type DescentPlan } from './descent.js';
 import { buildShareControls } from './ui/share-menu.js';
 import type { CaptureContext } from './share-card.js';
 import { getDifficultyConfig, DEFAULT_DIFFICULTY, type Difficulty } from './difficulty.js';
@@ -703,7 +703,10 @@ export const CourseModule = (function () {
     if (hud.fill) hud.fill.style.width = `${(frac * 100).toFixed(1)}%`;
     if (hud.distance) {
       const remaining = Math.max(0, COURSE_LENGTH - progressed);
-      hud.distance.textContent = `${remaining.toFixed(0)} m to finish`;
+      // The preview finishes on level ice. A rider who brakes to a stop
+      // needs to know how to get moving again on keyboard or touch.
+      const hint = layoutPlan && inFinishBay(pos.x, pos.z) ? ' · Hold ↑ or Tuck' : '';
+      hud.distance.textContent = `${remaining.toFixed(0)} m to finish${hint}`;
     }
 
     // --- Split detection ---

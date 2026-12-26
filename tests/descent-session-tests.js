@@ -242,6 +242,34 @@ async function main() {
     assert.equal(CourseModule.getProgress(-195).fraction, 1);
   });
 
+  await runTest('the lake prompts a tuck only in the preview finish bay', async () => {
+    const THREE = await import('three');
+    const plan = D.createLongDescent();
+    Object.defineProperty(env.window.HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true, value: () => ({ fillRect() {}, fillText() {} }),
+    });
+    const hud = () => document.getElementById('courseHud')?.textContent ?? '';
+    try {
+      open('?descent=long');
+      D.setActiveDescent(plan);
+      CourseModule.init({ scene: new THREE.Scene(), getTerrainHeight: () => 0, createSnowman: () => new THREE.Group() });
+      CourseModule.reset();
+      CourseModule.update({ x: 0, y: 0, z: -190 }, 20);
+      assert.doesNotMatch(hud(), /Tuck/);
+      CourseModule.update({ x: 0, y: plan.iceY, z: plan.finishZ + 5 }, 60);
+      assert.match(hud(), /5 m to finish.*Hold ↑ or Tuck/);
+      CourseModule.reset();
+      assert.doesNotMatch(hud(), /Tuck/);
+      session.clearDailySession();
+      CourseModule.reset();
+      CourseModule.update({ x: 0, y: 0, z: -190 }, 20);
+      assert.equal(hud(), '5 m to finish');
+    } finally {
+      CourseModule.teardown();
+      session.clearDailySession();
+    }
+  });
+
   await runTest('a crash in the preview reports progress down the long course and stores no mark', async () => {
     const { buildRunProgress } = await import('../src/ui/run-progress.ts');
     open('?descent=long');

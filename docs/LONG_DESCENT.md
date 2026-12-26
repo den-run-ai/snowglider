@@ -91,8 +91,9 @@ The canonical height field and the canonical mesh grid are not edited.
   below the valley floor and it dips below the lake ice inside a finish bay
   (|x| ≤ 48, z ≤ −335) that lies inside the scenery's lake for every seed. The
   surface a rider stands on is the higher of the sheet and that level: lake ice
-  in the bay, valley floor elsewhere. The scenery's valley, lake and lodges are
-  not moved.
+  in the bay, valley floor elsewhere. The valley floor and lake stay in place.
+  During the preview, the east lodge and its baked shadow move from z = −339
+  to z = −400, beyond the lower sheet. All scenery lodges stay clear of the run.
 - **Off by default.** With no active descent every sampler takes the canonical
   path. `tests/descent-world-tests.js` checks that the canonical sheet's
   vertices are byte-identical with the preview on and off.
@@ -175,8 +176,8 @@ arrays.
   hazards (13 of the 15); the smaller ones are detail.
 - **Cabins:** one merged, vertex-coloured mesh. Each cabin has a grid of six
   circle colliders in the rock list, marked `kind: 'cabin'`, that covers its
-  whole footprint and stands no more than 0.75 m outside a wall. Three more
-  guard the middle of the scenery lodge that stands near the apron's east edge.
+  whole footprint and stands no more than 0.75 m outside a wall. Only these six
+  playable cabins contribute colliders.
 
 Mesh construction is wrapped in `withPrivateThreeRandom()`.
 
@@ -295,11 +296,9 @@ lost on the added ground.
   a frame-time measurement.
 - The browser spec runs on desktop Chromium and WebKit, not on the phone
   projects. Its rendering counters are Chromium only.
-- A no-input rider takes several minutes. The game expects the tuck key.
+- Coasting can take several minutes. At the lake the distance display prompts
+  the rider to hold the up arrow or the Tuck pad to carry speed across the ice.
 - The preview keeps today's side boundary: |x| > 120 ends the run.
-- The scenery lodge near the east edge stands about 3 m into the apron's
-  flank, about 100 m off the lane. Its size and turn are seeded, so its three
-  colliders guard only its middle: its outer walls can be skied through.
 - The lake is level. A rider who brakes to a stop on the ice, or on the flat
   beside the bay, stays there until the tuck key is pressed. A rider who does
   not brake carries enough speed off the bank to cross the line.

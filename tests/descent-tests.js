@@ -347,7 +347,7 @@ function near(a, b, eps, msg) {
       assert(cabin.z < runout.zTop && cabin.z > runout.zBottom, `cabin at ${cabin.z} stands in the run-out`);
       assert(ground(plan, cabin.x, cabin.z) > plan.iceY + 0.3, 'cabins stand on snow, not ice');
     }
-    const cabinColliders = plan.colliders.filter(c => Math.abs(c.x) < 40);
+    const cabinColliders = plan.colliders;
     // A cabin's own axes: along the long wall and across it, turned by its yaw.
     const local = (cabin, x, z) => {
       const cos = Math.cos(cabin.yaw), sin = Math.sin(cabin.yaw), dx = x - cabin.x, dz = z - cabin.z;
@@ -381,14 +381,8 @@ function near(a, b, eps, msg) {
     assert(gate && gate.halfWidth <= 12, 'the run-out gate fits between the cabins');
   });
 
-  runTest('the scenery lodge on the east arm is guarded', () => {
-    const guard = plan.colliders.filter(c => c.x > 90);
-    assert(guard.length === 3);
-    // The lodge's centre is at x = 104, z = -339 +/- 3. Its size and turn are
-    // seeded, so only the ground every such lodge stands on is guarded.
-    for (const z of [-336, -339, -342]) {
-      assert(guard.some(c => Math.hypot(104 - c.x, z - c.z) < c.radius), `lodge centre at z=${z} is covered`);
-    }
+  runTest('no invisible lodge collision remains on the east arm', () => {
+    assert(plan.colliders.every(c => c.x + c.radius < 90));
   });
 
   // --- Avalanche -------------------------------------------------------------
