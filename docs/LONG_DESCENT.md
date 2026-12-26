@@ -240,7 +240,7 @@ min / median / p95 / max.
 | Expert | one jump | 60/60 | 36.28 / 36.48 / 36.72 / 36.73 | 22.80 |
 | Expert | chained jumps | 0/60 | buried by the slide | 27.72 |
 
-A rider who never presses a key finishes on every level, with the avalanche
+A rider who steers without tucking finishes on every level, with the avalanche
 off: 353 s on Bunny, 239 s on Blue, 209 s on Black and 211 s on Expert
 (medians of six). Coasting is slow on today's course too: a Bunny coaster
 needs more than 100 s for the canonical 180 m.

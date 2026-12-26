@@ -190,6 +190,8 @@ declare global {
     diagnosticsEnabled?: boolean;
     sfxEnabled?: boolean;
     steerPromptEnabled?: boolean;
+    /** Lets a test earn, store and wear outfit pieces (src/wardrobe-store.ts). */
+    wardrobeEnabled?: boolean;
   }
 
   // Window members below are the remaining boot/auth/test seams. They are not

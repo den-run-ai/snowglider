@@ -43,6 +43,7 @@ import { startRunTelemetry, endRunTelemetry, markRunStep } from '../run-telemetr
 import { updateStatsHud, updateTimerDisplay, updateLevelHud } from '../ui/hud.js';
 import { showFatalErrorOverlay } from '../ui/fatal-error-overlay.js';
 import { showSteerPrompt, hideSteerPrompt, steerPromptSteered } from '../ui/steer-prompt.js';
+import { beginRunTally, noteAvalancheReleased, noteGradedLanding } from '../wardrobe-store.js';
 import { type SceneContext } from './scene-setup.js';
 import { type RunClockGuard } from './run-clock.js';
 import type { RenderQualityController } from './render-quality.js';
@@ -197,6 +198,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       comboStep = nextComboStep(comboStep, 'clear');
     }
     if (result.justLanded && result.landingQuality) {
+      noteGradedLanding(result.landingQuality); // outfit tally (cosmetic, src/wardrobe-store.ts)
       comboStep = nextComboStep(comboStep,
         result.landingQuality === 'clean' ? 'clean'
           : result.landingQuality === 'ok' ? 'ok'
@@ -295,6 +297,7 @@ export function createMainLoop(deps: MainLoopDeps) {
           (descent === null || canStartSlide(descent, pos.z))) {
         avalanche.trigger(snowman.position);
         state.avalancheTriggered = true;
+        noteAvalancheReleased(); // outfit tally: this flag clears once the slide passes
         console.log("Avalanche triggered! Distance traveled:", distanceTraveled.toFixed(1));
       }
       avalanche.updatePhysics(dt);
@@ -975,6 +978,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     lastResult = null;
     prevInAir = false;
     comboStep = 0; // a new run starts its style chain from ×1 (JP-7)
+    beginRunTally(); // and its outfit tally from nothing
     interpPrev.x = interpCur.x = pos.x;
     interpPrev.y = interpCur.y = pos.y;
     interpPrev.z = interpCur.z = pos.z;
