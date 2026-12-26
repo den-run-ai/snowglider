@@ -100,9 +100,32 @@ test.describe('avalanche view', () => {
 
   test('the camera tray button holds the look back, and only where manual view controls work', async ({ page }) => {
     test.setTimeout(120_000);
-    // Pin the tray open: it folds itself away during play otherwise.
-    await page.addInitScript(() => localStorage.setItem('snowglider.panelPinned.cameraControls', 'true'));
-    await startOn(page, 'bunny', true);
+    // Keep the live input handlers and renderer, but only draw the frames
+    // under test. Otherwise a software renderer spends most of the timeout
+    // running the mountain while Playwright interacts with the tray.
+    await page.addInitScript(() => {
+      localStorage.setItem('snowglider.panelPinned.cameraControls', 'true');
+      localStorage.setItem('snowgliderDifficulty', 'bunny');
+    });
+    await page.clock.install();
+    await gotoGame(page, '?intro=off');
+    await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+    await page.locator('#startGameButton').click();
+    await page.clock.runFor(50);
+    expect(await page.evaluate(() => (window as unknown as ViewWindow).gameActive)).toBe(true);
+    await page.keyboard.down('ArrowDown');
+
+    // A sweep takes under 300 ms of camera updates. Allow spare frames
+    // for the renderer to skip a tick when switching views.
+    const sweep = async (target: 0 | 1) => {
+      let weight = -1;
+      for (let i = 0; i < 8 && weight !== target; i++) {
+        await page.clock.fastForward(100);
+        weight = (await view(page)).weight;
+      }
+      expect(weight).toBe(target);
+    };
     if (await page.locator('#toggleCamera').getAttribute('aria-expanded') !== 'true') {
       await page.locator('#toggleCamera').click();
     }
@@ -115,14 +138,14 @@ test.describe('avalanche view', () => {
     const box = (await button.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await expect.poll(async () => (await view(page)).weight, { timeout: 15_000 }).toBe(1);
+    await sweep(1);
     await expect(button).toHaveAttribute('aria-pressed', 'true');
     expect((await view(page)).facingUphill).toBe(true);
     // Sliding off the button keeps the hold (pointer capture); letting go releases it.
     await page.mouse.move(box.x + box.width / 2, box.y - 80);
     expect((await view(page)).held).toBe(true);
     await page.mouse.up();
-    await expect.poll(async () => (await view(page)).weight, { timeout: 15_000 }).toBe(0);
+    await sweep(0);
     await expect(button).toHaveAttribute('aria-pressed', 'false');
 
     // First Person and the two cinematic cameras own their framing: the button is
@@ -132,7 +155,7 @@ test.describe('avalanche view', () => {
       await expect.poll(async () => (await view(page)).mode).toBe(mode);
       await expect(button).toBeDisabled();
       await page.keyboard.down('b');
-      await page.waitForTimeout(250);
+      for (let i = 0; i < 3; i++) await page.clock.fastForward(100);
       const state = await view(page);
       expect(state.held, `${mode}: B is ignored`).toBe(false);
       expect(state.weight).toBe(0);
@@ -143,7 +166,7 @@ test.describe('avalanche view', () => {
     await page.locator('[data-cam-mode="orbit"]').click();
     await expect(button).toBeEnabled();
     await page.keyboard.down('b');
-    await expect.poll(async () => (await view(page)).weight, { timeout: 15_000 }).toBe(1);
+    await sweep(1);
     await page.keyboard.press('v');
     const switched = await view(page);
     expect(switched.mode).toBe('firstPerson');
