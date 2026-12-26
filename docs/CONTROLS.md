@@ -22,10 +22,14 @@ screen refreshes still registers as a jump. Camera controls work separately.
 | **Q / E** or mouse drag | Camera tray orbit slider | Orbit around the skier. Mouse drag also adjusts pitch. | [Camera controls](../src/game/lifecycle.ts) |
 | **C** | Recenter button | Recenter behind the skier | [Camera controls](../src/game/lifecycle.ts) |
 | **+ / −** or mouse wheel | Camera tray + / − | Adjust zoom | [Camera controls](../src/game/lifecycle.ts) |
+| Hold **B** | Hold **Hold to look back** in the camera tray | **Look back.** The camera swings round to face up the hill for as long as you hold, then returns. Steering keeps working. | [Avalanche view](../src/camera-avalanche.ts) |
 | *(no input)* | — | **Idle wander** — a gentle auto-turn biased back toward center nudges the skier when neither steering direction is held. No-input coasting is the **deterministic baseline** and must stay byte-identical | [`PHYSICS.md` §3.5](PHYSICS.md#35-automatic-turning-idle-wander), §6 |
 
-Manual orbit, recenter and zoom work in Auto, Follow and Orbit. Use
+Manual orbit, recenter, zoom and look back work in Auto, Follow and Orbit. Use
 **Next view** or a mode in the camera tray to change the view.
+
+On a phone the camera tray starts folded, so looking back takes a tap to open
+it first. With reduced motion the look back is a cut and not a sweep.
 
 **Reset** starts the current run over. After a finish or crash, **Restart**
 uses the selected level. Both paths clear held inputs and refresh the Jump pad

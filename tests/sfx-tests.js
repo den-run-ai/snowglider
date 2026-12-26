@@ -22,7 +22,7 @@ async function main() {
   const Sfx = await import('../src/sfx.js');
   const { windGainForSpeed, windGainForField, carveGainForTechnique, avalancheGainForDistance,
     landGainForForce, howlGainForWind, howlFreqForGust,
-    rustleGainForForest, rustleFreqForGust, shedGainForDistance } = Sfx;
+    rustleGainForForest, rustleFreqForGust, shedGainForDistance, releaseCrackLayers } = Sfx;
 
   // --- wind bed gain -----------------------------------------------------------
   check('wind: idle floor at speed 0 (slope never silent)', windGainForSpeed(0) > 0 && windGainForSpeed(0) < 0.1);
@@ -113,6 +113,27 @@ async function main() {
   check('shed: negative distance treated as on top of the player (full)',
     approx(shedGainForDistance(-5), shedGainForDistance(0)));
 
+  // --- avalanche release: the crack as the slab breaks ------------------------------
+  // Pure data, so the shape is pinned here: a bright snap first, a low settling
+  // "whumpf" under it, all of it short enough to hand over to the rumble bed.
+  {
+    const layers = releaseCrackLayers();
+    const crack = layers.filter(l => l.kind === 'noise' && l.shape === 'highpass');
+    const whumpf = layers.filter(l => l.kind === 'tone');
+    check('release: has a bright crack layer and a low whumpf', crack.length === 1 && whumpf.length === 1);
+    check('release: the crack is the sharpest layer (fastest attack and decay)',
+      layers.every(l => crack[0].attack <= l.attack && crack[0].decay <= l.decay));
+    check('release: the crack starts bright and falls', crack[0].from >= 2000 && crack[0].to < crack[0].from);
+    check('release: the whumpf is a falling sub-bass tone', whumpf[0].from < 120 && whumpf[0].to < whumpf[0].from && whumpf[0].to >= 20);
+    check('release: every layer is finite, positive and inside the headroom',
+      layers.every(l => [l.from, l.to, l.peak, l.attack, l.decay, l.q].every(Number.isFinite)
+        && l.from > 0 && l.to > 0 && l.peak > 0 && l.peak <= 0.6 && l.attack > 0 && l.decay > 0));
+    check('release: over within about a second (the rumble bed takes over)',
+      layers.every(l => l.attack + l.decay <= 1.25));
+    check('release: a fresh, identical list each call (no shared mutable state, no randomness)',
+      releaseCrackLayers() !== layers && JSON.stringify(releaseCrackLayers()) === JSON.stringify(layers));
+  }
+
   // --- engine: inert + defensive in Node (no AudioContext) ---------------------
   const engine = Sfx.Sfx;
   check('engine: isEnabled() true', engine.isEnabled() === true);
@@ -123,6 +144,7 @@ async function main() {
     engine.updateSkiing(18, 'carve', false, 0.7); // 4-arg wind-field form (#253 PR5)
     engine.updateWindHowl(0.8, 0.6);         // no-op without a context (wind howl)
     engine.setAvalanche(true, 10);
+    engine.avalancheRelease();               // the slab-break crack: no-op without a context
     engine.jump();
     engine.land(0.8);
     engine.endRun('finish');

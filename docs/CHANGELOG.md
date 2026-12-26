@@ -11,6 +11,29 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## The avalanche in view — 2026-12-25
+
+- The Auto camera now rides above the slide. With the avalanche close it lifts
+  and moves to one shoulder, so the front of the slide fills the bottom of the
+  frame and the way ahead stays readable. It used to pull straight back, which
+  put the camera inside the powder: at 13 m the screen washed out, at 6 m it was
+  white.
+- When the slab breaks there is a crack and, on Auto, one short look back up the
+  hill. The look takes under a second. It waits for a clear moment, is skipped
+  or shortened when a tree or rock is close ahead, and ends at once on any
+  steering, brake or jump input. It is off with reduced motion.
+- Hold **B** to look back at the slide (Auto, Follow and Orbit). The camera tray
+  has a **Hold to look back** button for touch.
+- The slide reads as snow: white, lumpy chunks, a tall powder front that rolls
+  at the leading edge, and trees that shudder and dump their snow as the front
+  reaches them. The powder thins along the line from the camera to the snowman,
+  so he stays visible in every camera mode.
+- The red warning vignette is removed. Over snow it came out pink, and it tinted
+  the panels and buttons. Nothing colours the scene or the HUD during a slide now.
+- The warning banner and the distance meter are one compact strip, so they cover
+  less of the lane ahead.
+- Boulder physics, the trigger, the burial rule and dodge scoring are unchanged.
+
 ## A snowman that becomes yours — 2026-12-25
 
 - The snowman can now wear four pieces earned on the mountain. They change how

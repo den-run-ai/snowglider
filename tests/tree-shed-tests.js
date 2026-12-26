@@ -26,7 +26,7 @@ function assert(cond, name, message) {
 async function main() {
   const THREE = await import('three');
   const { Trees } = await import('../src/trees.js');
-  const { TreeShed, gustRisingEdge, selectShedTargets, forestProximityAt } =
+  const { TreeShed, gustRisingEdge, selectShedTargets, forestProximityAt, selectFrontStrike, shudderLoad } =
     await import('../src/tree-shed.js');
   const { Wind, DEFAULT_WIND_CONFIG } = await import('../src/wind.js');
 
@@ -321,6 +321,115 @@ async function main() {
     Wind.reset();
     delete g.window;
     delete g.document;
+  }
+
+  // --- Avalanche front: the slide strikes the trees it reaches ------------------------
+  // The front is a read-only pair of queries (AvalancheSystem implements them). A fake
+  // front here: boulders in a band from x = -10..10, leading edge at `frontZ`.
+  {
+    const band = (frontZ) => ({
+      getFrontZ: () => frontZ,
+      reaches: (x, z, radius) => Math.abs(x) <= 10 + radius && z >= frontZ - radius,
+    });
+    const row = [
+      { x: 0, y: 0, z: -30, scale: 1 },   // 0: in the slide's path, far downhill
+      { x: 4, y: 0, z: -12, scale: 1 },   // 1: in the path, nearer
+      { x: 60, y: 0, z: -12, scale: 1 },  // 2: beside the slide
+      { x: 0, y: 0, z: 40, scale: 1 },    // 3: far uphill, long passed
+      { x: -3, y: 0, z: -11, scale: 1 }   // 4: in the path, nearer
+    ];
+    const struck = new Uint8Array(row.length);
+    assert(selectFrontStrike(row, struck, band(Infinity), 0, -20) === -1, 'no slide ⇒ no strike');
+    assert(selectFrontStrike(row, struck, band(0), 0, -20) === -1,
+      'trees still downhill of the front are not struck yet');
+    assert(struck[3] === 1, 'a tree the front left behind is retired without a strike');
+    const first = selectFrontStrike(row, struck, band(-12), 0, -20);
+    assert(first === 1 || first === 4, 'the front strikes a tree it has just reached', `index ${first}`);
+    assert(first === 4 ? Math.hypot(-3 - 0, -11 + 20) <= Math.hypot(4 - 0, -12 + 20) : true,
+      'nearest-to-player first');
+    assert(struck[2] === 0, 'a tree beside the slide is left for later, not retired');
+    struck[first] = 1;
+    const second = selectFrontStrike(row, struck, band(-12), 0, -20);
+    assert(second !== first && (second === 1 || second === 4), 'then the next reached tree');
+    struck[second] = 1;
+    assert(selectFrontStrike(row, struck, band(-12), 0, -20) === -1, 'each tree is struck once per slide');
+    assert(selectFrontStrike(row, struck, band(-31), 0, -20) === 0, 'the front moving on reaches the next tree');
+    const far = new Uint8Array(row.length);
+    assert(selectFrontStrike(row, far, band(-12), 0, -500) === -1 && far[1] === 1,
+      'a strike too far from the player to see is retired, not staged');
+
+    // The shudder is a decaying wobble around the real load, inside the load range.
+    assert(shudderLoad(0.5, 0.7) === 0.5 && shudderLoad(0.5, 5) === 0.5, 'the shudder ends at the true load');
+    assert(shudderLoad(0.5, -1) === 0.5 && shudderLoad(NaN, 0.1) >= 0, 'bad inputs stay in range');
+    let swing = 0, late = 0;
+    for (let t = 0; t < 0.7; t += 0.005) {
+      const v = shudderLoad(0.5, t);
+      assert(v >= 0 && v <= 1, 'shudder stays within the load range');
+      swing = Math.max(swing, Math.abs(v - 0.5));
+      if (t > 0.55) late = Math.max(late, Math.abs(v - 0.5));
+    }
+    assert(swing > 0.15 && late < swing * 0.4, 'the shudder is visible, then dies away',
+      `peak ${swing.toFixed(2)}, late ${late.toFixed(2)}`);
+    assert(shudderLoad(0.02, 0.05) >= 0 && shudderLoad(0.98, 0.05) <= 1, 'clamped at the ends');
+  }
+
+  // The live system: a front sweeping down the real forest strikes trees one at a time,
+  // dumps their load, voices them, and a run reset restores everything.
+  {
+    const scene4 = new THREE.Scene();
+    const positions4 = Trees.addTrees(scene4);
+    Wind.configure({ baseStrength: 0, gustRange: 0, gustRate: 1, seed: 0 }); // calm: no gust sheds
+    Wind.reset();
+    TreeShed.reset();
+    TreeShed.configure({ gustEdge: 0.78, minStrength: 0.55, minLoad: 0.45, radius: 42, maxTrees: 3, cooldown: 2, keep: 0.22, shedRate: 1.6, reloadRate: 1 / 90 });
+    const zs = positions4.map(p => p.z);
+    const top = Math.max(...zs), bottom = Math.min(...zs);
+    const middle = positions4[Math.floor(positions4.length / 2)];
+    const player4 = { x: middle.x, y: middle.y, z: middle.z };
+    let frontZ = top + 10;
+    const everywhere = { getFrontZ: () => frontZ, reaches: () => true };
+    let events4 = 0, maxPerFrame = 0;
+    const seen = new Set();
+    for (let i = 0; i < 2000 && frontZ > bottom - 20; i++) {
+      frontZ -= 9 * 0.05; // a 9 m/s slide
+      Wind.update(0.05);
+      const evs = TreeShed.update(0.05, player4, positions4, scene4, everywhere);
+      maxPerFrame = Math.max(maxPerFrame, evs.length);
+      for (const e of evs) {
+        events4++;
+        assert(Number.isFinite(e.distance) && e.distance <= 75 + 1e-6, 'a strike is voiced with a finite, in-range distance');
+        const key = e.x + ',' + e.z;
+        assert(!seen.has(key), 'no tree is struck twice in one slide');
+        seen.add(key);
+      }
+    }
+    assert(events4 > 0, 'the slide front strikes trees near the player', `${events4} strikes`);
+    assert(maxPerFrame <= 1, 'one strike at a time (the puff pool budget)');
+    const st4 = Trees.getTreeLoadState();
+    let dumped4 = 0;
+    for (let i = 0; i < st4.count; i++) if (TreeShed.getLoad(i) < st4.baseLoads[i] - 1e-3) dumped4++;
+    assert(dumped4 > 0 && dumped4 <= events4, 'struck trees dumped their snow', `${dumped4} below base`);
+    // No front: no strikes (an ordinary run in calm air sheds nothing).
+    TreeShed.reset();
+    let quiet = 0;
+    for (let i = 0; i < 100; i++) { Wind.update(0.05); quiet += TreeShed.update(0.05, player4, positions4, scene4).length; }
+    quiet += TreeShed.update(0.05, player4, positions4, scene4, null).length;
+    assert(quiet === 0, 'without a slide the front sheds nothing');
+    let restored = true;
+    // 1e-3: a tree that finished re-ladening on its own rests within 1e-4 of base.
+    for (let i = 0; i < st4.count; i++) if (Math.abs(TreeShed.getLoad(i) - st4.baseLoads[i]) > 1e-3) restored = false;
+    assert(restored, 'reset() re-ladens every struck tree');
+    // After a reset the same slide strikes again (the struck marks were cleared).
+    frontZ = top + 10;
+    let again4 = 0;
+    for (let i = 0; i < 2000 && frontZ > bottom - 20; i++) {
+      frontZ -= 9 * 0.05;
+      again4 += TreeShed.update(0.05, player4, positions4, scene4, everywhere).length;
+    }
+    assert(again4 === events4, 'a new run replays the same strikes (deterministic, marks cleared)', `${again4} vs ${events4}`);
+    Wind.configure(DEFAULT_WIND_CONFIG);
+    Wind.reset();
+    TreeShed.teardown();
   }
 
   // --- Hygiene: deterministic by construction ---------------------------------------

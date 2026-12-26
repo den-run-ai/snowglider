@@ -14,6 +14,12 @@ import * as THREE from 'three';
 import { getTerrainGradientUncached } from './mountains/terrain.js';
 import { seatCameraAboveTerrain } from './camera-terrain.js';
 import { chooseAutoView, previewAutoTerrain, type CameraTree, type CameraRock } from './camera-auto.js';
+import {
+  avalancheChaseWeight, chaseFrameTargets, chaseSide, chaseShoulderYaw, CHASE_MAX_AUTOPITCH,
+  lookBackPose, lookBackSide, stepLookBackWeight, laneObstacleEta, planGlance, glanceDuration, glanceLooking,
+  GLANCE_IN, GLANCE_OUT, GLANCE_CANCEL_OUT, GLANCE_PENDING, GLANCE_ABORT_ETA,
+  type GlancePlan, type LookBackPose,
+} from './camera-avalanche.js';
 
 /**
  * Camera viewpoint modes (issue #305, cinematic modes #315). Manual/auto third-person
@@ -103,6 +109,12 @@ const AUTO_MOTION_REF = 6;
 const AUTO_MIN_AUTOZOOM = 0.75;
 const AUTO_MAX_AUTOZOOM = 1.9;
 const AUTO_MAX_AUTOPITCH = AUTO_SLOPE_PITCH + AUTO_AIR_PITCH;
+
+// --- Look back (hold B / the tray button) -----------------------------------
+// Seconds the held look-back takes to swing round to the slide and back. The pose and
+// the release glance that reuses it live in camera-avalanche.ts.
+const LOOKBACK_IN = 0.22;
+const LOOKBACK_OUT = 0.24;
 
 // --- Cinematic follow modes (cameraman + drone, issue #315) ---
 // Both frame the run like a ski film and lean into steep/expert terrain and jumps — the
@@ -240,6 +252,12 @@ export interface AutoFrameContext {
   /** Existing gameplay obstacle positions, read only for sightline selection. */
   treePositions?: readonly CameraTree[];
   rockPositions?: readonly CameraRock[];
+  /**
+   * True while the player holds a steering, brake or jump input. The release glance
+   * never starts while it is set and is abandoned the frame it becomes set, so an
+   * automatic look away can never cover a manoeuvre.
+   */
+  steerInput?: boolean;
 }
 
 /** Reusable vectors that carry smoothing state between frames. */
@@ -295,6 +313,32 @@ export class Camera {
   maxZoom: number;
   minPitch: number;
   maxPitch: number;
+
+  // --- Avalanche chase + look back (camera-avalanche.ts) ---
+  // All transient: none of it is a manual preference, so initialize() / setMode() /
+  // resetView() drop every field and a restart or mode change starts on the normal view.
+  /** Shoulder the Auto chase rides while a slide is close; 0 = no chase running. */
+  private chaseSideLock: 0 | 1 | -1 = 0;
+  /** The player is holding the look-back control. */
+  private lookBackHeld = false;
+  /** Cut instead of sweeping (prefers-reduced-motion). */
+  private lookBackInstant = false;
+  /** Linear 0..1 progress toward the reverse angle; the pose eases it. */
+  private lookBackWeight = 0;
+  /** Shoulder the current look back keeps from start to finish; 0 = none running. */
+  private lookBackShoulder: 0 | 1 | -1 = 0;
+  /** Seconds the current return to the normal view takes. */
+  private lookBackOutSeconds = LOOKBACK_OUT;
+  /** A running release glance, or null. */
+  private glance: { elapsed: number; plan: GlancePlan } | null = null;
+  /** Seconds left in which an armed release glance may still start; 0 = none armed. */
+  private glancePending = 0;
+  /** The look-back pose was written over the camera seat this frame. */
+  private lookBackApplied = false;
+  /** The smoothed seat the look-back pose replaced, restored before the next update. */
+  private readonly lookBackBase = new THREE.Vector3();
+  private readonly lookBackLook = new THREE.Vector3();
+  private readonly lookBackScratch: LookBackPose = { x: 0, y: 0, z: 0, lookX: 0, lookY: 0, lookZ: 0 };
 
   // --- Cameraman path-follow state (issue #357) ---
   // Recorded snowman path + the eased framing heading the cameraman follow reads instead of
@@ -420,6 +464,7 @@ export class Camera {
   setMode(mode: CameraMode): CameraMode {
     if (this.mode !== mode) { this.chaseHeading = null; this.autoYaw = 0; }
     this.mode = mode;
+    this.dropLookBack();
     // Neither chase view should inherit a side/front manual orbit from another
     // mode. The player's preferred zoom remains in effect.
     if (mode === 'auto' || mode === 'follow') this.recenter();
@@ -460,7 +505,58 @@ export class Camera {
     this.autoYaw = 0;
     this.lastTravelHeading = null;
     this.manualHoldFrames = 0;
+    this.dropLookBack();
     this.resetCameramanPath();
+  }
+
+  /**
+   * Hold (or release) the look-back view: while held the camera swings round to face
+   * back up the hill at the rider with the slide behind him; on release it returns.
+   * Honoured in the modes with manual view controls (Auto / Follow / Orbit); First
+   * Person and the cinematic follows keep their own framing. `instant` cuts instead
+   * of sweeping (prefers-reduced-motion). Render-only: never a persisted preference.
+   */
+  setLookBack(held: boolean, instant = false): void {
+    this.lookBackHeld = held && usesOrbitControls(this.mode);
+    this.lookBackInstant = instant;
+  }
+
+  /** True while the look-back control is held in a mode that honours it. */
+  isLookingBack(): boolean {
+    return this.lookBackHeld;
+  }
+
+  /**
+   * Arm the release glance: one short automatic look back at a slab that has just
+   * broken. Auto only. It starts within the next moments only if the rider is on the
+   * snow, the player is holding no steering/brake/jump input and the lane ahead is
+   * clear for long enough (shortened when an obstacle is nearer), and it is abandoned
+   * the instant any of that changes. The caller decides WHETHER a glance is wanted
+   * (never under reduced motion or automation); this only makes it safe.
+   */
+  armAvalancheGlance(): void {
+    if (this.mode !== 'auto') return;
+    this.glancePending = GLANCE_PENDING;
+  }
+
+  /** 0..1 progress of the look-back / glance sweep (diagnostics and tests). */
+  getLookBackWeight(): number {
+    return this.lookBackWeight;
+  }
+
+  /** Drop every avalanche-view transient (restart, mode change, view reset). */
+  private dropLookBack(): void {
+    this.chaseSideLock = 0;
+    this.lookBackHeld = false;
+    this.lookBackWeight = 0;
+    this.lookBackShoulder = 0;
+    this.lookBackOutSeconds = LOOKBACK_OUT;
+    this.glance = null;
+    this.glancePending = 0;
+    if (this.lookBackApplied) {
+      this.camera.position.copy(this.lookBackBase);
+      this.lookBackApplied = false;
+    }
   }
 
   /**
@@ -634,11 +730,22 @@ export class Camera {
     const ease = dtFrames === 1 ? AUTO_FRAME_EASE : easeFor(AUTO_FRAME_EASE, dtFrames);
     this.orbitYaw += (0 - this.orbitYaw) * ease;
     this.orbitPitch += (0 - this.orbitPitch) * ease;
-    const { zoom, pitch } = this.autoFrameTargets(
+    const slideDistance = ctx.avalancheDistance === undefined ? Infinity : ctx.avalancheDistance;
+    let { zoom, pitch } = this.autoFrameTargets(
       currentSpeed, slope, turnRate, aspect,
-      ctx.isInAir === true,
-      ctx.avalancheDistance === undefined ? Infinity : ctx.avalancheDistance, terrainRelief, obstaclePressure,
+      ctx.isInAir === true, slideDistance, terrainRelief, obstaclePressure,
     );
+    // Avalanche chase: the classic pull-back seats the camera INSIDE the powder (the
+    // follow distance exceeds the gap to the slide). Blend it out and lift overhead
+    // instead, so the camera rides above the cloud. See camera-avalanche.ts.
+    const chase = avalancheChaseWeight(slideDistance);
+    if (chase > 0) {
+      const calm = this.autoFrameTargets(
+        currentSpeed, slope, turnRate, aspect, ctx.isInAir === true, Infinity, terrainRelief, obstaclePressure,
+      );
+      ({ zoom, pitch } = chaseFrameTargets({ zoom, pitch }, calm, chase));
+      pitch = Math.min(pitch, CHASE_MAX_AUTOPITCH);
+    }
     this.autoZoom += (zoom - this.autoZoom) * ease;
     this.autoPitch += (pitch - this.autoPitch) * ease;
   }
@@ -758,6 +865,7 @@ export class Camera {
     this.chaseHeading = null;
     this.autoYaw = 0;
     this.lastTravelHeading = null;
+    this.dropLookBack();
     // A moving Auto/Follow entry starts at its live-speed follow distance. Keeping the
     // same value for the first update avoids a 15 -> 25 unit correction through
     // the fast entry ease on the next frame. With no velocity, spawn stays neutral.
@@ -810,6 +918,12 @@ export class Camera {
     const dtFrames = cameraFrameUnits(context);
     const previousFrame = this.frameCount;
     this.frameCount += dtFrames;
+    // The look-back pose is laid over the finished frame, never fed back into the
+    // smoothing below: put the smoothed seat back before this frame eases from it.
+    if (this.lookBackApplied) {
+      this.camera.position.copy(this.lookBackBase);
+      this.lookBackApplied = false;
+    }
     
     if (this.mode === "firstPerson") {
       this.updateFirstPerson(playerPosition, playerRotation, velocity);
@@ -878,6 +992,9 @@ export class Camera {
     const chaseYaw = this.chaseHeading ?? behindPose;
     let terrainPreview: ReturnType<typeof previewAutoTerrain> | null = null;
     let viewChoice = { yaw: 0, pressure: 0 };
+    // Avalanche chase (Auto only): ride above the powder on one shoulder while a slide
+    // is close. The shoulder is chosen once and held until the slide is gone.
+    const chase = this.mode === 'auto' ? avalancheChaseWeight(context.avalancheDistance ?? Infinity) : 0;
     if (this.mode === 'auto') {
       terrainPreview = previewAutoTerrain(playerPosition, velocity);
       const d = (this.minDistance + Math.min(1, currentSpeed / this.speedThreshold) * (this.maxDistance - this.minDistance)) * this.zoom * this.autoZoom;
@@ -909,7 +1026,13 @@ export class Camera {
       const slope = Math.max(Math.sqrt(grad.x * grad.x + grad.z * grad.z), terrainPreview?.slope ?? 0);
       this.applyAutoFrame(currentSpeed, slope, turnRate, this.camera.aspect, context, easingFrames,
         terrainPreview?.relief ?? 0, viewChoice.pressure);
-      this.autoYaw += (viewChoice.yaw - this.autoYaw) * easeFor(0.045, easingFrames);
+      if (chase > 0) {
+        if (this.chaseSideLock === 0) this.chaseSideLock = chaseSide(viewChoice.yaw, playerPosition.x);
+      } else {
+        this.chaseSideLock = 0;
+      }
+      const viewYaw = chase > 0 ? chaseShoulderYaw(viewChoice.yaw, this.chaseSideLock, chase) : viewChoice.yaw;
+      this.autoYaw += (viewYaw - this.autoYaw) * easeFor(0.045, easingFrames);
     } else if (this.mode === 'follow') {
       const ease = easingFrames === 1 ? AUTO_FRAME_EASE : easeFor(AUTO_FRAME_EASE, easingFrames);
       this.orbitYaw += (0 - this.orbitYaw) * ease;
@@ -1090,6 +1213,76 @@ export class Camera {
     
     // Save current position for next frame
     this.smoothingVectors.lastPosition.copy(this.camera.position);
+
+    this.applyLookBack(playerPosition, playerRotation, velocity, context, dtFrames / 60, currentSpeed);
+  }
+
+  /**
+   * Lay the look-back / release-glance view over the finished frame. Runs last, on
+   * the already-smoothed seat, and only swaps the camera's rendered pose: the seat it
+   * replaces is restored at the top of the next update, so the follow smoothing never
+   * eases from a look-back position and letting go returns exactly where the normal
+   * camera would have been. Deterministic (a rate times render seconds, no clock).
+   */
+  private applyLookBack(
+    playerPosition: THREE.Vector3, playerRotation: THREE.Euler, velocity: PlanarVelocity,
+    context: AutoFrameContext, dtSeconds: number, speed: number,
+  ): void {
+    const manual = this.lookBackHeld && usesOrbitControls(this.mode);
+    let glancing = false;
+    if (this.glance || this.glancePending > 0) {
+      // Any reason the player needs the normal view right now.
+      const blocked = this.mode !== 'auto' || manual || context.steerInput === true ||
+        context.isInAir === true || this.manualHoldFrames > 0 || !(speed > 1);
+      const eta = blocked ? 0 : laneObstacleEta(
+        playerPosition.x, playerPosition.z, velocity.x, velocity.z, context.treePositions, context.rockPositions);
+      if (this.glance) {
+        this.glance.elapsed += dtSeconds;
+        if (blocked || eta < GLANCE_ABORT_ETA) {
+          this.glance = null;
+          this.lookBackOutSeconds = GLANCE_CANCEL_OUT;
+        } else if (this.glance.elapsed >= glanceDuration(this.glance.plan)) {
+          this.glance = null;
+        } else {
+          glancing = glanceLooking(this.glance.elapsed, this.glance.plan);
+        }
+      } else {
+        this.glancePending = Math.max(0, this.glancePending - dtSeconds);
+        const plan = blocked ? 'skip' : planGlance(eta);
+        if (plan !== 'skip') {
+          this.glance = { elapsed: 0, plan };
+          this.glancePending = 0;
+          this.lookBackOutSeconds = GLANCE_OUT;
+          glancing = true;
+        }
+      }
+    }
+    if (manual) this.lookBackOutSeconds = this.lookBackInstant ? 0 : LOOKBACK_OUT;
+    const inSeconds = manual ? (this.lookBackInstant ? 0 : LOOKBACK_IN) : GLANCE_IN;
+    this.lookBackWeight = stepLookBackWeight(
+      this.lookBackWeight, manual || glancing ? 1 : 0, dtSeconds, inSeconds, this.lookBackOutSeconds);
+    if (!(this.lookBackWeight > 0)) {
+      this.lookBackShoulder = 0;
+      return;
+    }
+
+    // Ahead of TRAVEL (the eased chase heading), not the model yaw: a trick spin or a
+    // pose flip must not whip the reverse angle around the rider.
+    const aheadYaw = (this.chaseHeading ?? (playerRotation.y - Math.PI)) + Math.PI;
+    // One shoulder per look back, chosen as it starts (as the chase holds its side).
+    if (this.lookBackShoulder === 0) {
+      this.lookBackShoulder = lookBackSide(playerPosition, this.camera.position, aheadYaw);
+    }
+    const pose = lookBackPose(this.lookBackWeight, playerPosition, this.camera.position,
+      this.smoothingVectors.lookAtPosition, aheadYaw, this.lookBackScratch, this.lookBackShoulder);
+    this.lookBackBase.copy(this.camera.position);
+    this.lookBackApplied = true;
+    this.camera.position.set(pose.x, pose.y, pose.z);
+    this.lookBackLook.set(pose.lookX, pose.lookY, pose.lookZ);
+    seatCameraAboveTerrain(this.camera.position, this.lookBackLook);
+    this.camera.lookAt(this.lookBackLook);
+    // The skyline tilt belongs to the forward view: fade it out with the sweep.
+    if (this.skyTilt !== 0) this.camera.rotateX(this.skyTilt * (1 - this.lookBackWeight));
   }
   
   // Look over the crown instead of through it. A camera 2.5 units aft

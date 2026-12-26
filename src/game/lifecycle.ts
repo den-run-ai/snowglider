@@ -91,6 +91,8 @@ export function createLifecycle(deps: LifecycleDeps) {
     // Reset the snowman + player physics state (position, velocity, camera, and the
     // air/auto-turn scalars) to the start of a run.
     Physics.resetPlayer(player, snowman, Snow.getTerrainHeight, cameraManager);
+    // Re-seating the camera drops a held look back; the tray button follows.
+    syncLookBackButton();
 
     // Snap the cosmetic flex layer (squash/jiggle/head-bob) back to a neutral pose so a
     // new run starts clean (issue #53). Purely visual; no physics impact.
@@ -262,6 +264,8 @@ export function createLifecycle(deps: LifecycleDeps) {
 
     const summary = document.getElementById('cameraModeSummary');
     if (summary) summary.textContent = label;
+    // A mode change or a view reset drops a held look back inside the camera.
+    syncLookBackButton();
 
     // Highlight the active mode chip in the camera tray, and disable the orbit/zoom widgets
     // in the modes that ignore manual view controls (first person + the cinematic follows).
@@ -422,6 +426,44 @@ export function createLifecycle(deps: LifecycleDeps) {
     zoomRow.append(zoomOut, zoomLabel, zoomIn);
     content.appendChild(zoomRow);
 
+    // Look back: a HOLD button (the touch / pointer twin of the B key). While it is
+    // held the camera faces back up the hill at the rider; letting go returns it. It
+    // sits in the tray, clear of the Jump and Brake pads, and tray touches are already
+    // excluded from steering, so a second finger keeps skiing while one holds it.
+    // It fills the spare width of the zoom row: a row of its own made the open tray
+    // tall enough to reach the Controls panel on a 720-high window.
+    const lookBackBtn = document.createElement('button');
+    lookBackBtn.type = 'button';
+    lookBackBtn.id = 'cameraLookBackBtn';
+    lookBackBtn.textContent = 'Hold to look back';
+    lookBackBtn.title = 'Hold to look back up the hill (B)';
+    lookBackBtn.setAttribute('aria-label', 'Hold to look back up the hill (B)');
+    lookBackBtn.setAttribute('aria-pressed', 'false');
+    lookBackBtn.setAttribute('data-cam-orbit', 'lookback');
+    const holdLookBack = (event: Event) => {
+      if (lookBackBtn.disabled) return;
+      event.preventDefault(); // no long-press callout / text selection while held
+      setLookBack(true);
+    };
+    const releaseLookBack = () => setLookBack(false);
+    lookBackBtn.addEventListener('pointerdown', (event) => {
+      // Keep receiving the release even if the finger slides off the button.
+      try { lookBackBtn.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
+      holdLookBack(event);
+    }, listenerOpts);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture', 'blur'] as const) {
+      lookBackBtn.addEventListener(type, releaseLookBack, listenerOpts);
+    }
+    lookBackBtn.addEventListener('contextmenu', (event) => event.preventDefault(), listenerOpts);
+    // Keyboard focus on the button: Space / Enter hold it like a pointer does.
+    lookBackBtn.addEventListener('keydown', (event) => {
+      if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) holdLookBack(event);
+    }, listenerOpts);
+    lookBackBtn.addEventListener('keyup', (event) => {
+      if (event.key === ' ' || event.key === 'Enter') releaseLookBack();
+    }, listenerOpts);
+    zoomRow.appendChild(lookBackBtn);
+
     document.body.appendChild(tray);
 
     // Wire the collapse toggle / header tap / horizontal swipe, reusing the shared HUD
@@ -466,10 +508,22 @@ export function createLifecycle(deps: LifecycleDeps) {
           break;
         case '+': case '=': cameraManager.adjustZoom(ZOOM_IN_STEP); break;
         case '-': case '_': cameraManager.adjustZoom(ZOOM_OUT_STEP); break;
+        // Hold B to look back up the hill; the keyup below lets go.
+        case 'b': case 'B': if (!event.repeat) setLookBack(true); break;
         default: return;
       }
     };
     window.addEventListener('keydown', handleCameraKey, listenerOpts);
+    // Letting go is never gated: a release must always land, even if the run ended,
+    // the mode changed or focus moved while B was down. Losing the window releases too.
+    window.addEventListener('keyup', (event: KeyboardEvent) => {
+      if (event.key === 'b' || event.key === 'B') setLookBack(false);
+    }, listenerOpts);
+    window.addEventListener('blur', () => setLookBack(false), listenerOpts);
+    // A hidden tab can swallow the keyup, as it can for the ski keys (controls.ts).
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) setLookBack(false);
+    }, listenerOpts);
 
     // --- Mouse wheel: zoom the third-person rig (ignored over scrollable UI / FP) ---
     const handleWheel = (event: WheelEvent) => {
@@ -512,6 +566,21 @@ export function createLifecycle(deps: LifecycleDeps) {
     window.addEventListener('pointermove', handlePointerMove, listenerOpts);
     window.addEventListener('pointerup', endDrag, listenerOpts);
     window.addEventListener('pointercancel', endDrag, listenerOpts);
+  }
+
+  // Hold / release the look-back view (B key, tray button). Reduced motion gets a cut
+  // instead of the sweep. The tray button mirrors the held state for assistive tech.
+  function setLookBack(held: boolean) {
+    const reduceMotion = typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    cameraManager.setLookBack(held && state.gameActive, reduceMotion);
+    syncLookBackButton();
+  }
+
+  // Show the tray button as pressed only while the camera is really looking back.
+  function syncLookBackButton() {
+    const button = document.getElementById('cameraLookBackBtn');
+    if (button) button.setAttribute('aria-pressed', cameraManager.isLookingBack() ? 'true' : 'false');
   }
 
   // Nudge the orbit yaw by a keyboard/button step and keep the slider in sync.

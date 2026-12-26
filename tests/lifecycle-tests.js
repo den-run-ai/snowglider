@@ -140,8 +140,12 @@ async function main() {
     const cam = /** @type {any} */ ({
       mode: 'auto',
       orbitYaw: 0,
-      toggleCameraMode() { this.mode = 'follow'; return this.mode; },
-      setMode(m) { this.mode = m; calls.push(['setMode', m]); return m; },
+      held: false,
+      toggleCameraMode() { this.mode = 'follow'; this.held = false; return this.mode; },
+      // Like the real camera, a mode change drops a held look back.
+      setMode(m) { this.mode = m; this.held = false; calls.push(['setMode', m]); return m; },
+      setLookBack(held) { this.held = held; },
+      isLookingBack() { return this.held; },
       cycleMode() { return this.mode; },
       initialize() {},
       orbit(dy) { calls.push(['orbit', dy]); },
@@ -240,6 +244,28 @@ async function main() {
     slider.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'q', bubbles: true }));
     check('focused slider owns its keys without changing the orbit through Q',
       calls.filter(c => c[0] === 'orbit').length === sliderOrbitsBefore);
+
+    // Hold to look back: the tray button shows it only while the camera is really
+    // looking back. A mode change with B still down drops it inside the camera.
+    const lookBack = /** @type {HTMLButtonElement} */ (document.getElementById('cameraLookBackBtn'));
+    fireWindow('keydown', { key: 'b' });
+    check('B holds the look back and the tray button shows it',
+      cam.held === true && lookBack.getAttribute('aria-pressed') === 'true');
+    chip('follow').click();
+    check('a mode change with B still down clears the pressed state',
+      cam.held === false && lookBack.getAttribute('aria-pressed') === 'false');
+    fireWindow('keyup', { key: 'b' });
+    fireWindow('keydown', { key: 'b' });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+    document.dispatchEvent(new dom.window.Event('visibilitychange'));
+    delete (/** @type {any} */ (document)).hidden;
+    check('hiding the tab lets go of a held look back',
+      cam.held === false && lookBack.getAttribute('aria-pressed') === 'false');
+    fireWindow('keyup', { key: 'b' });
+    // A row of its own made the open tray reach the Controls panel on a 720-high window.
+    check('the look-back button shares the zoom row',
+      lookBack.parentElement === /** @type {Element} */ (
+        document.querySelector('#cameraControls [data-cam-zoom="out"]')).parentElement);
 
     // First person disables the orbit/zoom widgets (they only affect third-person).
     chip('firstPerson').click(); // sets the stub's mode to 'firstPerson'

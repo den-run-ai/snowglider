@@ -190,6 +190,8 @@ declare global {
     diagnosticsEnabled?: boolean;
     sfxEnabled?: boolean;
     steerPromptEnabled?: boolean;
+    /** Re-enable the avalanche release glance under automation (camera-avalanche.ts). */
+    avalancheGlanceEnabled?: boolean;
     /** Lets a test earn, store and wear outfit pieces (src/wardrobe-store.ts). */
     wardrobeEnabled?: boolean;
   }
