@@ -26,7 +26,8 @@ import { mountLeaderboardPanel, type LeaderboardPanel } from './leaderboard-pane
 import { buildDifficultyPicker } from './difficulty-picker.js';
 import { createResultSaveControls, type ResultSaveControls } from './result-save.js';
 import type { ScoreSaveResult } from '../scores.js';
-import { getDailyChallenge, getSharedRun } from '../daily-session.js';
+import { getDailyChallenge, getSharedRun, sharePracticeSeed } from '../daily-session.js';
+import { getActiveDescent } from '../descent.js';
 import { readDailyBest, recordDailyBest, type DailyBestResult } from '../daily-records.js';
 import { buildRunProgress } from './run-progress.js';
 import { createDailyReturn } from './daily-return.js';
@@ -241,10 +242,12 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     // The hook handles its own test-mode gate + reduced-motion; failures here must not
     // block the overlay below.
     const stamp = getRunStamp();
+    // A long-descent preview on the canonical world shares no seed (and never the flag).
+    const crashSeed = daily ? undefined : sharePracticeSeed(stamp);
     const crash = reason !== FINISH_REASON ? {
       crashed: true, time: 0, isBest: false, difficulty: tier,
       ...(daily ? { dailyChallenge: daily } : {}),
-      ...(stamp.practice && !daily && stamp.seed !== null ? { practiceSeed: stamp.seed } : {}),
+      ...(crashSeed !== undefined ? { practiceSeed: crashSeed } : {}),
     } : null;
     let effect: CrashEffect | undefined;
     if (onCrash && crash) {
@@ -389,6 +392,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         // A ?seed= practice WORLD saves nothing at all (no local best, no ghost),
         // which needs different copy than an unranked TIER (Codex review PR #407).
         practiceWorld: getRunStamp().practice,
+        // A long-descent preview is a practice world with its own, clearer copy.
+        descentPreview: getActiveDescent() !== null,
         // A timing-compromised run recorded nothing either — its copy must not
         // claim a local best/ghost exist (Codex review PR #409).
         timingCompromised: state.timingCompromised === true,
@@ -460,7 +465,9 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     (saveControls?.element ?? bestTimeDisplay).after(dailyReturn.element);
     // After the daily card: it is what records today's finish in the streak.
     runNotice?.remove();
-    runNotice = deps.buildRunNotice?.({ finished, validFinish: hasValidFinishTime, tier }) ?? null;
+    // A stalled clock disqualifies the run from device rewards as well as records.
+    runNotice = state.timingCompromised === true ? null
+      : deps.buildRunNotice?.({ finished, validFinish: hasValidFinishTime, tier }) ?? null;
     if (runNotice) (progress ?? gameOverDetail).after(runNotice);
 
     const targetMs = getSharedRun(tier)?.targetMs;

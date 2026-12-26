@@ -283,7 +283,9 @@ async function main() {
     analyticsEvents.length = 0;
     const deps = makeDeps({ bestTime: 40 });
     /** @type {any} */ (deps.state).timingCompromised = true;
-    createShowGameOver(deps)(FINISH);
+    let rewardChecks = 0;
+    createShowGameOver({ ...deps, buildRunNotice: () => { rewardChecks++; return null; } })(FINISH);
+    check('compromised finish cannot grant wardrobe pieces', rewardChecks === 0);
     check('compromised finish does NOT submit to the leaderboard', recorded === null);
     check('compromised finish is counted separately from ranked finishes',
       analyticsEvents.some(e => e[0] === 'complete_run' && e[1].timing_compromised === 'true' && e[1].score_eligible === 'false'));

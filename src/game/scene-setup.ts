@@ -30,8 +30,9 @@ import { courseLineFor, setActiveCourseLine } from '../course-line.js';
 import { createScenery, type ScenerySystem } from '../scenery/scenery.js';
 import { scenerySeedFor } from '../scenery/scenery-budget.js';
 import { getRunStamp } from '../run-context.js';
-import { configureDailySession } from '../daily-session.js';
 import { wornOutfit } from '../wardrobe-store.js';
+import { configureDailySession, getSessionDescent } from '../daily-session.js';
+import { createLongDescent, getActiveDescent, setActiveDescent, type CreekStyle } from '../descent.js';
 
 // The shipped Blue avalanche numbers, re-exported from the difficulty spine so there is
 // ONE source of truth (difficulty.ts BLUE_AVALANCHE). The winnability harness reads these
@@ -256,6 +257,13 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty())
   const runConfig = getDifficultyConfig(builtDifficulty);
   const courseLine = runConfig.line.curviness > 0 ? courseLineFor(runConfig) : null;
   setActiveCourseLine(courseLine);
+  // Long-descent preview (`?descent=long`, src/descent.ts): select the plan BEFORE
+  // the terrain is built, so the mesh, the gameplay sampler, the obstacles and the
+  // gates all read it. Levels without a jump get a creek that never runs uphill;
+  // the winding levels get a channel to hop. Off by default: null keeps every
+  // reader on the canonical course.
+  const creek: CreekStyle = !runConfig.ski.manualJump ? 'swale' : courseLine ? 'gully' : 'dip';
+  setActiveDescent(getSessionDescent() === 'long' ? createLongDescent({ creek }) : null);
   Snow.setTerrainCorridor(
     courseLine && runConfig.terrain ? { line: courseLine, params: runConfig.terrain } : null
   );
@@ -340,7 +348,12 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty())
   // (state.snowDepth stays null ⇒ the main loop / lifecycle / teardown all no-op).
   const snowDepthCfg = resolveSnowDepthConfig();
   if (snowDepthCfg.enabled) {
-    const snowDepth = new SnowDepthField(snowDepthCfg.options);
+    // A long descent's added sheet reaches z = -380: stretch the field over it
+    // at the same cell size (the sheet draws with the same terrain material).
+    const snowDepthOptions: SnowDepthOptions = getActiveDescent()
+      ? { ...snowDepthCfg.options, minZ: -400, sizeZ: 600, rows: Math.round((snowDepthCfg.options.rows ?? 200) * 1.5) }
+      : snowDepthCfg.options;
+    const snowDepth = new SnowDepthField(snowDepthOptions);
     state.snowDepth = snowDepth;
     const terrainMaterial = terrain.material as THREE.Material;
     applySnowDepthModulation(terrainMaterial, snowDepth);

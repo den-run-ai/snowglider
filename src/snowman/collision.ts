@@ -1,11 +1,14 @@
 // Snowman collision and finish-state checks.
 import type { PlayerPos, RockPos, ShowGameOverFn, TreePos } from './index.js';
 import { getTestModeValues } from '../test-mode.js';
+import { activeFinishZ } from '../descent.js';
 
 // Finish line: the run ends when the player crosses this z (skiing in -Z). This is the
 // SINGLE SOURCE OF TRUTH for the finish trigger — the live run ends here, and course.ts
 // derives its FINISH_Z (HUD / gates / ghost) from it so the displayed finish and the
 // enforced finish can't drift. The winnability/forward-stress gates read it via course.ts.
+// A long-descent preview (src/descent.ts) moves the finish to its own line on the
+// lake; with no active descent the run ends here, as before.
 export const FINISH_Z = -195;
 
 /** One airborne obstacle clear this frame (jump-system completion JP-2, #245):
@@ -48,6 +51,7 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
   const testModes = getTestModeValues(window.location.search);
   const isTestMode = testModes.length > 0;
   const isVerboseTestMode = testModes.includes('true');
+  const finishZ = activeFinishZ(FINISH_Z);
 
   // Airborne clears observed this frame (JP-2). Collected inside the collision
   // walks below — a clear is exactly "overlap true AND suppression branch fired".
@@ -166,6 +170,7 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
 
   // Check collision with large, exposed rocks. Small half-buried stones remain
   // terrain detail; only positions returned by Mountains.addRocks reach this list.
+  let hitRock: RockPos | null = null;
   const rockCollision = rockPositions.some((rockPos, rockIndex) => {
     const dx = pos.x - rockPos.x;
     const dz = pos.z - rockPos.z;
@@ -196,7 +201,9 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
       clears.push({ type: 'rock', key: `r${rockIndex}` });
     }
 
-    return horizontalDistance < rockRadius && !isJumpingOverRock;
+    const hit = horizontalDistance < rockRadius && !isJumpingOverRock;
+    if (hit) hitRock = rockPos;
+    return hit;
   });
 
   // Surface this frame's airborne clears BEFORE the finish/game-over block below —
@@ -210,7 +217,7 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
   const inExtendedMountainTest = testModes.some((mode) =>
     mode === 'regression' || mode === 'tree' || mode === 'trees'
   ); // Only skip for specific tests
-  if (pos.z < FINISH_Z || // finish line (single source of truth; course.ts derives from this)
+  if (pos.z < finishZ || // finish line (single source of truth; course.ts derives from this)
       (!inExtendedMountainTest && Math.abs(pos.x) > 120) || // Keep boundary check during browser/unified tests
       (!isInAir && pos.y < terrainHeightAtPosition - fallThreshold) ||
       treeCollision ||
@@ -223,8 +230,9 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
       if (treeCollision) {
         reason = "BANG!!! You hit a tree!";
       } else if (rockCollision) {
-        reason = "BANG!!! You hit a rock!";
-      } else if (pos.z < FINISH_Z) {
+        // A long descent registers its cabins as round hazards in the rock list.
+        reason = (hitRock as RockPos | null)?.kind === 'cabin' ? "BANG!!! You hit a cabin!" : "BANG!!! You hit a rock!";
+      } else if (pos.z < finishZ) {
         reason = "You reached the end of the slope!";
       } else if (Math.abs(pos.x) > 120) {
         reason = "You went off the mountain!";

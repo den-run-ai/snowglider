@@ -13,12 +13,14 @@ function isStaticRock(child: THREE.Object3D): child is THREE.Mesh<THREE.BufferGe
 
 /** Merge already-placed static rocks, after collision tops and contact-shadow
  * positions have been recorded. Original shapes, vertex colours, UVs, material
- * identities and shadows are retained. Nothing reads the gameplay RNG. */
-export function batchStaticRocks(scene: THREE.Scene): void {
+ * identities and shadows are retained. Nothing reads the gameplay RNG.
+ * `only` limits the merge to the rocks it accepts (a later, separate group of
+ * rocks can then be batched without touching the batches already built). */
+export function batchStaticRocks(scene: THREE.Scene, only?: (rock: THREE.Object3D) => boolean): void {
   withPrivateThreeRandom(() => {
     const cells = new Map<string, THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]>();
     for (const child of scene.children) {
-      if (!isStaticRock(child)) continue;
+      if (!isStaticRock(child) || (only && !only(child))) continue;
       const key = `${Math.floor(child.position.x / ROCK_CHUNK_SIZE)},${Math.floor(child.position.z / ROCK_CHUNK_SIZE)},${child.material.uuid}`;
       const group = cells.get(key);
       if (group) group.push(child);

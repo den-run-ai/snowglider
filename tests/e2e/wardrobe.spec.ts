@@ -57,10 +57,13 @@ function stored(page: Page): Promise<Stored | null> {
 
 /** End the run through the game's own result path, without waiting for a descent. */
 async function endRun(page: Page, reason: string, seconds = 30): Promise<void> {
-  await page.evaluate(([why, time]) => {
+  await page.evaluate(([why, time, finish]) => {
+    // Start the synthetic finish on a fresh clock. Slow software rendering
+    // during setup may already have marked the previous run as compromised.
+    if (why === finish) window.resetSnowman?.();
     (window as unknown as SceneWindow).simElapsed = time;
     window.showGameOver?.(why);
-  }, [reason, seconds] as const);
+  }, [reason, seconds, FINISH] as const);
   await expect(page.locator('#gameOverOverlay')).toBeVisible();
 }
 

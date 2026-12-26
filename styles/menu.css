@@ -306,6 +306,7 @@ body:not(.start-screen-active) .startup-indicator { animation-play-state: paused
   #startUpdateSlot:empty { display: none; }
 }
 @media (max-width: 359px) and (orientation: portrait) {
+  .outfit-slot { grid-template-columns: 1fr; }
   #dailyMountainLink { padding-inline: 2px; }
   .start-dialog { padding: 9px; }
   .start-heading { padding-right: 86px; }
