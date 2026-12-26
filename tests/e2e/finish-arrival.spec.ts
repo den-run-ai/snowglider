@@ -9,6 +9,8 @@ import { gotoGame, mockFirebase, type GameWindow } from './helpers';
 
 type ArrivalWindow = GameWindow & {
   simElapsed?: number;
+  avalanche?: import('../../src/avalanche.js').AvalancheSystem;
+  avalancheTriggered?: boolean;
   velocity?: { x: number; z: number };
   snowman?: { position: { x: number; y: number; z: number; set(x: number, y: number, z: number): void } };
 };
@@ -87,7 +89,16 @@ test('a finish plays the arrival before the compact recap and can be skipped', a
   const board = page.locator('#arrivalTime');
 
   // First finish: the scene stays clear while he stops, and a press skips it.
+  await page.evaluate(() => {
+    const game = window as ArrivalWindow;
+    game.avalanche!.trigger(game.pos!);
+    game.avalancheTriggered = true;
+  });
   await crossTheLine(page, 25);
+  expect(await page.evaluate(() => {
+    const game = window as ArrivalWindow;
+    return game.avalanche!.active || game.avalancheTriggered;
+  }), 'a live slide is cleared before the arrival camera turns uphill').toBe(false);
   await expect(overlay).toHaveClass(/showing-arrival/);
   await expect(skip).toBeFocused();
   await expect(restart).toBeHidden();

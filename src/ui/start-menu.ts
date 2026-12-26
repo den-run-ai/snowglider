@@ -24,6 +24,7 @@ import {
 import { parseDailyChallenge } from '../daily-challenge.js';
 import { readSharedRun } from '../shared-run.js';
 import { renderDailyMountainMenu } from './daily-mountain.js';
+import { buildOutfitPicker } from './outfit-picker.js';
 
 (function () {
   let startGamePending = false;
@@ -37,6 +38,7 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
   // start (src/snowglider.ts) so changing the pick then starting takes effect.
   let selectedDifficulty: Difficulty = initialRunDifficulty();
   let menuListeners: AbortController | null = null;
+  let stopOutfitPicker: (() => void) | null = null;
   // Handle to the shared picker widget; getSelectedDifficulty reads through it so the
   // live selection stays the single source of truth across rebuilds.
   let pickerHandle: DifficultyPickerHandle | null = null;
@@ -322,6 +324,20 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
     button.setAttribute('aria-pressed', String(!muted));
   }
 
+  // The outfit he wears (cosmetic, src/wardrobe.ts). Built each time the menu
+  // is initialized, and redrawn on opening so a streak day or a piece earned in
+  // another tab is current.
+  function setupOutfitPicker(listenerOptions: AddEventListenerOptions) {
+    stopOutfitPicker?.();
+    stopOutfitPicker = null;
+    const details = document.getElementById('outfitDetails');
+    const container = document.getElementById('outfitPicker');
+    if (!details || !container) return;
+    const picker = buildOutfitPicker(container, document.getElementById('outfitSummary'));
+    stopOutfitPicker = picker.dispose;
+    details.addEventListener('toggle', picker.refresh, listenerOptions);
+  }
+
   function showAbout() {
     const aboutPanel = document.getElementById('aboutGamePanel');
     const card = aboutPanel?.closest<HTMLElement>('.start-dialog');
@@ -396,6 +412,7 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
     setupOfflineBadge();
     setupInstallPrompt();
     buildDifficultyPicker();
+    setupOutfitPicker(listenerOptions);
     // Consume the URL intent without queuing a synthetic start. The fresh Start
     // gesture unlocks music and SFX synchronously, before starting the run.
     consumeRunLaunch();

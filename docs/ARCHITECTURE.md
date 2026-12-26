@@ -125,6 +125,7 @@ Game modules import named exports from each other. The per-module
 | `Wind` | `wind.ts` | object + fns | Shared deterministic horizontal wind field (a pure clock-advanced sample read by snow drift, the scarf, the tree sway, and the audio bed); cosmetic-only, no `THREE`/DOM import, issue #253 |
 | `TreeShed` | `tree-shed.ts` | IIFE + pure fns | Dynamic per-tree snow load: gust fronts (Wind rising-edge) dump the most laden trees near the player — powder puffs, shelves shrink, branches spring back — then slow re-laden; drives the `trees.ts` load registry, never physics/collision; deterministic (no global `Math.random`), reduced-motion inert (#253 Phase B) |
 | `Camera` | `camera.ts` | `class Camera` | Chase/orbit camera positioning & look-ahead |
+| *(avalanche view)* | `camera-avalanche.ts` | pure fns | Framing math the camera applies while a slide is close: the Auto chase profile, the hold-to-look-back pose and the release glance with its safety rules ([Physics §9.1](PHYSICS.md#91-the-avalanche-view)) |
 | `Snowman` | `snowman.ts` | object + fns | Snowman model, `updateSnowman` physics, test hooks |
 | `Flex` | `snowman-flex.ts` | object + fns | Seats the hips over the boots and animates the torso, head, scarf and ski flex after physics (#53). |
 | `Expression` | `snowman-expression.ts` | object + fns | Poses the face, hat and arms after flex. Pole taps target the fitted ski plane and apply no force (#52, #364). |
@@ -141,6 +142,41 @@ Game modules import named exports from each other. The per-module
 | `CourseModule` | `course.ts` | IIFE | Gates, splits, stored trajectories and result screen. `GHOST_VISIBLE = false` hides the ghost and live delta. |
 | `AuthModule` | `auth.ts` | ES module | Multi-provider Firebase auth (Google/GitHub/Apple/anonymous), user UI, Firestore lifecycle (also `window.AuthModule`) |
 | `ScoresModule` | `scores.ts` | ES module | Best-time recording, leaderboard, Firestore writes (also `window.ScoresModule`) |
+
+### The outfit he wears
+
+Four cosmetic pieces are earned on the mountain and picked on the start screen:
+a bobble hat, a gold hat band, goggles and a striped scarf.
+
+| File | Responsibility |
+|------|----------------|
+| `wardrobe.ts` | The rules, with no imports: the catalog, what a run earns (`earnedByRun`), the run tally and what stored text may put on him (`parseWardrobe`). |
+| `wardrobe-store.ts` | The device's copy under `snowgliderWardrobe`, the automation gate and the tally of the run in progress. |
+| `snowman/outfit.ts` | `applyOutfit(snowman, outfit)` swaps geometry on the hat and scarf meshes the model registered, and hangs the pom-pom and the goggles under the hat. |
+| `ui/outfit-picker.ts` | The start-screen picker and the result notice. It also decides which runs count. |
+
+- **Nothing reads it back.** Physics, scoring, timing and the seeded streams
+  never see the outfit. The loop reports two facts the fixed step already has
+  (a graded landing, the avalanche's release) and the result reports the
+  finish. `test:verify` stays byte-identical.
+- **One rig.** The pieces reuse the registered `hatBase`, `hatTop` and scarf
+  meshes, so `Flex`, `Expression` and the crash break-apart drive them unchanged.
+  The classic hat and scarf keep their construction order: their object UUIDs
+  are public `Math.random` draws that later seeded consumers depend on. Every
+  other object is built inside `withPrivateThreeRandom`.
+- **Cost.** The pom-pom and the goggles are one merged mesh each. The goggles
+  own the one extra material, which shares the standard shader program.
+  Replaced geometry is disposed on the swap.
+- **When it changes.** The scene is built wearing the stored outfit, and
+  `resetSnowman` applies the stored outfit again after the crash debris is
+  cleared. Fragments borrow his geometry, so it never changes while debris is
+  on screen.
+- **Which runs count.** The regular mountain, the Daily Mountain and a friend's
+  link. A `?seed=` practice world does not, because its obstacles can be chosen.
+  Goggles are awarded when the run ends, finished or not. The other three need
+  a finish in a time the level accepts.
+- **Automation** wears the starting outfit, earns nothing and stores nothing
+  unless a test sets `window.testHooks.wardrobeEnabled`.
 
 ### What still lives on `window`
 

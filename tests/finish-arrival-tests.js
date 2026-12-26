@@ -39,6 +39,7 @@ async function main() {
   const { Snowman } = await import('../src/snowman.ts');
   const { getTerrainHeight, GRID_Z0 } = await import('../src/mountains/terrain.ts');
   const { FINISH_Z } = await import('../src/snowman/collision.ts');
+  const { createLongDescent, setActiveDescent, activeFinishZ } = await import('../src/descent.ts');
 
   function makePool() {
     const particles = Array.from({ length: 250 }, (_, i) => {
@@ -59,7 +60,8 @@ async function main() {
     const snowman = createSnowman(scene);
     Snowman.resetSnowman(snowman, { x: 0, y: 0, z: 0 }, { x: 0, z: 0 }, getTerrainHeight, /** @type {any} */ ({ initialize() {} }));
     // The run ended on this step: the root is posed at the last physics position.
-    const pos = { x, y: getTerrainHeight(x, FINISH_Z - 0.05), z: FINISH_Z - 0.05 };
+    const z = activeFinishZ(FINISH_Z) - 0.05;
+    const pos = { x, y: getTerrainHeight(x, z), z };
     const velocity = { x: vx, z: -speed };
     snowman.position.set(pos.x, pos.y, pos.z);
     snowman.rotation.y = Math.PI;
@@ -140,6 +142,33 @@ async function main() {
     check('after a reset the arrival has no capture to give', run.getCapture() === null);
     check('after a reset the anchor is gone and a repaint does nothing',
       run.anchor() === null && (rig.arrival.repaintStill(), rig.renders.length === drawn + 1));
+  }
+
+  console.log('--- the long descent stops beyond the lake arch ---');
+  {
+    const descent = createLongDescent();
+    setActiveDescent(descent);
+    try {
+      const rig = setup();
+      const run = rig.arrival.start({ best: false, reducedMotion: false });
+      queue = [];
+      play(rig, 2, 60);
+      const stop = rig.snowman.position;
+      check('the hockey stop carries him past the lake finish on the ice',
+        stop.z < descent.finishZ - 2.5 && Math.abs(stop.y - descent.iceY) < 1e-6);
+      const view = run.getCapture().camera;
+      const eye = view.position;
+      const share = (eye.z - descent.finishZ) / (eye.z - stop.z);
+      const banner = new THREE.Vector3(eye.x + (stop.x - eye.x) * share,
+        descent.iceY + 8.6, descent.finishZ).project(view);
+      const anchor = run.anchor();
+      check('the time sits on the lake banner',
+        !!anchor && Math.abs(anchor.x - (banner.x + 1) / 2) < 1e-6
+          && Math.abs(anchor.y - (1 - banner.y) / 2) < 1e-6);
+      rig.arrival.reset();
+    } finally {
+      setActiveDescent(null);
+    }
   }
 
   console.log('--- render-only: the run is not touched ---');

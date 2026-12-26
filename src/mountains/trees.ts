@@ -21,6 +21,8 @@ import { forestDensityField } from './noise.js';
 // exactly 0 for straight tiers, so `Math.abs(x - lane)` collapses to today's `Math.abs(x)`
 // and the placement (and its Math.random() sequence) stays byte-identical for Bunny/Blue.
 import { activeLaneX, getActiveCourseLine } from '../course-line.js';
+import { DESCENT_TREE_DETAIL_BAND, SEAM_Z, descentLaneX, descentObstacles, getActiveDescent } from '../descent.js';
+import { getRunStamp } from '../run-context.js';
 import { Wind } from '../wind.js';
 import { SNOW_WHITE, SNOW_ROUGHNESS_CAPS } from './snow-palette.js';
 // EZ-Tree evergreens (issue #282; default for players, stylized under automation/
@@ -843,6 +845,11 @@ const EZ_LOD_FAR_DISTANCE = 32;
 
 /** Which detail build a tree at (x, z) uses. Pure + exported for the headless test. */
 function ezDetailForPlacement(x: number, z: number): EzDetail {
+  // Long-descent preview: below the canonical sheet the run follows the descent's
+  // own lane, and only the trees right beside it are drawn at full detail.
+  if (z < SEAM_Z && getActiveDescent() !== null) {
+    return Math.abs(x - descentLaneX(z, activeLaneX)) > DESCENT_TREE_DETAIL_BAND ? 'far' : 'near';
+  }
   return Math.abs(x - activeLaneX(z)) > EZ_LOD_FAR_DISTANCE ? 'far' : 'near';
 }
 
@@ -2000,6 +2007,19 @@ function addTrees(scene: THREE.Scene): TreePosition[] {
     }
   }
   
+  // Long-descent preview (src/descent.ts): trees for the added ground below the
+  // canonical sheet, from the plan's own seeded stream. Appended last and placed
+  // without a shared draw, so every canonical tree keeps its position, its order
+  // and the draws that shape it. No active descent, no change.
+  const descent = getActiveDescent();
+  if (descent) {
+    for (const tree of descentObstacles(descent, getRunStamp().seed ?? 0, activeLaneX).trees) {
+      const gradient = getTerrainGradient(tree.x, tree.z);
+      if (Math.hypot(gradient.x, gradient.z) >= 0.5) continue; // same slope limit as above
+      treePositions.push({ x: tree.x, y: getTerrainHeight(tree.x, tree.z), z: tree.z, scale: tree.scale });
+    }
+  }
+
   // Log the tree positions array size
   console.log(`Trees.addTrees: Created ${treePositions.length} tree positions for collision detection`);
   

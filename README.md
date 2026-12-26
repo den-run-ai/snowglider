@@ -114,7 +114,7 @@ to GitHub Actions, and a review of [CNAME](CNAME) and the site URLs.
 |---|---|
 | Priorities and release checks | [Roadmap](docs/ROADMAP.md) · [Changelog](docs/CHANGELOG.md) |
 | Application structure | [Architecture](docs/ARCHITECTURE.md) · [Type checking](docs/TYPE_SAFETY.md) · [UI patterns](docs/UI_PATTERNS.md) |
-| Mountain and skier | [Physics](docs/PHYSICS.md) · [Snow and lighting](docs/SNOW_RENDERING.md) · [Wind](docs/WIND.md) · [Render batching](docs/RENDER_BATCHING.md) |
+| Mountain and skier | [Physics](docs/PHYSICS.md) · [Snow and lighting](docs/SNOW_RENDERING.md) · [Wind](docs/WIND.md) · [Render batching](docs/RENDER_BATCHING.md) · [Long descent preview](docs/LONG_DESCENT.md) |
 | Results and challenges | [Daily Mountain](docs/DAILY_CHALLENGE.md) · [Score versions](docs/SCORE-SCHEMA-VERSIONING.md) · [Analytics](docs/ANALYTICS.md) |
 | Support and maintenance | [Troubleshooting](docs/TROUBLESHOOTING.md) · [Diagnostics](docs/DIAGNOSTICS.md) · [Screenshots and media](docs/ASSETS.md) |
 

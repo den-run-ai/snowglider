@@ -268,6 +268,15 @@
           <button id="feedbackButton" class="menu-button feedback" type="button">Feedback</button>
         </div>
       </div>
+      <!-- Cosmetic pieces earned on the mountain. After the play controls in
+           every layout, so opening it can never push Start out of reach. -->
+      <details id="outfitDetails" class="menu-details">
+        <summary class="menu-disclosure">Outfit <span id="outfitSummary" class="outfit-summary"></span> <span class="panel-chevron" aria-hidden="true"></span></summary>
+        <div class="menu-details-body">
+          <p class="outfit-intro">Earn pieces on the mountain. They change how he looks, never how he skis.</p>
+          <div id="outfitPicker"></div>
+        </div>
+      </details>
       <div class="start-account-info">
         <p id="startSignInHint" style="display:none;">Sign in or create your account with Google or GitHub to save your times on every level.</p>
         <details id="leaderboardsDetails" class="menu-details">
@@ -356,6 +365,10 @@
         <div class="control-item">
           <span class="key-badge">+/− / wheel</span>
           <span>Zoom in / out</span>
+        </div>
+        <div class="control-item">
+          <span class="key-badge">B hold</span>
+          <span>Look back up the hill</span>
         </div>
         <h4 class="control-subhead">⛷️ Ski tips</h4>
         <div class="control-item">

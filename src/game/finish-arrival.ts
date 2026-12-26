@@ -13,6 +13,7 @@ import { fitSkiFrame, BASE_CLEARANCE } from '../snowman/ski-contact.js';
 import { SKI_ROOT_Y } from '../snowman/ski.js';
 import { getSnowmanUserData } from '../snowman/user-data.js';
 import { FINISH_Z } from '../snowman/collision.js';
+import { descentLaneX, getActiveDescent } from '../descent.js';
 import { GRID_X0, GRID_Z0, GRID_STEP, GRID_NX, GRID_NZ } from '../mountains/terrain.js';
 import type { PlanarVelocity, TerrainHeightFn } from '../snowman/index.js';
 import { arrivalSeatDistance, bannerCrossing, createArrivalCamera, type ArrivalArch } from './arrival-camera.js';
@@ -59,7 +60,7 @@ export interface FinishArrivalDeps {
   advanceWeather(dt: number): void;
   /** A head view cuts to a trailing camera before the swing. */
   isHeadView(): boolean;
-  /** Middle of the finish arch. */
+  /** Middle of the canonical finish arch. */
   archX(): number;
 }
 
@@ -134,15 +135,14 @@ export function createFinishArrival(deps: FinishArrivalDeps): FinishArrival {
   const anchorPoint = new THREE.Vector3();
   let run: Running | null = null;
 
-  function obstacles(): ArrivalObstacle[] {
-    const near = (o: { x: number; z: number }) => o.z < FINISH_Z + 40;
-    const archX = deps.archX();
+  function obstacles(arch: ArrivalArch): ArrivalObstacle[] {
+    const near = (o: { x: number; z: number }) => o.z < arch.z + 40;
     return [
       ...deps.treePositions.filter(near).map(({ x, z }) => ({ x, z, radius: 3.5 })),
       ...deps.rockPositions.filter(near).map(({ x, z, size }) => ({ x, z, radius: 0.6 + (size ?? 1) * 1.2 })),
       // The arch poles stand on the line itself.
-      { x: archX - ARCH_HALF_WIDTH, z: FINISH_Z, radius: 0.35 },
-      { x: archX + ARCH_HALF_WIDTH, z: FINISH_Z, radius: 0.35 },
+      { x: arch.x - arch.halfWidth, z: arch.z, radius: 0.35 },
+      { x: arch.x + arch.halfWidth, z: arch.z, radius: 0.35 },
     ];
   }
 
@@ -359,22 +359,28 @@ export function createFinishArrival(deps: FinishArrivalDeps): FinishArrival {
   function start(options: { best: boolean; reducedMotion: boolean }): ArrivalRun {
     reset();
     const position = snowman.position.clone();
+    // The preview's finish arch and braking room are both on the lower sheet.
+    const descent = getActiveDescent();
+    const finishZ = descent?.finishZ ?? FINISH_Z;
+    const halfWidth = descent?.finish.halfWidth ?? ARCH_HALF_WIDTH;
+    const archX = descent ? descentLaneX(finishZ, () => deps.archX()) : deps.archX();
+    const archGround = (getTerrainHeight(archX - halfWidth, finishZ)
+      + getTerrainHeight(archX + halfWidth, finishZ)) / 2;
+    const arch: ArrivalArch = {
+      x: archX, z: finishZ, halfWidth,
+      bottom: archGround + BANNER_BOTTOM, top: archGround + BANNER_TOP,
+    };
+    const sheet = descent?.sheet;
+    const gridMinZ = sheet ? sheet.zTop - (sheet.nz - 1) * sheet.step : GRID_Z0;
     const gridMaxX = GRID_X0 + (GRID_NX - 1) * GRID_STEP;
     const plan = planArrival({
       x: position.x, z: position.z, vx: deps.velocity.x, vz: deps.velocity.z, yaw: snowman.rotation.y,
       bounds: {
         minX: GRID_X0 + GROUND_MARGIN, maxX: gridMaxX - GROUND_MARGIN,
-        minZ: GRID_Z0 + GROUND_MARGIN, maxZ: GRID_Z0 + (GRID_NZ - 1) * GRID_STEP - GROUND_MARGIN,
+        minZ: gridMinZ + GROUND_MARGIN, maxZ: GRID_Z0 + (GRID_NZ - 1) * GRID_STEP - GROUND_MARGIN,
       },
-      obstacles: obstacles(), towardX: deps.archX(), seatDistance: arrivalSeatDistance(camera.aspect),
+      obstacles: obstacles(arch), towardX: archX, seatDistance: arrivalSeatDistance(camera.aspect),
     });
-    const archX = deps.archX();
-    const archGround = (getTerrainHeight(archX - ARCH_HALF_WIDTH, FINISH_Z)
-      + getTerrainHeight(archX + ARCH_HALF_WIDTH, FINISH_Z)) / 2;
-    const arch: ArrivalArch = {
-      x: archX, z: FINISH_Z, halfWidth: ARCH_HALF_WIDTH,
-      bottom: archGround + BANNER_BOTTOM, top: archGround + BANNER_TOP,
-    };
     const stop = { x: plan.x1, y: getTerrainHeight(plan.x1, plan.z1), z: plan.z1 };
     const shot = createArrivalCamera(camera, {
       seat: plan.seat, stop, arch, ground: getTerrainHeight,

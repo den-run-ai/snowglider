@@ -48,6 +48,7 @@ import { IntroModule, prefersReducedMotion, type IntroHandle } from './intro.js'
 import { initializeGameStats, initializeControlsToggle, updateTimerDisplay } from './ui/hud.js';
 import { readStoredBestTime, createShowGameOver } from './ui/result-overlay.js';
 import { createCrashClip } from './ui/crash-clip.js';
+import { buildOutfitNotice } from './ui/outfit-picker.js';
 import { createCrashCamera } from './game/crash-camera.js';
 import { createFinishArrival } from './game/finish-arrival.js';
 import { activeLaneX } from './course-line.js';
@@ -224,6 +225,12 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
   function triggerFinishArrival(result: { time: number; best: boolean }) {
     const automated = window.isTestMode || (typeof navigator !== 'undefined' && !!navigator.webdriver);
     if (automated && !window.testHooks?.arrivalEnabled) return;
+    // The clock and outcome are settled. Clear the stopped slide before the
+    // arrival camera turns uphill, without simulating beyond the finish.
+    if (state.avalanche?.active) {
+      state.avalanche.reset();
+      state.avalancheTriggered = false;
+    }
     const run = arrival.start({ best: result.best, reducedMotion: prefersReducedMotion() });
     // Closing the result (restart, level change, teardown) stops the animation.
     return { ...run, dispose: () => arrival.reset() };
@@ -250,6 +257,8 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
     // Keep the finish-screen tier picker directly above RESTART and reflecting the tier
     // just played, each time the overlay is shown.
     finishDifficultyPicker,
+    // "New: Bobble hat" when the run earned an outfit piece (cosmetic, src/wardrobe.ts).
+    buildRunNotice: buildOutfitNotice,
     onReplayDifficultyChange: (tier) => {
       state.difficulty = tier;
       storeDifficulty(tier);
@@ -776,7 +785,7 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
       Sfx.teardown();
     }
     // Remove the subsystem HUD these modules append to document.body (#courseHud /
-    // #courseFlash; the avalanche banner/meter/vignette) — they hold their own node +
+    // #courseFlash; the avalanche banner/meter) — they hold their own node +
     // state handles, so they self-clean here rather than via the scene/DOM sweep.
     CourseModule.teardown();
     EffectsModule.teardown();

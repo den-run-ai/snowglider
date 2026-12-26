@@ -38,6 +38,73 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 - The arrival is off under automation unless a test sets
   `window.testHooks.arrivalEnabled`, so existing suites keep the classic result.
 
+## The avalanche in view — 2026-12-25
+
+- The Auto camera now rides above the slide. With the avalanche close it lifts
+  and moves to one shoulder, so the front of the slide fills the bottom of the
+  frame and the way ahead stays readable. It used to pull straight back, which
+  put the camera inside the powder: at 13 m the screen washed out, at 6 m it was
+  white.
+- When the slab breaks there is a crack and, on Auto, one short look back up the
+  hill. The look takes under a second. It waits for a clear moment, is skipped
+  or shortened when a tree or rock is close ahead, and ends at once on any
+  steering, brake or jump input. It is off with reduced motion.
+- Hold **B** to look back at the slide (Auto, Follow and Orbit). The camera tray
+  has a **Hold to look back** button for touch.
+- The slide reads as snow: white, lumpy chunks, a tall powder front that rolls
+  at the leading edge, and trees that shudder and dump their snow as the front
+  reaches them. The powder thins along the line from the camera to the snowman,
+  so he stays visible in every camera mode.
+- The red warning vignette is removed. Over snow it came out pink, and it tinted
+  the panels and buttons. Nothing colours the scene or the HUD during a slide now.
+- The warning banner and the distance meter are one compact strip, so they cover
+  less of the lane ahead.
+- Boulder physics, the trigger, the burial rule and dodge scoring are unchanged.
+
+## A snowman that becomes yours — 2026-12-25
+
+- The snowman can now wear four pieces earned on the mountain. They change how
+  he looks and nothing else: no speed, score, timing or seeded stream reads them.
+  - **Bobble hat:** finish a Bunny run.
+  - **Gold hat band:** outrun the avalanche to the finish on Blue, Black or Expert.
+  - **Goggles:** land three clean jumps in a row within one Expert run. The run
+    need not finish.
+  - **Striped scarf:** finish a run while the Daily Mountain streak stands at
+    seven days.
+- An **Outfit** disclosure on the start screen lists every piece by slot. Owned
+  pieces can be worn. Locked pieces say how to earn them, and the scarf shows
+  the streak day. On phones it sits below the play controls and the help row.
+  On the two-column desktop layout it sits in the left column, and opening it
+  takes the artwork's place so Start Game stays on screen.
+- A run that earns a piece adds one line to the result ("New: Bobble hat") with a
+  **Wear it** button for the next run. He wears the outfit in the run, in the
+  crash break-apart, in the downloaded run image and in the crash clip.
+- The regular mountain, today's or yesterday's Daily Mountain and a friend's
+  link count. A `?seed=` practice world and an older Daily Mountain date do not,
+  because the player picks the world. Runs with compromised timing and the
+  long preview earn nothing. Pieces are kept on the device under
+  `snowgliderWardrobe`, with no account or Firestore involved. A write that
+  fails is tried again on the next read, and pieces a newer build stored are
+  left in place.
+- Automation wears the starting outfit and earns nothing unless a test sets
+  `window.testHooks.wardrobeEnabled`.
+
+## Long descent preview — 2026-12-25
+
+- `?descent=long` opens an unranked preview of a longer mountain. The run
+  continues past today's finish arch through thinning forest, rolling meadows
+  with a frozen creek and a lane between cabins, and finishes on the frozen
+  lake: 340 m instead of 180 m. See [`LONG_DESCENT.md`](LONG_DESCENT.md).
+- The preview is off by default and appears in no menu. Without the flag the
+  height field, mesh, obstacles, boards and Daily Mountain are unchanged.
+- A preview run is a practice run: it stores no best, ghost, board entry,
+  distance mark or Daily result. Daily links, shared invitations and in-page
+  suites ignore the flag, and share links never carry it.
+- On the long course a slide starts only in the forest and ends in the
+  meadows, before the cabins.
+- `npm run test:floor -- --descent=long` reports finish times per level on the
+  long course. All four levels finish.
+
 ## First-run diagnostics and steering — 2026-12-21
 
 - A first desktop run shows the steering, speed and brake keys until the player

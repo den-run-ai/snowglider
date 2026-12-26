@@ -36,12 +36,15 @@ import { Diag } from '../diagnostics.js';
 import { EffectsModule, type ShakeOffset } from '../effects.js';
 import { Physics, type PlayerState } from '../player-state.js';
 import { resolveBurialOutcome } from '../avalanche.js';
+import { releaseGlanceWanted } from '../camera-avalanche.js';
+import { canStartSlide, getActiveDescent, shouldRetireSlide } from '../descent.js';
 import { comboMultiplier, comboLabel, nextComboStep } from './combo.js';
 import { getDifficultyConfig } from '../difficulty.js';
 import { startRunTelemetry, endRunTelemetry, markRunStep } from '../run-telemetry.js';
 import { updateStatsHud, updateTimerDisplay, updateLevelHud } from '../ui/hud.js';
 import { showFatalErrorOverlay } from '../ui/fatal-error-overlay.js';
 import { showSteerPrompt, hideSteerPrompt, steerPromptSteered } from '../ui/steer-prompt.js';
+import { beginRunTally, noteAvalancheReleased, noteGradedLanding } from '../wardrobe-store.js';
 import { type SceneContext } from './scene-setup.js';
 import { type RunClockGuard } from './run-clock.js';
 import type { RenderQualityController } from './render-quality.js';
@@ -196,6 +199,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       comboStep = nextComboStep(comboStep, 'clear');
     }
     if (result.justLanded && result.landingQuality) {
+      noteGradedLanding(result.landingQuality); // outfit tally (cosmetic, src/wardrobe-store.ts)
       comboStep = nextComboStep(comboStep,
         result.landingQuality === 'clean' ? 'clean'
           : result.landingQuality === 'ok' ? 'ok'
@@ -214,6 +218,10 @@ export function createMainLoop(deps: MainLoopDeps) {
   // and is put away from the render frame.
   let steerSeen = false;
   let steerPromptUp = false;
+  // Avalanche view (render-only): the fixed step records that the slab broke and
+  // whether the player is holding a manoeuvre; the render frame reacts to both.
+  let avalancheReleased = false;
+  let manoeuvreHeld = false;
   let renderedProgress = false;
   let crossedFirstGate = false;
   function stepPhysics(dt: number, stepEndMs = Infinity): UpdateResult {
@@ -232,6 +240,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       const steer = Number(controls.right) - Number(controls.left);
       steerTicks = steer * steerTicks > 0 ? steerTicks + steer : steer;
       if (steer !== 0) steerSeen = true;
+      manoeuvreHeld = steer !== 0 || controls.down || controls.jump;
       if (Math.abs(steerTicks) === 1) markRunStep(state, 'run_first_steer', state.simElapsed);
       if (Math.abs(steerTicks) === 30) markRunStep(state, 'run_held_steer', state.simElapsed);
       if (controls.up) markRunStep(state, 'run_first_tuck', state.simElapsed);
@@ -287,9 +296,15 @@ export function createMainLoop(deps: MainLoopDeps) {
     const avalanche = state.avalanche;
     if (avalanche) {
       const distanceTraveled = state.lastAvalancheZ - pos.z;
-      if (avalanche.enabled && !state.avalancheTriggered && distanceTraveled > avalanche.triggerDistance) {
+      // On a long descent a slide breaks loose only in a stretch that allows one
+      // (the forest). No active descent: the canonical rule, unchanged.
+      const descent = getActiveDescent();
+      if (avalanche.enabled && !state.avalancheTriggered && distanceTraveled > avalanche.triggerDistance &&
+          (descent === null || canStartSlide(descent, pos.z))) {
         avalanche.trigger(snowman.position);
         state.avalancheTriggered = true;
+        avalancheReleased = true; // voiced + glanced at from the render frame
+        noteAvalancheReleased(); // outfit tally: this flag clears once the slide passes
         console.log("Avalanche triggered! Distance traveled:", distanceTraveled.toFixed(1));
       }
       avalanche.updatePhysics(dt);
@@ -381,6 +396,19 @@ export function createMainLoop(deps: MainLoopDeps) {
         state.avalancheTriggered = false;
         state.lastAvalancheZ = pos.z; // Reset trigger point for potential next avalanche
         state.dodgeAwarded = false;   // the next slide re-arms the once-per-slide bonus
+      }
+
+      // A long descent outlasts the slide. Canonically a slide the rider outruns
+      // lives to the finish; here it follows the rider out of the forest and then
+      // runs out once it is left far enough behind (src/descent.ts). Same grid and
+      // same order as the re-arm above: after this substep's burial test.
+      const descent = getActiveDescent();
+      if (descent !== null && state.gameActive && state.avalancheTriggered && avalanche.active &&
+          shouldRetireSlide(descent, pos.z, avalanche.getClosestDistance(pos))) {
+        avalanche.reset();
+        state.avalancheTriggered = false;
+        state.lastAvalancheZ = pos.z;
+        state.dodgeAwarded = false;
       }
     }
 
@@ -590,6 +618,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       isInAir: player.isInAir, avalancheDistance, frameDt,
       treePositions: Trees.treeCollidersReady() ? treePositions : NO_TREE_COLLIDERS,
       rockPositions,
+      steerInput: manoeuvreHeld,
     };
     // Freestyle (#32): the trick spin is written onto the snowman's root rotation.y
     // (pose.ts) — the transform the follow camera also derives its orbit angle from,
@@ -746,7 +775,9 @@ export function createMainLoop(deps: MainLoopDeps) {
       // budget-per-second rate-independent, #400).
       const avalanche = state.avalanche;
       if (avalanche) {
-        avalanche.updateCosmetics(frameDelta);
+        // The viewer lets the powder thin out along the sightline to the rider, so
+        // the cloud never hides the snowman (last frame's seat: one frame is unseen).
+        avalanche.updateCosmetics(frameDelta, camera.position, snowman.position);
       }
 
       // --- Fixed-step physics core ---------------------------------------------
@@ -821,8 +852,19 @@ export function createMainLoop(deps: MainLoopDeps) {
       // gated tree list keeps an in-flight EZ forest build (invisible trees) from
       // shedding. Cosmetic-only: loads drive shader attributes + sprites, never physics.
       const shedTrees = Trees.treeCollidersReady() ? treePositions : NO_TREE_COLLIDERS;
-      for (const shed of TreeShed.update(frameDelta, snowman.position, shedTrees, scene)) {
+      const slideFront = avalanche && state.avalancheTriggered && avalanche.active ? avalanche : null;
+      for (const shed of TreeShed.update(frameDelta, snowman.position, shedTrees, scene, slideFront)) {
         Sfx.treeShed(shed.distance);
+      }
+
+      // The slab just broke (recorded by the fixed step): the crack, and one short
+      // look back up the hill on the Auto camera. Render-only; see camera-avalanche.ts.
+      if (avalancheReleased) {
+        avalancheReleased = false;
+        if (state.gameActive) {
+          Sfx.avalancheRelease();
+          if (releaseGlanceWanted()) cameraManager.armAvalancheGlance();
+        }
       }
 
       // --- Render at the interpolated position --------------------------------
@@ -943,6 +985,8 @@ export function createMainLoop(deps: MainLoopDeps) {
     steerTicks = 0;
     steerSeen = false;
     steerPromptUp = false;
+    avalancheReleased = false;
+    manoeuvreHeld = false;
     hideSteerPrompt();
     renderedProgress = false;
     crossedFirstGate = false;
@@ -957,6 +1001,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     lastResult = null;
     prevInAir = false;
     comboStep = 0; // a new run starts its style chain from ×1 (JP-7)
+    beginRunTally(); // and its outfit tally from nothing
     interpPrev.x = interpCur.x = pos.x;
     interpPrev.y = interpCur.y = pos.y;
     interpPrev.z = interpCur.z = pos.z;

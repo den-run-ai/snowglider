@@ -97,7 +97,6 @@ test.describe('disposeGame teardown', () => {
     await expect(page.locator('#courseFlash')).toHaveCount(0);
     await expect(page.locator('#avalancheBanner')).toHaveCount(0);
     await expect(page.locator('#avalancheMeter')).toHaveCount(0);
-    await expect(page.locator('#avalancheVignette')).toHaveCount(0);
 
     // Every window.* handle this instance installed is deleted — no stale start/reset
     // APIs callable, and no accessor closure keeping the disposed scene/renderer reachable.

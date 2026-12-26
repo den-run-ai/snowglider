@@ -29,6 +29,115 @@ interface PowderPuffData {
   size: number;
   opacity0: number;
   rotSpeed: number;
+  /** Horizontal air drag (1/s). Front puffs keep pace with the slide; body haze lags. */
+  drag: number;
+  /** 0 = shaded underside of the cloud (cool), 1 = sunlit top (white). */
+  light: number;
+  /** How many times its birth size the puff swells by over its life. */
+  swell: number;
+}
+
+// --- Powder look (pure, exported for the headless tests) --------------------------
+// The slide has to read as SNOW and stay readable. Two things did the opposite: the
+// puffs were a uniform soft white (white on white snow has no edge, so the slide read
+// as fog over grey rocks), and nothing stopped the cloud from covering the rider.
+
+/** Share of new puffs that feed the rolling front rather than the trailing haze. */
+export const POWDER_FRONT_SHARE = 0.62;
+/** Puffs nearer the camera than this (m, to the puff's edge) are gone: no white lens. */
+export const POWDER_LENS_NEAR = 3;
+/** Distance (m) from the camera at which a puff is back to full strength. */
+export const POWDER_LENS_FAR = 13;
+/** Opacity left on a puff sitting right on the camera-to-rider sightline. */
+export const POWDER_SIGHT_MIN = 0.1;
+/** Radius (m) of the cleared corridor around the sightline, before the puff's own size. */
+export const POWDER_SIGHT_RADIUS = 3.5;
+
+function smoothRamp(value: number, from: number, to: number): number {
+  const t = (value - from) / (to - from);
+  const c = t > 0 ? Math.min(t, 1) : 0; // NaN-safe
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Opacity multiplier (0..1) that keeps the rider readable through the powder: a puff
+ * fades out as it nears the lens, and thins along the corridor between the camera and
+ * the rider. Puffs BEYOND the rider (the slide seen behind him) are left alone, so
+ * the cloud keeps its full body wherever it is the subject and not the obstruction.
+ */
+export function powderSightFade(
+  px: number, py: number, pz: number, size: number,
+  camX: number, camY: number, camZ: number,
+  subjectX: number, subjectY: number, subjectZ: number,
+): number {
+  const half = Math.max(0, size) * 0.5;
+  const toPuffX = px - camX, toPuffY = py - camY, toPuffZ = pz - camZ;
+  const lens = smoothRamp(Math.hypot(toPuffX, toPuffY, toPuffZ) - half, POWDER_LENS_NEAR, POWDER_LENS_FAR);
+  const axisX = subjectX - camX, axisY = subjectY - camY, axisZ = subjectZ - camZ;
+  const axisSq = axisX * axisX + axisY * axisY + axisZ * axisZ;
+  if (!(axisSq > 1e-6)) return lens;
+  const along = (toPuffX * axisX + toPuffY * axisY + toPuffZ * axisZ) / axisSq;
+  if (!(along > 0) || along >= 1) return lens; // behind the lens, or beyond the rider
+  const offAxis = Math.hypot(
+    toPuffX - axisX * along, toPuffY - axisY * along, toPuffZ - axisZ * along);
+  const reach = POWDER_SIGHT_RADIUS + half;
+  const sight = POWDER_SIGHT_MIN + (1 - POWDER_SIGHT_MIN) * smoothRamp(offAxis, reach * 0.3, reach);
+  return lens * sight;
+}
+
+/** Half width (m) of the rider's lane inside which front boulders compete on z alone. */
+export const POWDER_LANE_HALF_WIDTH = 12;
+/** Metres of "further back" a front boulder is charged per metre outside that lane. */
+export const POWDER_LANE_PENALTY = 0.6;
+
+/**
+ * Index of the leading one of three candidate boulders: the most downhill (lowest
+ * z), with boulders far to the side of `laneX` (the rider's line) counted as further
+ * back. Feeding the front from a best-of-three pick piles the powder onto the
+ * leading edge without sorting the slide, so it rolls as a front instead of hanging
+ * as an even haze, and the lane bias spends the fixed puff pool where the player is
+ * looking. Omit `laneX` for a plain most-downhill pick.
+ */
+export function leadingBoulder(
+  positions: ArrayLike<number>, a: number, b: number, c: number, laneX?: number,
+): number {
+  const score = (i: number): number => {
+    const z = positions[i * 3 + 2]!;
+    if (laneX === undefined || !Number.isFinite(laneX)) return z;
+    const off = Math.abs(positions[i * 3]! - laneX) - POWDER_LANE_HALF_WIDTH;
+    return off > 0 ? z + off * POWDER_LANE_PENALTY : z;
+  };
+  let best = a;
+  let bestScore = score(a);
+  for (const i of [b, c]) {
+    const value = score(i);
+    if (value < bestScore) { best = i; bestScore = value; }
+  }
+  return best;
+}
+
+/**
+ * Shape a unit sphere into a rounded, lumpy snow clump: a deterministic radial
+ * wobble (no random draws) with smooth sphere normals, so a boulder shades as a
+ * soft ball of snow and not as a faceted rock. The mean radius stays 1, so the
+ * drawn clump still matches the burial radius the physics uses.
+ */
+export function shapeSnowClump(geometry: THREE.BufferGeometry): void {
+  const position = geometry.getAttribute('position');
+  const normal = geometry.getAttribute('normal');
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
+    const length = Math.hypot(x, y, z) || 1;
+    const nx = x / length, ny = y / length, nz = z / length;
+    const lump = 1
+      + 0.13 * Math.sin(3.1 * nx + 1.7 * ny + 0.4) * Math.cos(2.3 * nz - 0.9 * nx)
+      + 0.08 * Math.sin(5.3 * ny + 2.1 * nz + 1.3);
+    position.setXYZ(i, nx * lump, ny * lump * 0.94, nz * lump);
+    if (normal) normal.setXYZ(i, nx, ny, nz);
+  }
+  position.needsUpdate = true;
+  if (normal) normal.needsUpdate = true;
+  geometry.computeBoundingSphere();
 }
 
 /**
@@ -99,6 +208,8 @@ export class AvalancheSystem {
   powderEmitAccum: number;       // frame-rate-independent puff-emission accumulator (#400)
   powderTexture: THREE.Texture | null;  // shared puff texture (disposed once)
   private powderBatch: SnowBillboards | null = null;
+  /** Leading (most downhill) boulder z, refreshed by updateCosmetics; Infinity when idle. */
+  private frontZ = Infinity;
 
   constructor(scene: THREE.Scene, count: number = 120, params: AvalancheParams = {}) {
     this.scene = scene;
@@ -120,11 +231,20 @@ export class AvalancheSystem {
     this.sizes = new Float32Array(count);
     this.rotations = new Float32Array(count * 3);
 
-    // Create instanced mesh for snow boulders
-    const geo = new THREE.IcosahedronGeometry(1, 0);
+    // Create instanced mesh for snow boulders. Lumpy chunks of bright snow with a
+    // cool fill on the shaded side (snow shadow is blue, rock shadow is grey); the
+    // old pale 20-face icosahedra read as rocks. Same single geometry + material
+    // (so the same construction-time uuid draws), one subdivision finer. Flat
+    // shading is kept on purpose: colour and emissive are uniforms, so the material
+    // compiles to the same shader program as before (a smooth-shaded variant cost
+    // one extra program in every scene, slide or not).
+    const geo = new THREE.IcosahedronGeometry(1, 1);
+    shapeSnowClump(geo);
     const mat = new THREE.MeshStandardMaterial({
-      color: 0xeef4ff,
-      roughness: 0.7,
+      color: 0xffffff,
+      roughness: 0.95,
+      emissive: 0x7f9cc4,
+      emissiveIntensity: 0.3,
       flatShading: true
     });
 
@@ -164,17 +284,43 @@ export class AvalancheSystem {
     // still build the pool below — degrading to a blank texture rather than
     // silently disabling the effect.
     const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
+    canvas.width = 128;
+    canvas.height = 128;
     const ctx = canvas.getContext('2d');
     if (ctx && typeof ctx.createRadialGradient === 'function') {
-      const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-      g.addColorStop(0, 'rgba(255,255,255,0.9)');
-      g.addColorStop(0.4, 'rgba(238,244,255,0.55)');
-      g.addColorStop(0.75, 'rgba(220,232,255,0.2)');
-      g.addColorStop(1, 'rgba(220,232,255,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 64, 64);
+      // A billow, not a disc. One broad soft body, then overlapping soft lobes (a
+      // fixed layout, no random draws) that give the outline a cauliflower edge, so
+      // a wall of puffs reads as tumbling powder. The lobes are faint and have no
+      // bright core: strong ones show through as rings and spots.
+      const soft = (x: number, y: number, radius: number, alpha: number): void => {
+        const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+        g.addColorStop(0.5, `rgba(255,255,255,${alpha * 0.72})`);
+        g.addColorStop(0.8, `rgba(250,252,255,${alpha * 0.26})`);
+        g.addColorStop(1, 'rgba(246,250,255,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 128, 128);
+      };
+      soft(64, 70, 58, 0.78);
+      // [x, y, radius, alpha]: a ring of bulges round the top and sides.
+      const lobes: ReadonlyArray<readonly [number, number, number, number]> = [
+        [30, 78, 30, 0.34], [100, 80, 29, 0.34], [42, 48, 30, 0.38], [88, 50, 31, 0.38],
+        [64, 34, 30, 0.4], [64, 92, 40, 0.3],
+      ];
+      for (const [x, y, radius, alpha] of lobes) soft(x, y, radius, alpha);
+      // Self-shading: the underside of the billow sits in its own shadow. Tint what
+      // is already painted (source-atop) cool toward the bottom, so white powder
+      // shows its shape against white snow.
+      if (typeof ctx.createLinearGradient === 'function') {
+        const shade = ctx.createLinearGradient(0, 30, 0, 124);
+        shade.addColorStop(0, 'rgba(176,198,232,0)');
+        shade.addColorStop(0.55, 'rgba(176,198,232,0.16)');
+        shade.addColorStop(1, 'rgba(160,186,226,0.5)');
+        ctx.globalCompositeOperation = 'source-atop';
+        ctx.fillStyle = shade;
+        ctx.fillRect(0, 0, 128, 128);
+        ctx.globalCompositeOperation = 'source-over';
+      }
     }
 
     const texture = new THREE.CanvasTexture(canvas);
@@ -202,7 +348,10 @@ export class AvalancheSystem {
         vx: 0, vy: 0, vz: 0,
         size: 0,
         opacity0: 0,
-        rotSpeed: (cosmeticRandom('avalanchePowder') - 0.5) * 1.2
+        rotSpeed: (cosmeticRandom('avalanchePowder') - 0.5) * 1.2,
+        drag: 1.4,
+        light: 1,
+        swell: 2
       };
       sprite.userData = puff;
       this.powder.push(sprite);
@@ -349,20 +498,55 @@ export class AvalancheSystem {
 
   /** Powder-cloud cosmetics only (#402): render-only sprites on the render
    *  delta (their 60 Hz-referenced emission accumulator makes the budget
-   *  per-second rate-independent — #400). Never gameplay. */
-  updateCosmetics(dt: number): void {
-    if (!this.active) return;
+   *  per-second rate-independent — #400). Never gameplay. `viewer` (the camera
+   *  seat) and `subject` (the rider) are optional: with both, the powder thins
+   *  along the sightline between them so the cloud never hides the rider. */
+  updateCosmetics(dt: number, viewer?: Vec3Like | null, subject?: Vec3Like | null): void {
+    if (!this.active) {
+      this.frontZ = Infinity;
+      return;
+    }
+
+    // Leading edge of the slide, for the tree-shedding front (cosmetic read).
+    let front = Infinity;
+    for (let i = 0; i < this.count; i++) {
+      const z = this.positions[i * 3 + 2]!;
+      if (z < front) front = z;
+    }
+    this.frontZ = front;
 
     // Billowing powder kicked up by the tumbling boulders.
-    this._updatePowder(dt);
+    this._updatePowder(dt, viewer ?? null, subject ?? null);
+  }
+
+  /** Leading (most downhill) edge of the slide as of the last cosmetics frame;
+   *  Infinity while no slide is running. Cosmetic read for the tree-shed front. */
+  getFrontZ(): number {
+    return this.active ? this.frontZ : Infinity;
+  }
+
+  /** True when any boulder is within `radius` (horizontal) of (x, z). A cosmetic
+   *  read of the boulder positions (tree shedding); never a gameplay decision. */
+  reaches(x: number, z: number, radius: number): boolean {
+    if (!this.active) return false;
+    const limit = radius * radius;
+    for (let i = 0; i < this.count; i++) {
+      const dx = this.positions[i * 3]! - x;
+      const dz = this.positions[i * 3 + 2]! - z;
+      if (dx * dx + dz * dz < limit) return true;
+    }
+    return false;
   }
 
   // Advance the existing powder puffs and spawn a few new ones from random
   // boulders each frame, so a live slide trails a rolling cloud of snow. No-op
   // when the pool is empty (headless Node). Driven only while `active`, since
   // update() early-returns otherwise.
-  _updatePowder(dt: number): void {
+  _updatePowder(dt: number, viewer: Vec3Like | null = null, subject: Vec3Like | null = null): void {
     if (this.powder.length === 0) return;
+    const sighted = viewer !== null && subject !== null;
+    // The rider's body, not his feet: the corridor to clear runs to his chest.
+    const subjectY = sighted ? subject.y + 4 : 0;
 
     // 1) Integrate active puffs: drift, light gravity, air drag, expand + fade.
     for (const sprite of this.powder) {
@@ -383,18 +567,28 @@ export class AvalancheSystem {
       sprite.position.z += ud.vz * dt;
 
       ud.vy -= 4.5 * dt;               // light gravity: lofts, then settles
-      ud.vx *= (1 - 1.4 * dt);         // air drag billows and slows the spread
-      ud.vz *= (1 - 1.4 * dt);
+      const drag = Math.max(0, 1 - ud.drag * dt); // air drag billows and slows the spread
+      ud.vx *= drag;
+      ud.vz *= drag;
       ud.vy *= (1 - 0.6 * dt);
 
       const ratio = ud.life / ud.maxLife;       // 1 at birth -> 0 at death
-      const grow = ud.size * (1 + (1 - ratio) * 2.0); // clouds expand as they age
+      const grow = ud.size * (1 + (1 - ratio) * ud.swell); // clouds expand as they age
       sprite.scale.set(grow, grow, grow);
 
       // Quick fade-in over the first ~12% of life, hold, then fade out below 55%.
       const fade = Math.max(0, Math.min(1, Math.min((1 - ratio) / 0.12, ratio / 0.55)));
-      sprite.material.opacity = ud.opacity0 * fade;
-      sprite.material.rotation += ud.rotSpeed * dt;
+      // Thin the cloud along the camera-to-rider sightline (see powderSightFade).
+      const sight = sighted ? powderSightFade(
+        sprite.position.x, sprite.position.y, sprite.position.z, grow,
+        viewer.x, viewer.y, viewer.z, subject.x, subjectY, subject.z) : 1;
+      sprite.material.opacity = ud.opacity0 * fade * sight;
+      // A slow tilt only: the texture is lit from above, so it must stay upright.
+      sprite.material.rotation += ud.rotSpeed * 0.25 * dt;
+      // Young puffs at the base are in the cloud's own shade; they brighten as they
+      // billow up into the light. Cool (0.80, 0.87, 0.97) -> white.
+      const lit = Math.min(1, ud.light + (1 - ratio) * 0.9);
+      sprite.material.color.setRGB(0.8 + 0.2 * lit, 0.87 + 0.13 * lit, 0.97 + 0.03 * lit);
     }
 
     // 2) Emit new puffs from random boulders at a frame-rate-INDEPENDENT rate
@@ -418,24 +612,54 @@ export class AvalancheSystem {
         this.powderNext = (n + 1) % this.powder.length;
         if (tries >= this.powder.length) break;
 
-        const bi = Math.floor(cosmeticRandom('avalanchePowder') * this.count);
+        const pick = (): number => Math.floor(cosmeticRandom('avalanchePowder') * this.count);
+        // Most puffs feed the ROLLING FRONT: born on a leading boulder, dense, shaded
+        // at the base and carried along with the slide so the cloud keeps tumbling at
+        // the toe. The rest are the lighter haze the body of the slide trails.
+        const front = cosmeticRandom('avalanchePowder') < POWDER_FRONT_SHARE;
+        const bi = front
+          ? leadingBoulder(this.positions, pick(), pick(), pick(), subject?.x)
+          : pick();
         const bidx = bi * 3;
         const r = this.sizes[bi]!;
 
         const sprite = this.powder[n]!;
-        sprite.position.set(
-          this.positions[bidx]!     + (cosmeticRandom('avalanchePowder') - 0.5) * (1.5 + r),
-          this.positions[bidx + 1]! + 0.3 + cosmeticRandom('avalanchePowder') * r,
-          this.positions[bidx + 2]! + (cosmeticRandom('avalanchePowder') - 0.5) * (1.5 + r)
-        );
-
         const ud = sprite.userData as PowderPuffData;
-        ud.vx = this.velocities[bidx]! * 0.25 + (cosmeticRandom('avalanchePowder') - 0.5) * 4;
-        ud.vy = 2 + cosmeticRandom('avalanchePowder') * 4;                           // loft upward
-        ud.vz = this.velocities[bidx + 2]! * 0.35 - cosmeticRandom('avalanchePowder') * 1.5; // carried downhill
-        ud.size = 3 + cosmeticRandom('avalanchePowder') * 3.5 + r;
-        ud.opacity0 = 0.4 + cosmeticRandom('avalanchePowder') * 0.35;
-        ud.maxLife = 1.1 + cosmeticRandom('avalanchePowder') * 1.4;
+        if (front) {
+          // A third of the front rides high: the crown that makes the wall tall.
+          const crown = cosmeticRandom('avalanchePowder') < 0.34;
+          sprite.position.set(
+            this.positions[bidx]!     + (cosmeticRandom('avalanchePowder') - 0.5) * (2.5 + r),
+            this.positions[bidx + 1]! + (crown ? 2.5 + cosmeticRandom('avalanchePowder') * 3.5
+              : 0.2 + cosmeticRandom('avalanchePowder') * (0.8 + r)),
+            this.positions[bidx + 2]! - cosmeticRandom('avalanchePowder') * 2.5 // rolling ahead of the toe
+          );
+          ud.vx = this.velocities[bidx]! * 0.4 + (cosmeticRandom('avalanchePowder') - 0.5) * 3;
+          ud.vy = (crown ? 3.5 : 2.5) + cosmeticRandom('avalanchePowder') * 3.5;      // curls up and over
+          ud.vz = this.velocities[bidx + 2]! * 0.85 - cosmeticRandom('avalanchePowder'); // keeps pace with the slide
+          ud.size = 3.5 + cosmeticRandom('avalanchePowder') * 3 + r;
+          ud.opacity0 = 0.7 + cosmeticRandom('avalanchePowder') * 0.25;
+          ud.maxLife = 0.9 + cosmeticRandom('avalanchePowder') * 0.9;
+          ud.drag = 0.55;
+          ud.light = crown ? 0.5 + cosmeticRandom('avalanchePowder') * 0.5 : cosmeticRandom('avalanchePowder') * 0.45;
+          ud.swell = 1.2;
+        } else {
+          sprite.position.set(
+            this.positions[bidx]!     + (cosmeticRandom('avalanchePowder') - 0.5) * (1.5 + r),
+            this.positions[bidx + 1]! + 0.3 + cosmeticRandom('avalanchePowder') * r,
+            this.positions[bidx + 2]! + (cosmeticRandom('avalanchePowder') - 0.5) * (1.5 + r)
+          );
+          ud.vx = this.velocities[bidx]! * 0.25 + (cosmeticRandom('avalanchePowder') - 0.5) * 4;
+          ud.vy = 2 + cosmeticRandom('avalanchePowder') * 4;                           // loft upward
+          ud.vz = this.velocities[bidx + 2]! * 0.35 - cosmeticRandom('avalanchePowder') * 1.5; // carried downhill
+          ud.size = 3 + cosmeticRandom('avalanchePowder') * 3.5 + r;
+          ud.opacity0 = 0.28 + cosmeticRandom('avalanchePowder') * 0.27;
+          ud.maxLife = 1.1 + cosmeticRandom('avalanchePowder') * 1.2;
+          ud.drag = 1.4;
+          ud.light = 0.55 + cosmeticRandom('avalanchePowder') * 0.45;
+          ud.swell = 2;
+        }
+        sprite.material.rotation = (cosmeticRandom('avalanchePowder') - 0.5) * 0.5;
         ud.life = ud.maxLife;
         ud.active = true;
         sprite.visible = true; // back into the render traversal while it's live
@@ -499,6 +723,7 @@ export class AvalancheSystem {
 
   reset(): void {
     this.active = false;
+    this.frontZ = Infinity;
     this._hideAll();
     this._hidePowder();
   }
