@@ -50,6 +50,9 @@ import { readStoredBestTime, createShowGameOver } from './ui/result-overlay.js';
 import { createCrashClip } from './ui/crash-clip.js';
 import { buildOutfitNotice } from './ui/outfit-picker.js';
 import { createCrashCamera } from './game/crash-camera.js';
+import { createFinishArrival } from './game/finish-arrival.js';
+import { activeLaneX } from './course-line.js';
+import { FINISH_Z } from './snowman/collision.js';
 import { setPanelCollapsed, isCompactPanelViewport } from './ui/collapsible-panel.js';
 import { setupScene } from './game/scene-setup.js';
 import { createMainLoop, FIXED_DT, MAX_SUBSTEPS } from './game/main-loop.js';
@@ -207,6 +210,32 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
     return { preview, getCapture, ...(clip ? { clip } : {}) };
   }
 
+  // Finish arrival: the hockey stop, the camera on his face, the time at the arch and
+  // (on a personal best) the valley cabins lighting up, played before a compact recap.
+  // It starts from the finish result after the time, records and save are settled, runs
+  // its own frame loop like the shatter above and writes render state only. Off under
+  // automation, like the shatter, unless a test sets `window.testHooks.arrivalEnabled`.
+  const arrival = createFinishArrival({
+    scene, camera, renderer, snowman, velocity, state, snowSplash, treePositions, rockPositions,
+    getTerrainHeight: Snow.getTerrainHeight,
+    advanceWeather: dt => advanceWeather(dt),
+    isHeadView: () => cameraManager.mode === 'firstPerson',
+    archX: () => activeLaneX(FINISH_Z),
+  });
+  function triggerFinishArrival(result: { time: number; best: boolean }) {
+    const automated = window.isTestMode || (typeof navigator !== 'undefined' && !!navigator.webdriver);
+    if (automated && !window.testHooks?.arrivalEnabled) return;
+    // The clock and outcome are settled. Clear the stopped slide before the
+    // arrival camera turns uphill, without simulating beyond the finish.
+    if (state.avalanche?.active) {
+      state.avalanche.reset();
+      state.avalancheTriggered = false;
+    }
+    const run = arrival.start({ best: result.best, reducedMotion: prefersReducedMotion() });
+    // Closing the result (restart, level change, teardown) stops the animation.
+    return { ...run, dispose: () => arrival.reset() };
+  }
+
   // Game-over / finish handling lives in ui/result-overlay.ts; the coordinator injects
   // the run state and the overlay DOM nodes it still owns. Bound as a `const` here so
   // it exists before the eager Snowman.addTestHooks(...) / window.showGameOver wiring
@@ -218,6 +247,7 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
     restartButton,
     bestTimeDisplay,
     onCrash: triggerCrashShatter,
+    onFinish: triggerFinishArrival,
     // Route the finish score/best-time/leaderboard to the run's tier.
     getDifficulty: () => state.difficulty,
     getRunZ: () => pos.z,
@@ -285,6 +315,10 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
   });
   window.addEventListener('resize', handleResize, { signal: listenerAbort.signal });
   window.visualViewport?.addEventListener('resize', handleResize, { signal: listenerAbort.signal });
+  // After the handlers above have resized and cleared the canvas, redraw a finished
+  // arrival's still. A no-op while it animates or when no arrival is showing.
+  window.addEventListener('resize', arrival.repaintStill, { signal: listenerAbort.signal });
+  window.visualViewport?.addEventListener('resize', arrival.repaintStill, { signal: listenerAbort.signal });
 
   // --- Physics / frame-rate diagnostics (see src/diagnostics.ts) ---
   // A read-only telemetry observer the main loop feeds each frame (beside Sfx/Flex). It
@@ -379,7 +413,12 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
     restartButton,
     player,
     startLoop,
-    resetLoopState,
+    // Any run reset hands the rider back before the loop state is rewound, including
+    // one that never closes the result dialog.
+    resetLoopState: () => {
+      arrival.reset();
+      resetLoopState();
+    },
     resizeScene: handleResize,
     maybeRebuildForRunTier,
     signal: listenerAbort.signal,
@@ -402,6 +441,7 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
   // surface (a deliberate test hook, like forceTreeCollision — not a module bridge).
   if (!window.testHooks) window.testHooks = {};
   window.testHooks.isDebrisActive = () => !!state.debris && state.debris.active;
+  window.testHooks.isArrivalActive = () => arrival.active;
 
   // Initialize controls toggle when DOM is loaded
   document.addEventListener('DOMContentLoaded', function() {
@@ -733,6 +773,8 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
     // renderer.render on a dead context); its onComplete is now a no-op via the guard.
     if (activeIntro && !activeIntro.done) activeIntro.skip();
     activeIntro = null;
+    // Likewise a finish arrival: cancel its frame loop before the renderer goes.
+    arrival.reset();
     document.body.classList.remove('intro-active', 'game-active');
     resetFatalErrorOverlay();
     // Stop the audio + SFX started in initializeGameWithAudio. They are module-level

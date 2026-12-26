@@ -34,7 +34,7 @@ import { getDailyChallenge, sharePracticeSeed } from './daily-session.js';
 import { isDailyRunEligible } from './daily-challenge.js';
 import type { DailyBestResult } from './daily-records.js';
 import { FINISH_Z } from './snowman/collision.js'; // single source of truth for the finish trigger
-import { descentLaneX, getActiveDescent, type DescentPlan } from './descent.js';
+import { descentLaneX, getActiveDescent, inFinishBay, type DescentPlan } from './descent.js';
 import { buildShareControls } from './ui/share-menu.js';
 import type { CaptureContext } from './share-card.js';
 import { getDifficultyConfig, DEFAULT_DIFFICULTY, type Difficulty } from './difficulty.js';
@@ -186,6 +186,10 @@ export const CourseModule = (function () {
   let createSnowman: CreateSnowmanFn | null = null;
   let renderer: THREE.WebGLRenderer | null = null;  // for share-image frame capture
   let camera: THREE.Camera | null = null;
+  // The finish panel's image source: the live camera unless the arrival supplies its own.
+  let finishCapture: () => CaptureContext | null = getCaptureContext;
+  // When the last finish's result image is taken; undefined means at once.
+  let finishCaptureWhen: Promise<unknown> | undefined;
   let getDifficulty: (() => Difficulty) | null = null;  // for the result-screen tier label
 
   let gateGroup: THREE.Group | null = null;        // container for all gate meshes
@@ -638,6 +642,9 @@ export const CourseModule = (function () {
     syncLayout();
     nextIndex = 0;
     furthestZ = START_Z;
+    // The last finish's capture closure holds that run's arrival camera.
+    finishCapture = getCaptureContext;
+    finishCaptureWhen = undefined;
     runSplits = [];
     recordSamples = [];
     runActive = true;
@@ -696,7 +703,10 @@ export const CourseModule = (function () {
     if (hud.fill) hud.fill.style.width = `${(frac * 100).toFixed(1)}%`;
     if (hud.distance) {
       const remaining = Math.max(0, COURSE_LENGTH - progressed);
-      hud.distance.textContent = `${remaining.toFixed(0)} m to finish`;
+      // The preview finishes on level ice. A rider who brakes to a stop
+      // needs to know how to get moving again on keyboard or touch.
+      const hint = layoutPlan && inFinishBay(pos.x, pos.z) ? ' · Hold ↑ or Tuck' : '';
+      hud.distance.textContent = `${remaining.toFixed(0)} m to finish${hint}`;
     }
 
     // --- Split detection ---
@@ -790,8 +800,13 @@ export const CourseModule = (function () {
 
   // Called from showGameOver() on a successful finish.
   // Returns a DOM node (the result panel) to insert into the game-over overlay.
-  function onFinish(totalTime: number, previousBest: number, recordEligible = true, dailyResult?: DailyBestResult): HTMLDivElement {
+  // `getCapture` lets the finish arrival supply the camera a result image uses,
+  // and `captureWhen` the moment it is taken (see ShareControlsOptions).
+  function onFinish(totalTime: number, previousBest: number, recordEligible = true, dailyResult?: DailyBestResult,
+    getCapture?: () => CaptureContext | null, captureWhen?: Promise<unknown>): HTMLDivElement {
     hideHud();
+    finishCapture = getCapture ?? getCaptureContext;
+    finishCaptureWhen = captureWhen;
 
     // A record-ineligible finish (timing-compromised, #403 review) saved nothing,
     // so it must not CLAIM a record either: no "First descent!"/"New record!"
@@ -1034,7 +1049,8 @@ export const CourseModule = (function () {
       ...(sharedSeed !== undefined ? { practiceSeed: sharedSeed } : {}),
       ...(dailyForShare ? { dailyChallenge: dailyForShare } : {}),
       dailyEligible: dailyForShare !== null && compareBest,
-      getCapture: getCaptureContext,
+      getCapture: finishCapture,
+      ...(finishCaptureWhen ? { captureWhen: finishCaptureWhen } : {}),
     }));
 
     return panel;
@@ -1076,6 +1092,9 @@ export const CourseModule = (function () {
     renderer = null;
     camera = null;
     getDifficulty = null;
+    // The finish arrival's capture closure holds the disposed renderer and scene too.
+    finishCapture = getCaptureContext;
+    finishCaptureWhen = undefined;
   }
 
   return {

@@ -27,6 +27,8 @@ async function main() {
 
   testStructure(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testLodgePlacement(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
+  const { createLongDescent, setActiveDescent } = await import('../src/descent.ts');
+  testDescentLodges(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET, createLongDescent(), setActiveDescent);
   testMaterials(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testDeterminism(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET, ctx);
   testGrounding(THREE, buildValleyBackdrop, makeSceneryRng, DEFAULT_SCENERY_BUDGET);
@@ -100,6 +102,45 @@ function testLodgePlacement(THREE, build, makeSceneryRng, budget, ctx) {
   }
   check('every lodge renders down in the valley (z<-330, near shore, off world origin)', allInValley);
   check('no lodge swung to world origin (the rotation-about-origin bug)', !anyAtOrigin);
+}
+
+function testDescentLodges(THREE, build, makeSceneryRng, budget, plan, setActiveDescent) {
+  const make = () => {
+    const rng = makeSceneryRng(9);
+    const valley = build(rng, budget);
+    const lodges = valley.getObjectByName('lodges');
+    const floor = valley.getObjectByName('valley-floor').geometry.attributes;
+    return { lodges, floor, next: rng() };
+  };
+  const ordinary = make();
+  setActiveDescent(plan);
+  try {
+    const preview = make();
+    const sheetEnd = plan.sheet.zTop - (plan.sheet.nz - 1) * plan.sheet.step;
+    check('all preview lodge walls and eaves lie beyond the finish and the east lodge clears the sheet',
+      new THREE.Box3().setFromObject(preview.lodges, true).max.z < plan.finishZ &&
+      new THREE.Box3().setFromObject(preview.lodges.children[0], true).max.z < sheetEnd);
+    check('moving the east lodge preserves the scenery stream and the other lodges',
+      preview.next === ordinary.next && preview.lodges.children.slice(1).every((lodge, i) =>
+        lodge.position.equals(ordinary.lodges.children[i + 1].position)));
+    // Sample the valley floor near both foundations. All other lighting stays seeded.
+    const shadeChange = z => {
+      const pos = preview.floor.position;
+      for (let i = 0; i < pos.count; i++) {
+        if (Math.abs(pos.getX(i) - 104) < 5 && Math.abs(pos.getZ(i) - z) <= 4) {
+          return preview.floor.color.getX(i) - ordinary.floor.color.getX(i);
+        }
+      }
+      return NaN;
+    };
+    check('the baked shade leaves the old site and follows the east lodge',
+      shadeChange(-339) > 0.3 && shadeChange(-400) < -0.3);
+  } finally {
+    setActiveDescent(null);
+  }
+  const east = ordinary.lodges.children[0].position;
+  check('ordinary scenes retain the original east lodge before and after a preview',
+    east.x === 104 && Math.abs(east.z + 339) <= 3 && make().lodges.children[0].position.equals(east));
 }
 
 function testMaterials(THREE, build, makeSceneryRng, budget, ctx) {

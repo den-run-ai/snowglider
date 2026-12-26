@@ -185,14 +185,6 @@ const CABINS: readonly DescentCabin[] = [
   { x: 21.5, z: -336, width: 7, depth: 5.5, height: 3.5, yaw: -0.14 },
 ];
 
-/** The scenery's nearest lodge stands inside the reachable box, on the east arm.
- *  Its size, its turn and a few metres of its position are seeded, so these
- *  three circles cover only the ground every such lodge stands on. Its outer
- *  walls can still be skied through. It is about 100 m off the lane. */
-const BACKDROP_LODGE_GUARD: readonly DescentCollider[] = [-335.5, -339, -342.5].map(z => (
-  { x: 104, z, radius: 3, height: 12, kind: 'cabin' as const }
-));
-
 // --- Small helpers --------------------------------------------------------
 
 /** Smootherstep clamped to [0, 1]: zero slope and curvature at both ends. */
@@ -312,7 +304,7 @@ export function createLongDescent(options: { creek?: CreekStyle } = {}): Descent
     iceY: LAKE_ICE_Y,
     creek: options.creek ?? 'dip',
     cabins: CABINS,
-    colliders: [...cabinColliders(CABINS), ...BACKDROP_LODGE_GUARD],
+    colliders: cabinColliders(CABINS),
   };
 }
 

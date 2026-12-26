@@ -50,8 +50,8 @@ export interface ExpressionMotion {
   trickName?: string | null;
   /** Closest active-avalanche distance; small => panic. Infinity/absent => no threat. */
   avalancheDistance?: number;
-  /** The run finished this frame — celebration (reserved: the loop currently stops the
-   *  render observers on finish, so this is a forward-compatible hook, defaulting false). */
+  /** The run has finished: celebration. The main loop stops on a finish, so the
+   *  finish arrival (`game/finish-arrival.ts`) drives this from its own frame loop. */
   finished?: boolean;
 }
 

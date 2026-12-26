@@ -117,6 +117,30 @@ async function main() {
   await tick();
   check('desktop image action truthfully reports starting a download', /download started/i.test(imageBtn.textContent));
 
+  // ---- A finish arrival holds the picture until its celebration. ----
+  console.log('\n--- save image (held for the arrival) ---');
+  let captures = 0;
+  let celebrate = () => {};
+  /** @type {any} */
+  const liveScene = {};
+  root = mount({
+    time: 30, isBest: false, getCapture: () => { captures++; return liveScene; },
+    captureWhen: new Promise((resolve) => { celebrate = () => resolve(undefined); }),
+  });
+  const heldBtn = /** @type {HTMLButtonElement} */ (root.querySelector('#shareImageBtn'));
+  await tick();
+  check('no picture is taken at the line while the arrival plays',
+    captures === 0 && drawnText.length === 0 && heldBtn.disabled);
+  celebrate();
+  await tick();
+  check('the picture is taken when the celebration is reached',
+    captures > 0 && drawnText.length > 0 && !heldBtn.disabled && /download run image/i.test(heldBtn.textContent));
+  // Restarted before the celebration: the arrival has nothing to give, so no picture is made.
+  let asked = 0;
+  root = mount({ time: 30, isBest: false, getCapture: () => { asked++; return null; }, captureWhen: Promise.resolve() });
+  await tick();
+  check('a run restarted before the celebration makes no picture', asked === 1 && drawnText.length === 0);
+
   // ---- Save image, mobile: file-shares the card to the native sheet. ----
   console.log('\n--- save image (mobile file share) ---');
   /** @type {any} */

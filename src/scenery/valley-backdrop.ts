@@ -1,10 +1,9 @@
-// A frozen basin between the course and the first ridge. The skiable mesh ends
-// at z=-200, so the village stands on its own snowfield, never on samples of
-// the invisible continuation of the gameplay terrain. All layers are unlit,
-// fogged and collision-free. Only the material tints change.
+// A frozen basin between the course and the first ridge. The village stands
+// on its own snowfield. All layers are unlit, fogged and collision-free.
 
 import * as THREE from 'three';
 import { Sky } from '../sky.js';
+import { getActiveDescent } from '../descent.js';
 import { withPrivateThreeRandom } from './scenery-rng.js';
 import type { SceneryBudget } from './scenery-budget.js';
 
@@ -29,7 +28,8 @@ function coloredMesh(name: string, material: THREE.MeshBasicMaterial, positions:
 
 // Leave the near shore open so the ice remains visible from the descent.
 // Keep the hamlet inside the first ridge and well clear of the skiable mesh.
-const SHORE = [[104, -339], [82, -374], [51, -392], [-8, -432], [-30, -420], [-66, -428]] as const;
+type LodgeSite = readonly [number, number];
+const SHORE: readonly LodgeSite[] = [[104, -339], [82, -374], [51, -392], [-8, -432], [-30, -420], [-66, -428]];
 
 // Several groves with gaps, leaving the openings around the houses clear.
 const GROVES = [
@@ -43,7 +43,7 @@ function gridCell(indices: number[], i: number, stride: number): void {
 
 /** Bake soft contact shadows under the hamlet and pine stands. Concentrate
  *  the grid in the inhabited strip and stretch the outside cells to the ridges. */
-function buildValleyFloor(rng: () => number, material: THREE.MeshBasicMaterial, lodgeCount: number): THREE.Mesh {
+function buildValleyFloor(rng: () => number, material: THREE.MeshBasicMaterial, sites: readonly LodgeSite[]): THREE.Mesh {
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const cols = 45, rows = 23;
   for (let i = 0; i < cols; i++) {
@@ -52,8 +52,7 @@ function buildValleyFloor(rng: () => number, material: THREE.MeshBasicMaterial, 
     for (let j = 0; j < rows; j++) {
       const z = j === 0 ? -620 : j === rows - 1 ? 140 : -460 + 8 * j;
       let shadow = 0;
-      for (let k = 0; k < lodgeCount; k++) {
-        const [lx, lz] = SHORE[k]!;
+      for (const [lx, lz] of sites) {
         const r2 = ((x - lx + 2) / 19) ** 2 + ((z - lz + 2) / 15) ** 2;
         shadow += 0.55 * Math.max(0, 1 - r2) ** 2;
       }
@@ -99,11 +98,11 @@ function buildLake(rng: () => number, material: THREE.MeshBasicMaterial): THREE.
 
 /** Two draws per chalet: the shaded timber and gabled roof, then all windows.
  *  Their warm colour comes from a shared material, not per-building lights. */
-function buildLodges(rng: () => number, count: number, surface: THREE.MeshBasicMaterial,
+function buildLodges(rng: () => number, sites: readonly LodgeSite[], surface: THREE.MeshBasicMaterial,
   glass: THREE.MeshBasicMaterial): THREE.Group {
   const group = new THREE.Group();
   group.name = 'lodges';
-  for (const [x, z] of SHORE.slice(0, count)) {
+  for (const [x, z] of sites) {
     const lodge = new THREE.Group();
     lodge.name = 'lodge';
     lodge.position.set(x, FLOOR_Y, z + 6 * rng() - 3);
@@ -208,10 +207,14 @@ export function buildValleyBackdrop(rng: () => number, budget: SceneryBudget): T
     const glass = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true });
     const ice = surface.clone();
     const lodgeCount = Math.max(3, Math.min(SHORE.length, Math.floor(budget.props / 4)));
-    const floor = buildValleyFloor(rng, surface, lodgeCount);
+    // The preview extends the slope through the east lodge's usual site.
+    // Move it and its baked shade together, preserving the seeded draw order.
+    const sites = SHORE.slice(0, lodgeCount);
+    if (getActiveDescent()?.id === 'long') sites[0] = [104, -400];
+    const floor = buildValleyFloor(rng, surface, sites);
     const lake = buildLake(rng, ice);
     const trees = buildForestPatches(rng, budget);
-    group.add(floor, lake, trees, buildLodges(rng, lodgeCount, surface, glass));
+    group.add(floor, lake, trees, buildLodges(rng, sites, surface, glass));
 
     // The first visible material picks up the current sky even for paused
     // renders. No work for the remaining surfaces or a held sky.

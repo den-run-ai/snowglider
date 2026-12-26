@@ -11,6 +11,33 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## Finish arrival — 2026-12-25
+
+- A finish now plays about three seconds of arriving before the result. The
+  snowman carves a hockey stop just past the arch and throws a sheet of snow.
+  The camera swings round to his face, his arms go up, he grins and the hat
+  pops. The time lands on a board hung on the finish banner, and a personal
+  best adds bursts of white, gold and ice-blue snow confetti. The result then
+  arrives as a compact sheet, as the crash recap does, with "Splits & more"
+  for the split table, sharing, the Daily Mountain card, the board and sign-in.
+- Any key, tap or click skips to the result after the first half second.
+  Escape and a click or tap on the Skip button work at once; a jump key or
+  Enter pressed in that half second does not, although Skip holds the focus.
+  With reduced motion there is one still frame and the compact result, with no
+  stop, swing or time board.
+- The downloaded run image is taken when the result comes in, about three
+  seconds after the line, so it shows him celebrating from the front. A run
+  restarted before then makes no image.
+- The run ends at the line as before. The time, splits, ghost samples, ranked
+  save, analytics events and run stamp are recorded before the arrival starts,
+  and the arrival runs no physics step: it moves only the displayed rider, the
+  shared spray pool and a copy of the camera. He stops on existing ground,
+  about three units past the line, so the terrain grid and height field are
+  unchanged. `result_shown` is recorded when the result becomes visible, as
+  after a crash preview.
+- The arrival is off under automation unless a test sets
+  `window.testHooks.arrivalEnabled`, so existing suites keep the classic result.
+
 ## The avalanche in view — 2026-12-25
 
 - The Auto camera now rides above the slide. With the avalanche close it lifts
