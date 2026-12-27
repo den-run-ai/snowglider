@@ -97,6 +97,7 @@ import { getAnalytics, initializeAnalytics, logEvent, type Analytics } from "htt
 import { initializeApp, type FirebaseApp, type FirebaseOptions, type FirebaseError } from "https://www.gstatic.com/firebasejs/11.5.0/firebase-app.js";
 import ScoresModule from "./scores.js";
 import { DIFFICULTIES, userBestTimeField, type Difficulty } from "./difficulty.js";
+import { scheduleRunPerformance } from "./run-performance.js";
 import { shouldCollectAnalytics, withTrafficTag } from "./analytics-env.js";
 
 /** Promise rejections are untrusted: Firebase errors normally expose string
@@ -203,6 +204,7 @@ function initializeAuth(firebaseConfig: FirebaseOptions) {
       window.firebaseModules = Object.assign(window.firebaseModules || {}, {
         logEvent: logAnalyticsEvent
       });
+      scheduleRunPerformance(firebaseApp, window.firebaseModules);
       // Menu events can precede both the scene mount and the auth observer.
       try { window.dispatchEvent(new window.Event('snowglider:analytics-ready')); }
       catch { /* An optional notification must never block sign-in. */ }

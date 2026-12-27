@@ -664,6 +664,30 @@ export function createMainLoop(deps: MainLoopDeps) {
   // (#403 review: ranked integrity). Hidden-tab pauses do NOT count — the run
   // clock guard freezes sim AND timer together there, so no advantage exists.
   let droppedSimTime = 0;
+  // Active frame intervals only. The pause/resume gate reseeds lastTime above
+  // the sampler. Count the terminal frame even when it ends inside stepFixed.
+  let activeMs = 0, maxFrameMs = 0, intervals = 0, firstIntervalStart = 0;
+  function recordCompletedRun(): void {
+    try {
+      if (intervals > 0) window.firebaseModules?.recordRunPerformance?.({
+        startMs: performance.timeOrigin + firstIntervalStart,
+        activeMs, maxFrameMs, intervals, droppedMs: droppedSimTime * 1000,
+        difficulty: state.difficulty, compromised: state.timingCompromised === true,
+      });
+    } catch { /* Performance reporting never owns the end of a run. */ }
+  }
+  // Keep the original ranked limit and the exact point where it takes effect.
+  // Count one cause category at the crossing, even on a terminal frame which
+  // returns before the normal diagnostics sample. No per-frame Analytics calls.
+  function accountForDroppedTime(seconds: number): void {
+    droppedSimTime += seconds;
+    if (state.timingCompromised || droppedSimTime <= DROPPED_TIME_RANKED_LIMIT) return;
+    state.timingCompromised = true;
+    markRunStep(state, 'run_slow', state.simElapsed);
+    if (!renderedProgress) markRunStep(state, 'run_slow_opening', state.simElapsed);
+    else if (seconds > DROPPED_TIME_RANKED_LIMIT) markRunStep(state, 'run_slow_spike', state.simElapsed);
+    else markRunStep(state, 'run_slow_cumulative', state.simElapsed);
+  }
   // Set once a frame throws an uncaught error: the loop hard-stops (no reschedule) and
   // the recovery overlay is shown, instead of spinning rAF and re-throwing on a frozen
   // frame forever. animate() reschedules at the TOP of the frame, so without this guard
@@ -748,17 +772,20 @@ export function createMainLoop(deps: MainLoopDeps) {
       startRunTelemetry(state, state.difficulty);
       // Ceiling the frame delta at the spiral guard (MAX_SUBSTEPS * FIXED_DT) so a long
       // stall (tab restore, GC pause) can't pour an unbounded backlog into the accumulator.
-      const rawDelta = (time - lastTime) / 1000;
+      const elapsedMs = time - lastTime;
+      if (elapsedMs > 0) {
+        if (intervals === 0) firstIntervalStart = lastTime;
+        intervals++;
+        activeMs += elapsedMs;
+        if (elapsedMs > maxFrameMs) maxFrameMs = elapsedMs;
+      }
+      const rawDelta = elapsedMs / 1000;
       const frameDelta = Math.min(rawDelta, MAX_SUBSTEPS * FIXED_DT);
-      if (rawDelta > frameDelta) droppedSimTime += rawDelta - frameDelta;
       // Flag BEFORE this frame's substeps run (Codex review PR #409): a substep
       // of this very frame can cross the finish and record synchronously — if the
       // stall that crossed the limit is THIS frame's, the finish must already see
       // the run as compromised.
-      if (!state.timingCompromised && droppedSimTime > DROPPED_TIME_RANKED_LIMIT) {
-        state.timingCompromised = true;
-        markRunStep(state, 'run_slow', state.simElapsed);
-      }
+      if (rawDelta > frameDelta) accountForDroppedTime(rawDelta - frameDelta);
       lastTime = time;
 
       // Only set up test hooks if they're missing
@@ -813,21 +840,15 @@ export function createMainLoop(deps: MainLoopDeps) {
       // would revive avalanche warnings, skiing audio and toasts after endRun.
       // The already queued rAF still owns animationRunning, including a Restart
       // clicked before that callback gets a chance to observe the ended run.
-      if (!state.gameActive) return;
+      if (!state.gameActive) {
+        recordCompletedRun();
+        return;
+      }
       // Spiral-of-death guard: if we hit the substep ceiling with time still owed, drop
       // the surplus (the game slows down rather than tunnelling) and keep alpha in [0,1).
       if (substeps >= MAX_SUBSTEPS && accumulator >= FIXED_DT) {
-        droppedSimTime += accumulator;
+        accountForDroppedTime(accumulator);
         accumulator = 0;
-      }
-      // Ranked-integrity flag (#403 review): enough dropped time means this run's sim
-      // clock ran materially slower than wall time (slow-motion reaction advantage) —
-      // flag it once; the finish path reads the flag and declines to rank the run.
-      // (Also checked BEFORE the substeps above; this catches the spiral-guard
-      // accumulator drop for the NEXT frame's substeps.)
-      if (!state.timingCompromised && droppedSimTime > DROPPED_TIME_RANKED_LIMIT) {
-        state.timingCompromised = true;
-        markRunStep(state, 'run_slow', state.simElapsed);
       }
       const alpha = accumulator / FIXED_DT;
       if (result) lastResult = result;
@@ -1007,6 +1028,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     simTime = 0; // a new run starts its simulation clock (#402) from zero
     state.simElapsed = 0;
     droppedSimTime = 0;
+    activeMs = maxFrameMs = intervals = firstIntervalStart = 0;
     state.timingCompromised = false; // each run earns (or loses) ranked status fresh
     lastResult = null;
     prevInAir = false;

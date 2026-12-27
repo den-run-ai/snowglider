@@ -221,8 +221,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     // ... AND the run's timing must be intact: a stall-heavy run played in slow
     // motion against its own ranked clock (free reaction time), so it records
     // nothing competitive either (#403 review).
-    const tierRanked = getDifficultyConfig(tier).ranked && !getRunStamp().practice
-      && state.timingCompromised !== true;
+    const rankedWorld = getDifficultyConfig(tier).ranked && !getRunStamp().practice;
+    const tierRanked = rankedWorld && state.timingCompromised !== true;
     // Allow tests to intercept showGameOver calls
     if (window._testShowGameOverOverride) {
       window._testShowGameOverOverride(reason);
@@ -299,6 +299,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       time: finishTime,
       timingCompromised: state.timingCompromised === true,
       scoreEligible: tierRanked && hasValidFinishTime,
+      eligibleWithoutTimingCheck: rankedWorld && hasValidFinishTime,
       reason,
     });
     if (daily && reason === FINISH_REASON && hasValidFinishTime) {
@@ -598,6 +599,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     // controls hidden. Count the recap only on a visible, actionable reveal.
     function recordReveal() {
       if (document.hidden) {
+        markRunStep(state, 'result_hidden');
         document.addEventListener('visibilitychange', recordReveal, { once: true });
       } else {
         markRunStep(state, 'result_shown');

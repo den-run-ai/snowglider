@@ -131,6 +131,7 @@ declare global {
   /** Thin Firebase Analytics seam published by auth.ts / auth.html — the keyless
    *  `logEvent` bridge the game's analytics calls go through. */
   interface FirebaseModulesApi {
+    recordRunPerformance?(sample: import('../src/run-performance.js').RunPerformance): void;
     logEvent?(name: string, params?: Record<string, unknown>): void;
   }
 

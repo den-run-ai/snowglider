@@ -34,10 +34,12 @@ type PageStep = 'menu_ready' | 'play_requested' | 'mountain_ready' | 'startup_fa
   | 'startup_no_graphics' | 'startup_load_failed' | 'startup_error' | 'graphics_lost';
 type RunStep = 'run_automated' | 'run_bunny' | 'run_blue' | 'run_black' | 'run_expert'
   | 'run_first_frame' | 'run_first_tuck' | 'run_held_steer'
+  | 'run_touch' | 'run_touch_steer' | 'result_hidden'
+  | 'run_slow_opening' | 'run_slow_spike' | 'run_slow_cumulative'
   | 'run_first_steer' | 'run_input_skew' | 'run_5s' | 'run_first_checkpoint' | 'run_slow'
   | 'run_hidden' | 'run_resumed' | 'result_shown' | 'replay_requested' | 'replay_first_frame';
 interface PendingEvent {
-  name: RunEventName | RunStep | PageStep;
+  name: RunEventName | RunStep | PageStep | 'finish_timing_blocked';
   params: Record<string, string | number>;
 }
 interface Batch {
@@ -132,9 +134,16 @@ export function logPageStep(name: PageStep, difficulty: Difficulty): boolean {
  * replay controls belong to the old tier even after changing the next tier. */
 export function markRunStep(state: object, name: RunStep, seconds?: number): void {
   const run = runs.get(state);
-  if (!run?.started || run.discarded || run.steps.has(name)) return;
-  const postRun = name === 'result_shown' || name === 'replay_requested';
+  if (!run || run.discarded || run.steps.has(name)) return;
+  if (!run.started) {
+    // Reset and early Replay may reuse a queued frame. Retain just the two
+    // accepted touch flags until that frame, without claiming a start.
+    if (name === 'run_touch' || name === 'run_touch_steer') run.steps.add(name);
+    return;
+  }
+  const postRun = name === 'result_shown' || name === 'replay_requested' || name === 'result_hidden';
   if (run.ended !== postRun) return;
+  if (name === 'result_hidden' && run.steps.has('result_shown')) return;
   if (name === 'run_resumed' && !run.steps.has('run_hidden')) return;
   run.steps.add(name);
   const params = { ...run.context };
@@ -189,6 +198,8 @@ export function startRunTelemetry(state: object, difficulty: Difficulty): void {
     case 'black': markRunStep(state, 'run_black'); break;
     case 'expert': markRunStep(state, 'run_expert'); break;
   }
+  if (current?.steps.has('run_touch')) markRunStep(state, 'run_touch', 0);
+  if (current?.steps.has('run_touch_steer')) markRunStep(state, 'run_touch_steer', 0);
   try {
     if (isAutomatedClient()) markRunStep(state, 'run_automated');
   } catch { /* Restricted browsers may not expose navigator or location. */ }
@@ -199,6 +210,8 @@ export interface RunEndTelemetry {
   time: number;
   timingCompromised?: boolean;
   scoreEligible?: boolean;
+  /** A plausible time on a ranked world would have qualified with intact timing. */
+  eligibleWithoutTimingCheck?: boolean;
   reason?: string;
 }
 
@@ -217,6 +230,12 @@ export function endRunTelemetry(state: object, result: RunEndTelemetry): void {
   if (result.outcome === 'finish') {
     params.score_eligible = result.scoreEligible === true ? 'true' : 'false';
     logRunEvent(run, 'complete_run', params);
+    if (result.timingCompromised && result.eligibleWithoutTimingCheck && !result.scoreEligible) {
+      // Leave the time metric on complete_run so it is counted only once.
+      logRunEvent(run, 'finish_timing_blocked', {
+        ...run.context, timing_compromised: 'true', score_eligible: 'false',
+      });
+    }
   } else {
     if (result.reason) params.reason = result.reason;
     logRunEvent(run, 'game_over', params);

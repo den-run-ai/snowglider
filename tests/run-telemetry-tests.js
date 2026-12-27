@@ -193,6 +193,53 @@ const assert = require('node:assert/strict');
   assert.equal(events.filter(e => e.name === 'replay_first_frame').length, 1,
     'Reset, failed replay and later menu start cannot manufacture a confirmation');
   events.length = 0;
+  const early = {};
+  prepareRunTelemetry(early);
+  markRunStep(early, 'run_touch');
+  prepareRunTelemetry(early);
+  startRunTelemetry(early, 'blue');
+  assert.deepEqual(events.map(e => e.name), ['game_start', 'run_blue'], 'an abandoned handoff discards its touch');
+  prepareRunTelemetry(early);
+  markRunStep(early, 'run_touch', 0);
+  markRunStep(early, 'run_touch_steer', 0);
+  markRunStep(early, 'run_first_steer', 0);
+  assert.equal(events.at(-1).name, 'game_reset', 'input alone does not start a run');
+  startRunTelemetry(early, 'blue');
+  markRunStep(early, 'run_touch', 1);
+  markRunStep(early, 'run_touch_steer', 1);
+  assert.deepEqual(events.slice(3).map(e => e.name), ['game_start', 'run_blue', 'run_touch', 'run_touch_steer']);
+  assert.equal(events.at(-1).params.sim_bucket, 'under_5');
+  events.length = 0;
+  const touch = {};
+  delete window.firebaseModules;
+  markRunStep(touch, 'run_touch');
+  startRunTelemetry(touch, 'blue');
+  markRunStep(touch, 'result_hidden');
+  markRunStep(touch, 'run_hidden');
+  markRunStep(touch, 'run_resumed');
+  for (let i = 0; i < 2; i++) {
+    markRunStep(touch, 'run_touch', 1);
+    markRunStep(touch, 'run_touch_steer', 2);
+  }
+  endRunTelemetry(touch, { outcome: 'crash', time: 3 });
+  markRunStep(touch, 'run_hidden');
+  markRunStep(touch, 'result_hidden');
+  markRunStep(touch, 'result_hidden');
+  assert.equal(requestReplay(touch), false);
+  markRunStep(touch, 'result_shown');
+  prepareRunTelemetry(touch);
+  startRunTelemetry(touch, 'blue');
+  endRunTelemetry(touch, { outcome: 'finish', time: 1, timingCompromised: true, eligibleWithoutTimingCheck: false });
+  markRunStep(touch, 'result_shown');
+  markRunStep(touch, 'result_hidden');
+  window.firebaseModules = { logEvent: record };
+  flushRunTelemetry();
+  assert.deepEqual(events.map(e => e.name), [
+    'game_start', 'run_blue', 'run_hidden', 'run_resumed', 'run_touch', 'run_touch_steer',
+    'game_over', 'result_hidden', 'result_shown', 'game_reset',
+    'game_start', 'run_blue', 'complete_run', 'result_shown',
+  ], 'late delivery keeps touch and preview gaps separate from live pauses and ineligible times');
+  events.length = 0;
   window.firebaseModules.logEvent = (name, params) => {
     if (name === 'run_bunny') throw new Error('optional probe failed');
     events.push({ name, params });

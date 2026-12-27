@@ -787,6 +787,49 @@ async function main() {
   check('reinitializing auth keeps exactly one account-restore online listener',
     calls.getDoc.length === readsAfterReinitializing + 1 && calls.setDoc.length === writesAfterReinitializing);
 
+  // Production game only. Delay the SDK until the browser has spare time.
+  const perf = fb.performanceCalls;
+  check('the standalone auth page never loads Performance', perf.loads === 0 && !window.firebaseModules.recordRunPerformance);
+  const button = document.createElement('button');
+  button.id = 'startGameButton';
+  document.body.appendChild(button);
+  dom.reconfigure({ url: 'https://preview.local/' });
+  AuthModule.initializeAuth(config);
+  check('preview game skips Performance', !window.firebaseModules.recordRunPerformance);
+  dom.reconfigure({ url: 'https://snowglider.ai/?test' });
+  AuthModule.initializeAuth(config);
+  check('automated game skips Performance', !window.firebaseModules.recordRunPerformance);
+  dom.reconfigure({ url: 'https://snowglider.ai/' });
+  const idle = [];
+  window.requestIdleCallback = fn => idle.push(fn);
+  AuthModule.initializeAuth(config);
+  AuthModule.initializeAuth(config);
+  /** @type {import('../src/run-performance.js').RunPerformance} */
+  const sample = { startMs: 1234, activeMs: 800, maxFrameMs: 502.8,
+    intervals: 20, droppedMs: 369.49, difficulty: 'blue', compromised: true };
+  window.firebaseModules.recordRunPerformance({ ...sample, startMs: 111 });
+  window.firebaseModules.recordRunPerformance(sample);
+  check('one deferred load across repeated auth initialization', idle.length === 1 && perf.loads === 0);
+  idle[0]();
+  for (let i = 0; i < 100 && !perf.traces.length; i++) await flush();
+  const t = perf.traces[0];
+  check('only the latest pending run is recorded with active duration and integer metrics',
+    perf.loads === 1 && perf.traces.length === 1 && t?.name === 'snowglider_run'
+    && t.start === 1234 && t.duration === 800 && t.options.metrics.dropped_ms === 369
+    && t.options.metrics.max_frame_ms === 503 && t.options.metrics.frame_intervals === 20);
+  check('only bounded attributes accompany a trace', t?.options.attributes.difficulty === 'blue'
+    && t.options.attributes.timing_compromised === 'true' && t.options.attributes.app_build === 'unknown'
+    && Object.keys(t.options.attributes).length === 3);
+  window.firebaseModules.recordRunPerformance(sample);
+  window.firebaseModules.recordRunPerformance({ ...sample, activeMs: 0 });
+  dom.reconfigure({ url: 'https://snowglider.ai/?test' });
+  window.firebaseModules.recordRunPerformance(sample);
+  dom.reconfigure({ url: 'https://snowglider.ai/#untrusted' });
+  window.firebaseModules.recordRunPerformance(sample);
+  dom.reconfigure({ url: 'https://snowglider.ai/untrusted' });
+  window.firebaseModules.recordRunPerformance(sample);
+  check('only valid game runs record, excluding automation, empty traces, arbitrary paths and fragments', perf.traces.length === 2);
+
   console.log(`\nAUTH TEST TOTAL: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }

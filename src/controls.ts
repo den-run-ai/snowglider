@@ -235,13 +235,13 @@ let brakeTop = 1;
 // reload or an unmount/remount doesn't stack duplicate input handlers (e.g. `V` toggling
 // the camera once per stale keydown listener). Omitted by the internal re-init call in
 // toggleTouchControls and any caller that never tears down.
-function setupControls(signal?: AbortSignal): ControlState {
+function setupControls(signal?: AbortSignal, onTouch?: (steering: boolean) => void): ControlState {
   signal?.addEventListener('abort', resetControls, { once: true });
   // Set up keyboard controls
   setupKeyboardControls(signal);
 
   // Set up touch controls
-  setupTouchControls(signal);
+  setupTouchControls(signal, onTouch);
 
   // Return the shared controls object
   return gameControls;
@@ -417,7 +417,7 @@ export function shouldShowTouchZones(): boolean {
 }
 
 // Setup touch control handlers
-function setupTouchControls(signal?: AbortSignal) {
+function setupTouchControls(signal?: AbortSignal, onTouch?: (steering: boolean) => void) {
   // Listener options: thread the teardown signal when present (passive:false is required
   // for the touch handlers that preventDefault); else live for the page.
   const opts: AddEventListenerOptions | undefined = signal ? { signal } : undefined;
@@ -501,6 +501,12 @@ function setupTouchControls(signal?: AbortSignal) {
   const isNonGameplayTouch = (event: TouchEvent): boolean =>
     isScrollableUiTouch(event) || isInteractiveUiTouch(event);
 
+  // Observe accepted touches before two transitions can collapse into one
+  // physics sample. Never pass positions, identifiers or the event itself.
+  function reportTouch(steering: boolean): void {
+    try { onTouch?.(steering); } catch { /* A failed observer cannot interrupt control input. */ }
+  }
+
   // Touch handlers (#399): every event re-registers the changed touches' ownership
   // (identifier -> control) and then recomputes the whole touch contribution from ALL
   // live touches via applyTouchOwnership(). The old per-event `processTouchInput`
@@ -543,6 +549,7 @@ function setupTouchControls(signal?: AbortSignal) {
     // Repaint on every press/move/release so pads track the recomputed state (a pad
     // gated on the raw event used to sit stuck highlighted after a drift-out lift).
     repaintVisualControls();
+    if (event.changedTouches.length) reportTouch(touchState.touchHeld.left || touchState.touchHeld.right);
   };
 
   // Handle touch move
@@ -556,6 +563,7 @@ function setupTouchControls(signal?: AbortSignal) {
     // Re-resolve only touches acquired by touchstart. A blur, hidden transition or
     // run reset cancels ownership; moving the still-held finger must not revive it.
     // Entering a new region hands a live gesture to that control and releases the old.
+    const wasSteering = touchState.touchHeld.left || touchState.touchHeld.right;
     for (let i = 0; i < event.changedTouches.length; i++) {
       const touch = event.changedTouches[i];
       if (!touch || !touchState.touches[touch.identifier]) continue;
@@ -572,6 +580,7 @@ function setupTouchControls(signal?: AbortSignal) {
     applyTouchOwnership();
     recordInput(event);
     repaintVisualControls();
+    if (!wasSteering && (touchState.touchHeld.left || touchState.touchHeld.right)) reportTouch(true);
   };
 
   // Handle touch end

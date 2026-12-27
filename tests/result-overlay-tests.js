@@ -289,6 +289,9 @@ async function main() {
     check('compromised finish does NOT submit to the leaderboard', recorded === null);
     check('compromised finish is counted separately from ranked finishes',
       analyticsEvents.some(e => e[0] === 'complete_run' && e[1].timing_compromised === 'true' && e[1].score_eligible === 'false'));
+    check('a ranked time lost specifically to stalls is visible without custom dimensions',
+      analyticsEvents.filter(e => e[0] === 'finish_timing_blocked').length === 1 &&
+      analyticsEvents.some(([n, p]) => n === 'finish_timing_blocked' && !('time' in p) && p.timing_compromised === 'true'));
     check('compromised finish writes NO local best', local.getItem(BTK('blue')) === null);
     check('compromised finish offers no account save or leaderboard',
       !document.getElementById('saveScoreActions') && document.getElementById('leaderboard').style.display === 'none');
@@ -648,6 +651,8 @@ async function main() {
     reveal();
     await settle();
     check('background reveal waits for visibility', !analyticsEvents.some(([n]) => n === 'result_shown'));
+    check('backgrounding during the crash preview is recorded without waiting for a return',
+      analyticsEvents.filter(([n]) => n === 'result_hidden').length === 1);
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     document.dispatchEvent(new window.Event('visibilitychange'));
     check('recap is recorded once on return', analyticsEvents.filter(([n]) => n === 'result_shown').length === 1);

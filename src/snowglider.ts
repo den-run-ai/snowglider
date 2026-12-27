@@ -85,8 +85,12 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
   const listenerAbort = new AbortController();
   window.addEventListener('snowglider:auth-changed', flushRunTelemetry, { signal: listenerAbort.signal });
 
-  // Get keyboard controls from the Controls module (listeners tied to the teardown signal).
-  Controls.setupControls(listenerAbort.signal);
+  // The controls layer excludes UI gestures and reports only pad ownership.
+  Controls.setupControls(listenerAbort.signal, steering => {
+    if (!state.gameActive || document.hidden) return;
+    markRunStep(state, 'run_touch', state.simElapsed);
+    if (steering) markRunStep(state, 'run_touch_steer', state.simElapsed);
+  });
 
   // --- Build the scene, objects, and subsystems (see game/scene-setup.ts) ---
   // The orchestrator owns the run loop + the window.* publish; scene-setup owns the
@@ -277,7 +281,15 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
 
   // Mobile browsers may freeze or discard the page with no unload. Observe
   // the interruption, never turn it into a failure or stop a resumed attempt.
-  const onHide = () => markRunStep(state, 'run_hidden', state.simElapsed);
+  const onHide = () => {
+    // A fatal loop failure has no recap. Only the result dialog can be
+    // interrupted between its outcome and the visible controls.
+    if (document.body.classList.contains('result-active')) {
+      markRunStep(state, 'result_hidden', state.simElapsed);
+    } else {
+      markRunStep(state, 'run_hidden', state.simElapsed);
+    }
+  };
   const onResume = () => {
     if (!document.hidden) markRunStep(state, 'run_resumed', state.simElapsed);
   };
