@@ -10,6 +10,7 @@
 // call and no shader program or texture. Everything here is constructed under
 // withPrivateThreeRandom: THREE's uuid draws must not move the seeded world.
 import * as THREE from 'three';
+import { limitTerrainRows } from './visible-ranges.js';
 import type { DescentCabin, DescentPlan } from '../descent.js';
 import { creekIceAmount, seamBlend } from '../descent.js';
 import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
@@ -93,6 +94,7 @@ export function addDescentGround(scene: THREE.Scene, plan: DescentPlan, upper: T
     sheet.receiveShadow = true;
     sheet.name = 'terrain-lower';
     sheet.userData.descentPart = 'sheet';
+    limitTerrainRows(sheet, nx);
     scene.add(sheet);
     return sheet;
   });

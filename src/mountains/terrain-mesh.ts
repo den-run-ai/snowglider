@@ -12,6 +12,7 @@
 // from the leaf modules directly, so there is no longer a mountains<->trees circular
 // import — this is a plain one-way dependency (terrain-mesh -> trees -> terrain/noise).
 import * as THREE from 'three';
+import { limitTerrainRows } from './visible-ranges.js';
 import { Trees, type TreePosition } from './trees.js';
 import { recordMeshHeights, getTerrainHeightUncached, hasActiveCorridor } from './terrain.js';
 import {
@@ -114,6 +115,7 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   const terrain = new THREE.Mesh(geometry, material);
   terrain.receiveShadow = true;
   terrain.name = 'terrain'; // Add a name for easy identification
+  limitTerrainRows(terrain, 151);
   scene.add(terrain);
 
   // Store terrain mesh in scene userData and global window for precise object placement
