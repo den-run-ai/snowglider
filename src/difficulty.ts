@@ -293,11 +293,16 @@ const BLACK: DifficultyConfig = {
   // turns over the run; the fixed seed (1003) makes it identical for everyone. Tuned
   // for real against Black's #240 physics in a later D3.2 sub-PR (terrain + winnability).
   line: { curviness: 1, amplitude: 18, controlPoints: 5 },
-  // Bank that line into a skiable channel: a 14 u-wide flat floor (the on-line feel is
-  // exactly today's), flanks ramping ~9 u up to a 10 u wall — running straight when the
-  // line turns climbs the wall, and the walls funnel avalanche boulders down the channel.
-  // Provisional — re-tuned against the winnability harness in D3.2d.
-  terrain: { channelHalfWidth: 7, wallRamp: 9, wallHeight: 10 },
+  // Set that line in a valley between two ridges (mountains/valley.ts): a floor at least
+  // 14 u wide that is the mountain's own surface (the on-line feel is unchanged), walls of
+  // about 9 u ramp and 10 u height on average that change along the run, ridge crests
+  // beyond them and open slopes outside. Running straight when the line turns still
+  // climbs a wall, and the walls still funnel avalanche boulders down the valley.
+  // `relief` picks which valley. Candidates were tried in order from 0 and the first one
+  // kept on which the gates hold: the scripted line-follower of
+  // tests/run-seed-world-tests.js finishes every run and the winnability harness passes
+  // (a slow rider is always caught). That is 1 for Black and 0 for Expert.
+  terrain: { channelHalfWidth: 7, wallRamp: 9, wallHeight: 10, relief: 1 },
   // The Black slide is the mountain chasing you: it arms sooner (60 u vs Blue's 80 ⇒ more
   // slides over the run), the boulders start faster (-(9 + rand*3) vs -(7 + rand*3)), and it
   // packs more of them (150 vs 120 ⇒ a broader, harder-to-flank wall). PROVISIONAL — tuned
@@ -320,7 +325,8 @@ const EXPERT: DifficultyConfig = {
   minScoreTime: MIN_SCORE_TIME_BY_DIFFICULTY.expert,
   // Black's serpentine, re-seeded: the same difficulty of line, its own fixed course.
   line: { curviness: 1, amplitude: 18, controlPoints: 5 },
-  terrain: { channelHalfWidth: 7, wallRamp: 9, wallHeight: 10 },
+  // The same kind of valley as Black, its own mountain (`relief` 0).
+  terrain: { channelHalfWidth: 7, wallRamp: 9, wallHeight: 10, relief: 0 },
   // Designed air (JP-6): three sculpted kickers spaced down the run, each centered
   // on the course line (laneX at its lip) and spanning the channel floor
   // (halfWidth == channelHalfWidth). The u² ramp profile is steepest AT the lip

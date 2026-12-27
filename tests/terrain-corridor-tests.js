@@ -8,7 +8,9 @@
  *     byte-identical guardrail for Bunny/Blue).
  *   - the wall is 0 on the line (and inside `channelHalfWidth`) so the on-line height
  *     AND gradient are exactly today's — the run stays skiable on the line.
- *   - off the line the wall ramps up monotonically to `wallHeight` and no further.
+ *   - off the floor the ground climbs a wall on both sides at every depth, crests in a
+ *     ridge and falls away to open slopes: a valley between ridges, not a slot in a slab
+ *     (mountains/valley.ts). Walls are no steeper than the old uniform wall.
  *   - getTerrainHeight WITH a corridor == today's height + the SAME wall term (the
  *     two-formula contract: getTerrainHeight and the mesh add one shared formula).
  *   - the gradient is steeper off the line than on it (running straight is punishing).
@@ -87,19 +89,114 @@ function near(a, b, eps, msg) {
     }
   });
 
-  runTest('wall ramps up to wallHeight off the line, and no higher (bounded)', () => {
+  // Highest point of one side's cross-section at depth z, and where it is.
+  function crest(z, side) {
+    const cx = line.laneX(z);
+    let top = 0, at = 0;
+    for (let d = params.channelHalfWidth; d <= 60; d += 0.5) {
+      const w = corridorWallHeight(cx + side * d, z);
+      if (w > top) { top = w; at = d; }
+    }
+    return { top, at };
+  }
+
+  runTest('every stretch of the run has a wall on both sides, and the relief is bounded', () => {
     setTerrainCorridor(corridor);
-    const far = params.channelHalfWidth + params.wallRamp + 5;
+    let lowest = Infinity, highest = 0;
     for (const z of zSamples) {
-      const cx = line.laneX(z);
-      near(corridorWallHeight(cx + far, z), params.wallHeight, 1e-9, `full wall +far at z=${z}`);
-      near(corridorWallHeight(cx - far, z), params.wallHeight, 1e-9, `full wall -far at z=${z}`);
-      // Dense lateral sweep stays within [0, wallHeight].
-      for (let dx = -60; dx <= 60; dx += 3) {
-        const w = corridorWallHeight(cx + dx, z);
-        assert(w >= 0 && w <= params.wallHeight + 1e-9, `wall in [0,wallHeight] at dx=${dx}, z=${z}`);
+      for (const side of [-1, 1]) {
+        const { top } = crest(z, side);
+        lowest = Math.min(lowest, top);
+        highest = Math.max(highest, top);
+      }
+      for (let x = -150; x <= 150; x += 3) {
+        const w = corridorWallHeight(x, z);
+        assert(w >= 0 && w <= params.wallHeight * 2.2, `relief in [0, 2.2 x wallHeight] at (${x},${z}): ${w}`);
       }
     }
+    assert(lowest >= params.wallHeight * 0.55, `the lowest ridge still stands ${lowest.toFixed(2)} above the floor`);
+    assert(highest >= params.wallHeight * 1.3, `the highest ridge reaches ${highest.toFixed(2)}`);
+  });
+
+  runTest('not a slab: ridges crest and the ground falls away to open slopes', () => {
+    setTerrainCorridor(corridor);
+    let fell = 0, n = 0;
+    const far = [];
+    for (const z of zSamples) {
+      const cx = line.laneX(z);
+      for (const side of [-1, 1]) {
+        const { top } = crest(z, side);
+        const open = corridorWallHeight(cx + side * 85, z);
+        far.push(open);
+        n++;
+        if (top - open >= 3) fell++;
+      }
+    }
+    assert(fell >= n * 0.9, `beyond the crest the ground drops at least 3 on ${fell}/${n} cross-sections`);
+    const spread = Math.max(...far) - Math.min(...far);
+    assert(spread >= 3, `the open slopes are not one level: they span ${spread.toFixed(2)}`);
+  });
+
+  runTest('the valley changes along the run and its two sides differ', () => {
+    setTerrainCorridor(corridor);
+    const left = zSamples.map(z => crest(z, -1)), right = zSamples.map(z => crest(z, 1));
+    const range = v => Math.max(...v) - Math.min(...v);
+    assert(range(left.map(c => c.top)) >= 2.5 && range(right.map(c => c.top)) >= 2.5, 'crest height varies by 2.5 or more on each side');
+    assert(range(left.map(c => c.at)) >= 6 && range(right.map(c => c.at)) >= 6, 'the crest wanders by 6 or more from the line on each side');
+    const apart = zSamples.reduce((sum, _z, i) => sum + Math.abs(left[i].top - right[i].top), 0) / zSamples.length;
+    assert(apart >= 0.8, `the two sides differ by ${apart.toFixed(2)} on average`);
+  });
+
+  runTest('the ground is no steeper overall than the old uniform wall made it', () => {
+    setTerrainCorridor(corridor);
+    // Old wall (10 high over a 9 wide smootherstep), measured the same way on Black:
+    // steepest cross-slope 2.07, steepest slope 4.05 where the line slants, and 2.66% of
+    // the ground off the floor steeper than 2.1. The valley's walls peak higher across
+    // (3.22) at a few spots and are steeper than 2.1 on less ground (1.05%).
+    let cross = 0, total = 0, steep = 0, n = 0;
+    for (let z = -16; z >= -180; z -= 1) {
+      const cx = line.laneX(z);
+      for (let x = -118; x <= 118; x += 1) {
+        const gx = corridorWallHeight(x + 0.5, z) - corridorWallHeight(x - 0.5, z);
+        const gz = corridorWallHeight(x, z + 0.5) - corridorWallHeight(x, z - 0.5);
+        const slope = Math.hypot(gx, gz);
+        cross = Math.max(cross, Math.abs(gx));
+        total = Math.max(total, slope);
+        if (Math.abs(x - cx) > params.channelHalfWidth) { n++; if (slope > 2.1) steep++; }
+      }
+    }
+    assert(cross <= 3.4, `steepest cross-slope ${cross.toFixed(2)}`);
+    assert(total <= 4.6, `steepest slope ${total.toFixed(2)}`);
+    assert(steep / n <= 0.027, `${(100 * steep / n).toFixed(2)}% of the ground off the floor is steeper than 2.1`);
+  });
+
+  runTest('the valley fades out above the start: the summit is the bare peak', () => {
+    setTerrainCorridor(corridor);
+    for (let z = 22; z <= 200; z += 6) {
+      for (let x = -150; x <= 150; x += 10) assert(corridorWallHeight(x, z) === 0, `no relief at (${x},${z})`);
+    }
+    assert(crest(-12, 1).top > 0 && crest(-12, -1).top > 0, 'walls stand at the start gate');
+    const above = crest(8, 1).top, at = crest(-12, 1).top;
+    assert(above > 0 && above < at + 4, 'the head of the valley eases in');
+  });
+
+  runTest('`relief` picks a different valley; Black and Expert are different mountains', () => {
+    const expert = getDifficultyConfig('expert');
+    assert(typeof params.relief === 'number' && typeof expert.terrain.relief === 'number', 'both levels name their valley');
+    assert(params.relief !== expert.terrain.relief, 'Black and Expert use different valleys');
+    const sample = () => zSamples.map(z => corridorWallHeight(line.laneX(z) + 24, z));
+    setTerrainCorridor(corridor);
+    const mine = sample(), again = sample();
+    assert(mine.every((v, i) => v === again[i]), 'deterministic');
+    setTerrainCorridor({ line, params: { ...params, relief: params.relief + 1 } });
+    const other = sample();
+    const moved = mine.filter((v, i) => Math.abs(v - other[i]) > 1).length;
+    assert(moved >= zSamples.length * 0.5, `another relief moves the ground on ${moved}/${zSamples.length} samples`);
+    setTerrainCorridor({ line, params: { channelHalfWidth: params.channelHalfWidth, wallRamp: params.wallRamp, wallHeight: params.wallHeight } });
+    const plain = sample();
+    setTerrainCorridor({ line, params: { ...params, relief: 0 } });
+    const zero = sample();
+    assert(plain.every((v, i) => v === zero[i]), 'no `relief` means valley 0');
   });
 
   runTest('wall increases monotonically with distance from the line', () => {
@@ -115,7 +212,9 @@ function near(a, b, eps, msg) {
   });
 
   runTest('two-formula contract: getTerrainHeight(corridor) == today + the same wall term', () => {
-    const pts = [[0, -25], [12, -70], [-20, -110], [5, -150], [25, -90]];
+    // Render-grid corners (even coordinates): there the sampler returns the formula
+    // itself. Between corners it interpolates the triangle, as the mesh does.
+    const pts = [[0, -26], [12, -70], [-20, -110], [4, -150], [24, -90], [-60, -40], [90, -130]];
     for (const [x, z] of pts) {
       setTerrainCorridor(null);            // resets the cache
       const h0 = getTerrainHeight(x, z);   // today's height (no walls)

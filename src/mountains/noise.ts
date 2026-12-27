@@ -146,6 +146,11 @@ function valueNoise(x: number, z: number): number {
   return (nx0 + (nx1 - nx0) * w) * 2 - 1;
 }
 
+/** The lattice noise the terrain shares, for other terrain shapes (valley.ts). */
+export function terrainValueNoise(x: number, z: number): number {
+  return valueNoise(x, z);
+}
+
 // Fractional Brownian motion: 3 octaves, lacunarity 2, gain 0.5, normalized to ~[-1, 1].
 function fbm(x: number, z: number): number {
   let sum = 0, amp = 0.5, freq = 1, norm = 0;
