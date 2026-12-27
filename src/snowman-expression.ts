@@ -402,13 +402,15 @@ function update(snowman: THREE.Object3D, dt: number, m: ExpressionMotion): void 
   // celebration, windmill for a wince/panic), else the technique poses drive.
   // Reach through the turn from initial edge engagement. Even while the
   // skis still travel diagonally the arms return to neutral as the arc ends.
-  const balance = air || m.technique === 'tuck' ? 0 : turn * (m.technique === 'carve' ? 1 : 0.62);
+  const groundTuck = air ? 0 : typeof ud.groundTuck === 'number' ? clamp(finite(ud.groundTuck), 0, 1)
+    : m.technique === 'tuck' ? 1 : 0;
+  const balance = air ? 0 : (1 - groundTuck) * turn * (m.technique === 'carve' ? 1 : 0.62);
   const spreadTgt = react ? react.spread : air ? 0.9 : m.technique === 'snowplow' ? 0.7
     : m.technique === 'hop' ? 0.5 : 0.85 * Math.abs(balance);
-  const backTgt = react ? react.back : (!air && m.technique === 'tuck' ? ARM_TUCK_BACK : 0);
+  const backTgt = react ? react.back : groundTuck * ARM_TUCK_BACK;
   const asymTgt = react ? react.asym : balance;
   // Follow the head's counter-roll (dropped flat in tuck).
-  const tiltTgt = !air && m.technique === 'tuck' ? 0 : -turn;
+  const tiltTgt = -(1 - groundTuck) * turn;
   es.armSpread += (spreadTgt - es.armSpread) * k;
   es.armBack += (backTgt - es.armBack) * k;
   es.armAsym += (asymTgt - es.armAsym) * k;

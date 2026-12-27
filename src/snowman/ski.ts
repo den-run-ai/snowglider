@@ -32,7 +32,12 @@ const SKI_Z_TAIL = -2.9;
 const SKI_Z_TIP = 3.3;
 export const SKI_ROOT_Y = 0.10;
 export const SKI_ROOT_Z = 1;
-const SKI_Z_WAIST = -0.1;       // pivot / binding location
+export const SKI_Z_WAIST = -0.1;       // pivot / binding location
+// Roll about the loaded edge near the waist so the lower edge stays planted.
+export function skiRootHeight(roll: number): number {
+  return SKI_ROOT_Y + 0.15 * Math.abs(Math.sin(roll));
+}
+
 const SKI_SEAM_OVERLAP = 0.28;  // how far each arm runs past the waist to hide the bend seam
 
 type ProfilePt = readonly [number, number]; // [ski-z, value]

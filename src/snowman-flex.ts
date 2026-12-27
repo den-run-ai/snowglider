@@ -36,6 +36,9 @@ interface FlexState {
   t: number;
   hipLoad: number; chestLoad: number; look: number; tuck: number;
   compression: Spring;
+  suspension: Spring;
+  supportY: number | null;
+  hasSupportSpeed: boolean;
   normal?: THREE.Vector3; centre?: THREE.Vector3; inverse?: THREE.Quaternion;
   // Ski flex (issue #189): a smoothed base camber + a landing compression spring.
   skiCamber: number; skiFlex: Spring;
@@ -61,9 +64,38 @@ function spring(s: Spring, dt: number, impulse: number, decay: number, frequency
   return clamp(s.x, -0.15, 1);
 }
 
+// Critically damped relative to a linearly moving support. Carry absolute
+// vertical velocity between samples, then solve in the moving frame. This
+// rejects a short bump but doesn't leave the rider hanging on a steady slope.
+function suspension(fs: FlexState, dt: number, support: unknown): number {
+  const s = fs.suspension;
+  const prev = fs.supportY;
+  fs.supportY = typeof support === 'number' && Number.isFinite(support) ? support : null;
+  if (fs.supportY === null || prev === null || dt > 0.25) {
+    s.x = s.v = 0;
+    fs.hasSupportSpeed = false;
+    return 0;
+  }
+  if (dt === 0) return s.x;
+  const speed = (fs.supportY - prev) / dt;
+  // On spawn or touchdown the first slope sample is the initial velocity,
+  // not a bump from a stationary start.
+  if (!fs.hasSupportSpeed) {
+    fs.hasSupportSpeed = true;
+    s.v = speed;
+  }
+  const rate = 12;
+  const decay = Math.exp(-rate * dt);
+  const step = (s.v - speed + rate * s.x) * dt;
+  s.x = clamp(finite((s.x + step) * decay), -0.24, 0.24);
+  s.v = finite(speed + (s.v - speed - rate * step) * decay);
+  return s.x;
+}
+
 const SPEED_REF = 18;
 const HARD_LANDING = 21;  // m/s into the slope for full travel
 const BALLS = ['bottom', 'middle', 'head'] as const;
+const TRAVEL_GAIN = [0.20, 0.08, 0] as const;
 const SQUASH = [0.17, 0.08, 0.025] as const; // lower ball yields most, face stays readable
 
 // --- wind tuning (issue #253) -----------------------------------------------
@@ -104,6 +136,7 @@ function getState(ud: Record<string, unknown>): FlexState {
 function freshState(): FlexState {
   return {
     t: 0, hipLoad: 0, chestLoad: 0, look: 0, tuck: 0,
+    suspension: { x: 0, v: 0 }, supportY: null, hasSupportSpeed: false,
     compression: { x: 0, v: 0 }, skiFlex: { x: 0, v: 0 }, skiCamber: SKI_CAMBER_GLIDE,
     windSwayS: 0, windStreamS: 0
   };
@@ -118,7 +151,7 @@ function prefersReducedMotion(): boolean {
 // when the torso banks independently of the skis. Work entirely inside the
 // flip pivot, so heading, terrain and somersaults cannot add a second lean.
 function seatHips(fs: FlexState, hips: THREE.Object3D, bottom: THREE.Object3D,
-  ski: THREE.Object3D, compression: number): void {
+  ski: THREE.Object3D, compression: number, lift: number): void {
   const body = hips.parent;
   if (!body) return;
   const n = fs.normal ??= ski.up.clone();
@@ -133,7 +166,7 @@ function seatHips(fs: FlexState, hips: THREE.Object3D, bottom: THREE.Object3D,
   const radius = 2 * n.multiply(bottom.scale).length();
   // Settle into the cuffs on impact. The hips cross the bindings before
   // the chest, but stay between the boots through a fully loaded carve.
-  centre.set(-0.48 * fs.hipLoad, radius + 0.66 - 0.20 * compression, 0.59 - 0.16 * compression - 0.08 * fs.tuck)
+  centre.set(-0.48 * fs.hipLoad, radius + 0.66 + lift - 0.20 * compression, 0.59 - 0.16 * compression - 0.08 * fs.tuck)
     .applyQuaternion(ski.quaternion).add(ski.position).sub(body.position)
     .applyQuaternion(inverse.copy(body.quaternion).invert()).divide(body.scale);
   hips.position.copy(centre).sub(n.copy(bottom.position).applyQuaternion(hips.quaternion));
@@ -147,11 +180,12 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
 
   const parts = ud.parts as Record<string, THREE.Object3D>;
   const base = ud.partBaseTransforms as Record<string, BaseTransform>;
+  const lift = !m.isInAir && typeof ud.bindingLift === 'number' ? finite(ud.bindingLift) : 0;
   // A rigid rider still needs to be seated on the fitted binding plane.
   if (prefersReducedMotion()) {
     reset(snowman);
     if (parts.hips && parts.bottom && ud.skiFrame) {
-      seatHips(getState(ud), parts.hips, parts.bottom, ud.skiFrame as THREE.Object3D, 0);
+      seatHips(getState(ud), parts.hips, parts.bottom, ud.skiFrame as THREE.Object3D, 0, lift);
     }
     return;
   }
@@ -188,7 +222,8 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
   fs.hipLoad += (load - fs.hipLoad) * -Math.expm1(-14 * dt);
   fs.chestLoad += (load - fs.chestLoad) * -Math.expm1(-8 * dt);
   fs.look += ((air ? 0 : turn) - fs.look) * -Math.expm1(-18 * dt);
-  const tuckTarget = !air && m.technique === 'tuck' ? 1 : 0;
+  const tuckTarget = air ? 0 : typeof ud.groundTuck === 'number' ? finite(ud.groundTuck)
+    : m.technique === 'tuck' ? 1 : 0;
   fs.tuck += (tuckTarget - fs.tuck) * -Math.expm1(-9 * dt);
   const pressure = Math.abs(fs.hipLoad);
   // Fold at the waist during rotation. Open before contact so the landing
@@ -196,13 +231,17 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
   const tuck = air && typeof ud.airTuck === 'number' ? ud.airTuck : 0;
   const compression = clamp(shock + 0.23 * pressure + 0.44 * tuck, -0.15, 1);
 
+  // The lower ball yields first against the cuffs. Share the remaining
+  // travel with the chest and a small shift inside the boots. The hip
+  // constraint below would cancel any translation of bodyPose alone.
+  const travel = suspension(fs, dt, air || m.justLanded ? null : ud.supportY);
   // Conserve each snowball's volume. Idle breathing stays small compared
   // with the change in height under load. Avoid deforming the whole stack.
   for (let i = 0; i < BALLS.length; i++) {
     const p = parts[BALLS[i]!], b = base[BALLS[i]!];
     if (!p || !b) continue;
     const ripple = Math.sin(fs.t * 6 + 1.1 * i) * (air ? 0.008 : 0.016 + 0.01 * speedN);
-    const sy = 1 + ripple - SQUASH[i]! * compression;
+    const sy = 1 + ripple - SQUASH[i]! * compression + TRAVEL_GAIN[i]! * travel;
     const sxz = 1 / Math.sqrt(sy);
     p.scale.set(b.scale.x * sxz, b.scale.y * sy, b.scale.z * sxz);
   }
@@ -214,7 +253,7 @@ function update(snowman: THREE.Object3D, dt: number, m: FlexMotion): void {
     // the chest and carries both the scarf and the head pivot.
     hips.rotation.set(-0.12 * compression, 0, 0.09 * fs.hipLoad);
     bottom.position.y = base.bottom.position.y * bottom.scale.y;
-    if (ud.skiFrame) seatHips(fs, hips, bottom, ud.skiFrame as THREE.Object3D, compression);
+    if (ud.skiFrame) seatHips(fs, hips, bottom, ud.skiFrame as THREE.Object3D, compression, lift + 0.18 * travel);
     torso.position.y = base.torso.position.y * bottom.scale.y - 0.14 * compression;
     torso.rotation.set(0.49 * compression + 0.09 * pressure + 0.35 * fs.tuck, -0.15 * fs.chestLoad, -0.19 * fs.chestLoad);
     neck.position.y = base.neck.position.y + 1.5 * (middle.scale.y - 1);

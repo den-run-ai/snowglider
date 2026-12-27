@@ -183,6 +183,7 @@ function updateSnowman(snowman: THREE.Object3D, delta: number, pos: PlayerPos, v
     gravity: (tuning ?? BLUE_PHYSICS_TUNING).airGravity,
     lipLaunch: !!tuning?.lipLaunch && tuning.autoJump && result.jumpCooldown <= 0,
     technique: result.technique,
+    accelerating: controls.up && !controls.down,
     turnLoad: result.turnLoad,
     getTerrainHeight
   });
