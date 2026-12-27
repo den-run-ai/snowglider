@@ -292,7 +292,7 @@ export function analyticTerrainHeight(x: number, z: number): number {
 }
 
 // --- Render-grid sampling (#403 review): physics samples the rendered triangles.
-// The terrain mesh is a PlaneGeometry(300, 400, 150, 200) rotated -90° about X:
+// The terrain mesh matches a PlaneGeometry(300, 400, 150, 200) rotated -90° about X:
 // vertices at x = -150 + 2i (i in 0..150) and z = -200 + 2j (j in 0..200), each
 // 2x2 cell split into the triangles (a,b,d) and (b,c,d) with a=(i,j), b=(i,j+1),
 // c=(i+1,j+1), d=(i+1,j) — i.e. the diagonal from (x0, z0+2) to (x0+2, z0).

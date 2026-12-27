@@ -409,21 +409,20 @@ export function applySnowVertexColors(
  * (issue #17 follow-up, per maintainer review on PR #181). The grey "grid lines"
  * that survived the texture fix are the bumpy terrain's own facet normals being
  * raked by the directional light — every little mogul/ridge gets a lit and a
- * shaded face. We can't move the positions (physics rides the exact mesh via
- * `heightMap`, and the two-formula terrain contract + invariant harness depend on
- * it), but the *shading* normals are render-only. So we low-pass a throwaway clone
- * of the height field and copy its normals onto the real geometry: the silhouette
- * stays the skiable terrain, but the light sees a soft surface and the snow reads
- * as deep powder instead of corduroy. Physics is untouched (it never reads mesh
- * normals — slope forces use the analytic `getTerrainGradient`).
+ * shaded face. Keep the positions used by gameplay and raycasts intact.
+ * Filter a scratch copy of the positions and transfer the resulting normals.
  *
- * `cols`/`rows` are the vertex counts (segments + 1) of the PlaneGeometry grid.
+ * `cols`/`rows` count grid vertices, including the final edge.
  */
 export function applySmoothShadingNormals(
   geometry: THREE.BufferGeometry, cols: number, rows: number, passes: number
 ): void {
-  const clone = geometry.clone();
-  const pos = clone.attributes.position!.array as Float32Array;
+  // This temporary geometry never reaches the GPU. It can borrow the index
+  // and needs only a writable position copy. Retain the original UUID draw.
+  const scratch = new THREE.BufferGeometry();
+  const pos = new Float32Array(geometry.attributes.position!.array);
+  scratch.setIndex(geometry.index);
+  scratch.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   // Pull the height (world y) of each grid vertex into a 2D buffer.
   const h = new Float32Array(cols * rows);
   for (let k = 0; k < cols * rows; k++) h[k] = pos[k * 3 + 1]!;
@@ -450,11 +449,9 @@ export function applySmoothShadingNormals(
       }
     }
   }
-  // Write the smoothed heights back into the clone and let three compute robust,
-  // correctly-oriented normals from it; copy those onto the real geometry.
+  // Compute the final normals once and transfer the entire attribute.
   for (let k = 0; k < cols * rows; k++) pos[k * 3 + 1] = h[k]!;
-  clone.computeVertexNormals();
-  const smooth = clone.attributes.normal!.array as Float32Array;
-  geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(smooth), 3));
-  clone.dispose();
+  scratch.computeVertexNormals();
+  geometry.setAttribute('normal', scratch.attributes.normal!);
+  scratch.dispose();
 }
