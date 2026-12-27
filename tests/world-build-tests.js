@@ -59,6 +59,19 @@ async function main() {
   batchStaticRocks(scene);
   assert.deepEqual(scene.children, rocks);
   assert.deepEqual(rocks[0].geometry.getAttribute('position').array, positions);
+  // Load an independent copy of the original private stream. A two-rock
+  // batch used two geometry copies plus the output geometry and its mesh.
+  const { withPrivateThreeRandom } = await import('../src/scenery/scenery-rng.js');
+  /** @type {typeof import('../src/scenery/scenery-rng.js')} */
+  const baseline = await import('../src/scenery/scenery-rng.ts' + '?original-batch');
+  const expected = baseline.withPrivateThreeRandom(() => {
+    for (let i = 0; i < 4; i++) THREE.MathUtils.generateUUID();
+    return Math.random();
+  });
+  rocks[1].geometry.setAttribute('normal', g.getAttribute('normal').clone());
+  batchStaticRocks(scene);
+  assert.equal(scene.children.length, 1);
+  assert.equal(withPrivateThreeRandom(() => Math.random()), expected, 'crash debris retains its original random stream');
   console.log('World build parity, independent templates, index limits and layout fallback passed.');
 }
 

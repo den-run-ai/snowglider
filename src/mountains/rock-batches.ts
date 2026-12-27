@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
+import { skipPrivateThreeUUIDs, withPrivateThreeRandom } from '../scenery/scenery-rng.js';
 
 // Smaller than forest cells: rocks are dense, low and opaque, so fewer draws
 // outweigh a little extra off-screen geometry without one mountain-wide batch.
@@ -48,6 +48,10 @@ export function batchStaticRocks(scene: THREE.Scene, only?: (rock: THREE.Object3
       );
       // Merge before transforming. A view of each rock's output range can
       // be transformed in place without cloning the full source geometry.
+      // Each removed BufferGeometry clone consumed one UUID (four draws).
+      // This private stream also drives crash debris. Keep fragment poses
+      // stable without allocating the temporary geometries or UUID strings.
+      skipPrivateThreeUUIDs(rocks.length);
       const geometry = mergeGeometries(rocks.map(rock => rock.geometry), false);
       if (!geometry) continue;
       const matrix = new THREE.Matrix4();

@@ -44,6 +44,15 @@ export function makeSceneryRng(seed: number): () => number {
   };
 }
 
+/**
+ * Preserve the private stream when a temporary geometry is optimized away.
+ * Three r184 draws four times per UUID. Advance the state directly because
+ * bundlers can remove unused calls to the built-in Math.random.
+ */
+export function skipPrivateThreeUUIDs(count: number): void {
+  for (let i = 0; i < count * 4; i++) threeUuidRandom();
+}
+
 // Private xorshift32 stream used ONLY to feed Three.js UUID draws while
 // `withPrivateThreeRandom` is active. Distinct draws ⇒ distinct uuids; seeded off a
 // fixed constant so it is deterministic across runs and self-contained. It is never
