@@ -257,6 +257,63 @@ async function main() {
     }
   }
 
+  // The same timing guard can trip before any advancing frame, on one
+  // later hitch, or across several smaller hitches. Do not count twice.
+  for (const [kind, times] of Object.entries({
+    opening: [500], spike: [20, 520], cumulative: [20, 250, 480, 710],
+  })) {
+    const events = [];
+    window.firebaseModules = { logEvent: name => events.push(name) };
+    try {
+      const h = makeLoop({ avalanche: { active: false, enabled: false } });
+      h.loop.startLoop();
+      const origin = performance.now();
+      h.loop.resetLoopState(false, origin);
+      for (const ms of times.slice(0, -1)) h.loop.animate(origin + ms);
+      check(kind + ': no flag below the timing limit', !h.state.timingCompromised);
+      h.loop.animate(origin + times.at(-1));
+      h.loop.animate(origin + 1500);
+      check(kind + ': just one timing flag and one matching category',
+        h.state.timingCompromised && events.filter(n => n.startsWith('run_slow')).join(',') === 'run_slow,run_slow_' + kind);
+    } finally { delete window.firebaseModules; }
+  }
+
+  // A stall can end play before the normal health sample. Verify both the
+  // full terminal interval and the exclusion of hidden/reset time.
+  {
+    const samples = [];
+    window.firebaseModules = { recordRunPerformance: sample => { samples.push(sample); throw new Error('unavailable'); } };
+    try {
+      let paused = false, resumed = false, buried = false;
+      const h = makeLoop({
+        avalanche: { checkBurial: () => buried },
+        runClockGuard: { isPaused: () => paused, consumeResumed: () => resumed },
+        showGameOver: (_reason, state) => { state.gameActive = false; },
+      });
+      h.loop.startLoop();
+      h.loop.animate(performance.now() + 100);
+      const start = 2000;
+      h.loop.resetLoopState(false, start);
+      h.loop.animate(start + 20);
+      paused = true;
+      h.loop.animate(start + 5000);
+      paused = false;
+      resumed = true;
+      h.loop.animate(start + 6000);
+      resumed = false;
+      buried = true;
+      h.player.isInAir = false;
+      h.loop.animate(start + 6500);
+      h.loop.animate(start + 6700);
+      check('a failing performance sink leaves the terminal result intact and reports once',
+        h.gameOverReasons.length === 1 && samples.length === 1);
+      const sample = samples[0];
+      check('only active intervals count, including a final frame with dropped time',
+        sample?.startMs === performance.timeOrigin + start && sample.activeMs === 520 && sample.intervals === 2
+        && sample.maxFrameMs === 500 && Math.round(sample.droppedMs) === 367 && sample.compromised);
+    } finally { delete window.firebaseModules; }
+  }
+
   // The key prompt is DOM. It goes up on the first frame with progress and comes
   // down from a render frame once the fixed step has seen steering.
   {

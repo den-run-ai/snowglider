@@ -71,7 +71,8 @@ async function main() {
     !!Controls && ['setupControls', 'resetControls', 'getControls', 'isTouchDevice', 'toggleTouchControls', 'setJumpEnabled']
       .every(k => typeof Controls[k] === 'function'));
 
-  const controls = Controls.setupControls();
+  const touchSignals = [];
+  const controls = Controls.setupControls(undefined, steering => touchSignals.push(steering));
   check('setupControls returns the shared control-state object',
     controls && ['left', 'right', 'up', 'down', 'jump'].every(k => controls[k] === false));
   check('isTouchDevice reports true when window.orientation is defined',
@@ -151,6 +152,27 @@ async function main() {
     down: [W / 2, (H * 5) / 6],
     jump: [W / 2, H / 2],
   };
+  {
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    const pad = { identifier: 98, clientX: W / 6, clientY: H / 2 };
+    const center = { ...pad, clientX: W / 2, clientY: H / 6 };
+    dispatchTouch('touchstart', button, [pad]);
+    dispatchTouch('touchmove', document, [pad]);
+    check('keyboard, UI touches and unowned moves do not count as gameplay touches', !touchSignals.length);
+    button.remove();
+    dispatchTouch('touchstart', document, [center]);
+    dispatchTouch('touchmove', document, [pad]);
+    dispatchTouch('touchmove', document, [pad]);
+    dispatchTouch('touchend', document, [pad]);
+    check('a touch can acquire steering on a slide without reporting every move',
+      touchSignals.length === 2 && touchSignals[0] === false && touchSignals[1] === true);
+    Controls.resetControls();
+    dispatchTouch('touchstart', document, [pad], 1);
+    dispatchTouch('touchend', document, [pad], 2);
+    check('a sub-tick pad tap is observed even when the next physics step sees neutral',
+      touchSignals.length === 3 && touchSignals[2] === true && !Controls.sampleControls(17).left);
+  }
   let touchId = 1;
   for (const [name, [x, y]] of Object.entries(regionCentres)) {
     Controls.resetControls();

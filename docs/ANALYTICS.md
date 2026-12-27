@@ -177,12 +177,12 @@ The private HTML and JSON reports cover the last seven complete GA4 property day
 broken down by device, first acquisition channel, browser, operating system and new
 or returning visitor. A change confined to one browser engine or one platform shows
 in the browser and system groups. New or returning separates first visits from
-players who already knew the game. Four closed GA4 funnels start at `game_start`
-and count active users who reach the first checkpoint, crash or finish, crash or
-finish within 20 seconds, or start again within 10 minutes. A second start can
+players who already knew the game. Five closed GA4 funnels start at `game_start`
+and count active users who reach the first checkpoint, exceed the timing limit,
+crash or finish, crash or finish within 20 seconds, or start again within 10 minutes. A second start can
 follow Reset. A fast crash can increase the 20-second rate.
 
-A fifth funnel starts at `replay_requested` and checks for `replay_first_frame`
+A sixth funnel starts at `replay_requested` and checks for `replay_first_frame`
 within two minutes. Its denominator counts requesters. Older clients can report
 requests without this confirmation. Compare complete days after deployment.
 GA4 can match across attempts or sessions, so these are user counts. A later
@@ -192,10 +192,12 @@ The separate event table uses distinct total users per event. Users can appear i
 multiple groups. Do not subtract these rows to infer a sequence or an exit count.
 A failed funnel query is marked unavailable. The other reports stay usable.
 
-Five further tables read one event through one registered parameter: crashes by
-`reason`, starts by `run_attempt` and by `app_build`, and the first steering input
-and interruptions by `sim_bucket`. Each is marked unavailable until its parameter
-is registered.
+Seven tables break down crashes by `reason`, starts by `run_attempt` and `app_build`,
+first steering and interruptions by `sim_bucket`, and `run_slow` by `sim_bucket`
+and `app_build`. Each is marked unavailable until its parameter is registered.
+Check the build label on the client when evaluating a deployment. Cached clients
+can keep running older code. A missing marker on a build from before its introduction
+cannot establish that the corresponding action failed.
 
 Each page marker fires at most once per document, even when a tier change remounts
 the scene. Menu readiness and loading can occur in either order relative to input.
@@ -217,13 +219,17 @@ do not contain raw input, precise positions, a persistent ID or an input timelin
 | `run_bunny`, `run_blue`, `run_black`, `run_expert` | One selected course at playable start. |
 | `run_automated` | The client's existing automation check matched. Absence cannot certify a human. |
 | `run_first_frame` | Rendering returned after a physics step. Actual display on the GPU is unverified. |
+| `run_touch`, `run_touch_steer` | First gameplay touch and first touch that acquired a steering pad, including a slide onto it. UI gestures are excluded. A brief tap can end between physics ticks. |
 | `run_first_steer`, `run_first_tuck` | First sampled single steering direction and first sampled acceleration, independently. |
 | `run_held_steer` | A continuous half second in one steering direction, measured over 30 fixed steps. |
 | `run_input_skew` | A control event was stamped more than 100 ms ahead of the frame clock, so it was applied on arrival. Compare its users with `run_first_steer` by browser. It does not measure the size of the gap. |
 | `run_5s`, `run_first_checkpoint` | Five simulated seconds and crossing the first checkpoint plane, independently. |
-| `run_slow` | Cumulative dropped simulation time crossed the ranked timing limit. This cannot measure FPS or identify a cause. |
+| `run_slow` | More than 250 ms of simulation time was dropped over the attempt. A single long frame can cause this. |
+| `run_slow_opening`, `run_slow_spike`, `run_slow_cumulative` | One category per threshold crossing. Opening means the first advancing render had yet to complete. After that, a spike dropped more than 250 ms in one interval, while cumulative loss needed multiple intervals. |
+| `finish_timing_blocked` | A plausible finish on a ranked world lost eligibility due to dropped time. Excludes crashes, practice and invalid finish times. This measures eligibility before any account save. |
 | `run_hidden`, `run_resumed` | A running page went into the background or received pagehide, then became visible again if it resumed. A hidden tab can return. |
-| `result_shown` | The recap was revealed while visible, after any crash preview. |
+| `result_hidden` | The page was hidden after the outcome but before the visible recap, including during crash or finish animations. A later return can still record `result_shown`. |
+| `result_shown` | The recap was revealed while visible, after any crash or finish preview. |
 | `replay_requested` | Restart or the daily action followed a visible recap. Earlier clients could also report restarts before the recap appeared. This event uses the previous level. |
 | `replay_first_frame` | The destination run rendered after advancing physics following a visible recap and a replay request. Includes same-level retries, level changes and the daily action. Excludes in-game Reset and menu starts. Uses the destination level. |
 
@@ -280,8 +286,32 @@ Crashlytics setup applies unchanged to this static web application.
 
 The preview's optional breadcrumbs also collect navigation, user-action and network trace
 information. Enabling them changes the data collected; review redaction and delivery before
-using them. The existing GA4 diagnostics do not enable Crashlytics, Firebase
-Performance Monitoring or Cloud Trace.
+using them. The GA4 diagnostics do not enable Crashlytics or Cloud Trace.
+
+## Firebase Performance on the web
+
+The public game loads Firebase Performance after startup when the browser has
+idle time or the fallback timer fires. Puppeteer, Playwright, test mode,
+preview hosts and the standalone auth page skip this SDK. The game explicitly
+disables automatic network and page tracing so profile image URLs cannot enter
+network traces. The SDK includes the page URL without its query string. Only
+the root and index.html with no fragment are eligible for run traces.
+
+The custom `snowglider_run` trace covers an active attempt that reaches a
+crash or finish in the loop. Duration sums active frame intervals, including
+the terminal interval and excluding background time. `dropped_ms` measures
+time discarded by both simulation guards. `max_frame_ms` is the longest active
+frame interval and `frame_intervals` counts positive intervals. Use `app_build`,
+`difficulty` and `timing_compromised` to compare releases. The trace adds no
+player IDs or free text. GA4 remains the source for start counts and early exits.
+A reset or an abandoned run can have no trace. While the SDK loads, only the
+most recent completed run is buffered. Sampling and blocking can also reduce
+the number of traces that arrive.
+
+After deployment, check a finish and a crash on physical iOS and Android devices,
+including a background/resume, then confirm the trace and its metrics in the
+Firebase Performance dashboard. Check the corresponding events in GA4 separately.
+See [Firebase web setup](https://firebase.google.com/docs/perf-mon/get-started-web).
 
 Official references:
 

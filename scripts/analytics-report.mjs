@@ -426,15 +426,20 @@ const PARAMETER_VIEWS = [
   { title: 'First steering input by run time', event: 'run_first_steer', parameter: 'sim_bucket' },
   { title: 'Interruptions by run time', event: 'run_hidden', parameter: 'sim_bucket' },
   { title: 'Starts by app build', event: 'game_start', parameter: 'app_build' },
+  { title: 'Runs over the timing limit by app build', event: 'run_slow', parameter: 'app_build' },
+  { title: 'Runs over the timing limit by run time', event: 'run_slow', parameter: 'sim_bucket' },
 ];
 
 const GAMEPLAY_EVENTS = [
   'menu_ready', 'play_requested', 'mountain_ready', 'startup_failed',
   'startup_no_graphics', 'startup_load_failed', 'startup_error', 'game_start',
   'run_bunny', 'run_blue', 'run_black', 'run_expert',
-  'run_first_frame', 'run_first_steer', 'run_held_steer', 'run_first_tuck', 'run_input_skew', 'run_5s', 'run_first_checkpoint', 'run_hidden', 'run_resumed',
-  'run_slow', 'run_automated', 'graphics_lost', 'session_health', 'game_over',
-  'complete_run', 'result_shown', 'replay_requested', 'replay_first_frame', 'game_reset', 'client_error', 'unhandled_rejection',
+  'run_first_frame', 'run_touch', 'run_touch_steer', 'run_first_steer', 'run_held_steer', 'run_first_tuck', 'run_input_skew',
+  'run_5s', 'run_first_checkpoint', 'run_hidden', 'run_resumed',
+  'run_slow', 'run_slow_opening', 'run_slow_spike', 'run_slow_cumulative',
+  'run_automated', 'graphics_lost', 'session_health', 'game_over',
+  'complete_run', 'finish_timing_blocked', 'result_hidden', 'result_shown',
+  'replay_requested', 'replay_first_frame', 'game_reset', 'client_error', 'unhandled_rejection',
 ];
 
 // A crash and a finish may belong to the same player. Ask GA4 for the ordered
@@ -483,7 +488,7 @@ async function fetchGameplay(runReport, definitions) {
         });
       });
     }
-    const [events, outcomes, earlyOutcomes, replay, checkpoint, handoff] = await Promise.all([
+    const [events, outcomes, earlyOutcomes, replay, checkpoint, handoff, slow] = await Promise.all([
       milestones,
       funnel({ name: 'result', filterExpression: result }),
       funnel({ name: 'early_result', filterExpression: result, withinDurationFromPriorStep: '20s' }),
@@ -491,8 +496,9 @@ async function fetchGameplay(runReport, definitions) {
       funnel({ name: 'checkpoint', filterExpression: event('run_first_checkpoint') }),
       funnel({ name: 'handoff', filterExpression: event('replay_first_frame'),
         withinDurationFromPriorStep: '120s' }, 'replay_requested'),
+      funnel({ name: 'slow', filterExpression: event('run_slow') }),
     ]);
-    return { events, outcomes, earlyOutcomes, replay, checkpoint, handoff };
+    return { events, outcomes, earlyOutcomes, replay, checkpoint, handoff, slow };
   }
   async function parameterView({ title, event: name, parameter }) {
     if (!definitions.available) return { title, available: false, reason: 'Custom definition check unavailable.' };
@@ -993,13 +999,14 @@ export function gameplayHtml(gameplay) {
   function breakdown(title, data) {
     const metrics = [
       ['First checkpoint', data.checkpoint, 'reached'],
+      ['Exceeded the timing limit after starting', data.slow, 'reached'],
       ['Crash or finish', data.outcomes, 'reached'],
       ['No recorded result', data.outcomes, 'missing'],
       ['Result within 20s', data.earlyOutcomes, 'reached'],
       ['Second start within 10m', data.replay, 'reached'],
       ['Replay frame within 2m / requesters', data.handoff, 'reached'],
-    ].filter(([, report]) => report); // Saved reports may predate checkpoint and handoff.
-    const reports = [data.outcomes, data.earlyOutcomes, data.replay, data.checkpoint, data.handoff, data.events].filter(Boolean);
+    ].filter(([, report]) => report); // Saved reports can predate individual funnels.
+    const reports = [data.outcomes, data.earlyOutcomes, data.replay, data.checkpoint, data.handoff, data.slow, data.events].filter(Boolean);
     const groups = [...new Set(reports.flatMap(report => (report.rows || []).map(r => r.group)))];
     if (!groups.length) {
       const reasons = [...new Set(reports.filter(r => !r.available).map(r => r.reason))];

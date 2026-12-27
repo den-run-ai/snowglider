@@ -15,3 +15,6 @@ declare module "https://www.gstatic.com/firebasejs/11.5.0/firebase-firestore.js"
 declare module "https://www.gstatic.com/firebasejs/11.5.0/firebase-analytics.js" {
   export * from "firebase/analytics";
 }
+declare module "https://www.gstatic.com/firebasejs/11.5.0/firebase-performance.js" {
+  export * from "firebase/performance";
+}
