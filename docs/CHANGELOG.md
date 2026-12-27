@@ -11,6 +11,31 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## A long run for finishers — 2026-12-27
+
+- A finished run now offers a longer one. The result sheet shows "Ski on to
+  the lake" above the level picker. It starts the same level again on the
+  340 m course that continues below the finish arch through meadows and
+  cabins to the frozen lake. Every result of a long run shows "Back to the
+  classic run". The start screen is unchanged, and a crash, a Daily Mountain
+  and a `?seed=` practice run are offered nothing. See
+  [`LONG_DESCENT.md`](LONG_DESCENT.md).
+- The long run stays unranked. It writes no best, board entry, ghost, distance
+  mark or Daily result and earns no outfit piece. Classic times and boards are
+  unchanged. A long run says so once at its start ("Long run · 340 m to the
+  lake · not ranked") and on its result.
+- The lower half is now a course on every level. Boulder gardens cross the
+  meadows, the line swings wider and the street between the cabins narrows,
+  each step tighter from Bunny to Expert: one garden and 5 m of free snow
+  beside the line on Bunny, three gardens and 2.5 m on Expert. Before, it was
+  the same open snow on every level apart from the creek.
+- The lake no longer holds a rider who brakes on it. On the ice the speed
+  toward the line does not fall below 1.5 m/s. The rule applies only on the
+  long run's lake, so classic runs are byte-identical.
+- Run events carry `course` (`classic` or `long`). The GA4 property needs that
+  custom dimension registered before reports can use it; see
+  [`ANALYTICS.md`](ANALYTICS.md).
+
 ## Finish arrival — 2026-12-25
 
 - A finish now plays about three seconds of arriving before the result. The
