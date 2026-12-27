@@ -6,9 +6,15 @@ function fade(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
-function gradient(ix: number, iy: number, period: number, seed: number, x: number, y: number, periodY = period): number {
-  const px = ((ix % period) + period) % period;
-  const py = ((iy % periodY) + periodY) % periodY;
+// Positive integer lattice periods. Most bake samples are already in the
+// current tile, but domain warping can also cross either edge.
+function wrap(i: number, period: number): number {
+  if (i >= 0 && i < period) return i;
+  const r = i % period;
+  return r < 0 ? r + period : r;
+}
+
+function gradient(px: number, py: number, seed: number, x: number, y: number): number {
   let h = Math.imul(px, 0x27d4eb2d) ^ Math.imul(py, 0x165667b1) ^ seed;
   h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
   h ^= h >>> 13;
@@ -36,10 +42,15 @@ export function rectangularNoise(u: number, v: number, periodX: number, periodY:
   const x = u * periodX, y = v * periodY;
   const ix = Math.floor(x), iy = Math.floor(y);
   const fx = x - ix, fy = y - iy;
-  const a = gradient(ix, iy, periodX, seed, fx, fy, periodY);
-  const b = gradient(ix + 1, iy, periodX, seed, fx - 1, fy, periodY);
-  const c = gradient(ix, iy + 1, periodX, seed, fx, fy - 1, periodY);
-  const d = gradient(ix + 1, iy + 1, periodX, seed, fx - 1, fy - 1, periodY);
+  // Adjacent corners share wrapped lattice coordinates. Keep the original
+  // (unwrapped) displacements so the gradients still tile across each seam.
+  const x0 = wrap(ix, periodX), y0 = wrap(iy, periodY);
+  const x1 = x0 + 1 === periodX ? 0 : x0 + 1;
+  const y1 = y0 + 1 === periodY ? 0 : y0 + 1;
+  const a = gradient(x0, y0, seed, fx, fy);
+  const b = gradient(x1, y0, seed, fx - 1, fy);
+  const c = gradient(x0, y1, seed, fx, fy - 1);
+  const d = gradient(x1, y1, seed, fx - 1, fy - 1);
   const sx = fade(fx), sy = fade(fy);
   return (a + (b - a) * sx) * (1 - sy) + (c + (d - c) * sx) * sy;
 }
@@ -94,7 +105,8 @@ function powderMounds(u: number, v: number): number {
   for (let j = -1; j <= 1; j++) {
     for (let i = -1; i <= 1; i++) {
       const ix = cx + i, iy = cy + j;
-      const mound = POWDER_MOUNDS[(((iy % 8) + 8) % 8) * 8 + ((ix % 8) + 8) % 8]!;
+      // The fixed 8 × 8 tile wraps negative neighbours with the same mask.
+      const mound = POWDER_MOUNDS[(iy & 7) * 8 + (ix & 7)]!;
       const dx = (x - ix - mound.x) * 4, dy = (y - iy - mound.y) * 4;
       const along = (dx * mound.cos + dy * mound.sin) / mound.long;
       const across = (-dx * mound.sin + dy * mound.cos) / mound.short;

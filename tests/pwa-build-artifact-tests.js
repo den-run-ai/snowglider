@@ -57,9 +57,17 @@ check('precaches the icon', urls.some((u) => u.includes('icons/') && u.endsWith(
 // The large ez-tree chunk is runtime-cached, NOT precached.
 check('does NOT precache the ez-tree chunk (runtime-cached)', !urls.some((u) => u.includes('ez-tree')));
 
+const assets = path.join(root, 'dist', 'assets');
+// The menu needs only the entry and its static imports. Count unique JS
+// bundles loaded by the generated HTML, including Vite's modulepreload links.
+const html = fs.readFileSync(path.join(root, 'dist', 'index.html'), 'utf8');
+const eager = new Set(Array.from(html.matchAll(/(?:src|href)="\/assets\/([^"/]+\.js)"/g), m => m[1]));
+let eagerBytes = 0;
+for (const file of eager) eagerBytes += gzipSync(fs.readFileSync(path.join(assets, file))).byteLength;
+check(`menu JS fits 100 KiB compressed (${eagerBytes} bytes)`, eager.size > 0 && eagerBytes <= 100 * 1024);
+
 // The chunk name is also the worker route. Keep the original needle sprite
 // inside that single offline-cacheable response and bound cellular cost.
-const assets = path.join(root, 'dist', 'assets');
 const forest = fs.readdirSync(assets).filter((name) => /^ez-tree.*\.js$/.test(name));
 check('one lazy chunk matches the EZ-Tree runtime route', forest.length === 1);
 if (forest.length === 1) {

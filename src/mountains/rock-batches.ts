@@ -42,7 +42,9 @@ export function batchStaticRocks(scene: THREE.Scene, only?: (rock: THREE.Object3
         matrix.elements[12] -= origin.x;
         matrix.elements[13] -= origin.y;
         matrix.elements[14] -= origin.z;
-        return rock.geometry.clone().applyMatrix4(matrix);
+        // A shape-specific clone reconstructs the procedural shape, only
+        // to overwrite it with these same attributes. Merge needs plain buffers.
+        return new THREE.BufferGeometry().copy(rock.geometry).applyMatrix4(matrix);
       });
       // Every createRock shape has the same position/normal/uv/colour layout.
       // If a future shape violates that contract, retain its original meshes.

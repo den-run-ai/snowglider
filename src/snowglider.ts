@@ -14,13 +14,8 @@
 // classic global-namespace model. three.js and every converted game module now
 // come from real ES-module imports instead of the CDN global / window.* bridges.
 //
-// Loading: snowglider.js is pulled in by src/main.js via a *deferred dynamic
-// import* (window.__loadSnowGliderOrchestrator), triggered by the classic
-// script-loader only after audio.js + Auth are ready. That preserves the
-// previous ordering (and the start-menu deferred-load behavior) while keeping
-// snowglider.js inside the single bundled module graph — so it shares the same
-// Snow/Snowman/Mountains/etc. instances as main.js instead of forking a second
-// copy from the verbatim dist/src tree.
+// Boot imports this module after the menu paints. The menu and scene share
+// audio state and one ES module graph. Sign-in runs independently.
 //
 // Still read as globals (not yet ES modules): AuthModule/ScoresModule/
 // firebaseModules (published onto window by the Firebase bootstrap). Those stay
