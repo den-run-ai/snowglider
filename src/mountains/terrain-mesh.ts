@@ -1,7 +1,7 @@
 // mountains/terrain-mesh.ts - Build the natural-mountain terrain mesh.
 //
 // THREE-heavy (browser-only): createTerrain rasterizes the analytic height field
-// into a PlaneGeometry, pre-populates the shared heightMap singleton, applies the
+// into a PlaneGeometry, records the diagnostic vertex heights, applies the
 // snow look, and scatters rocks + trees. Since #401 the mesh has NO formula of
 // its own: every vertex samples getTerrainHeightUncached (terrain.ts), the same
 // pure function physics/collision/placement read — the old duplicated
@@ -13,7 +13,7 @@
 // import — this is a plain one-way dependency (terrain-mesh -> trees -> terrain/noise).
 import * as THREE from 'three';
 import { Trees, type TreePosition } from './trees.js';
-import { heightMap, getTerrainHeightUncached, hasActiveCorridor } from './terrain.js';
+import { recordMeshHeights, getTerrainHeightUncached, hasActiveCorridor } from './terrain.js';
 import {
   createTerrainSnowTextures,
   applySnowVertexColors,
@@ -67,12 +67,14 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   //
   // Preserve the mesh-vertex snapshot for debugging. Physics samples the exact
   // triangle directly; these rounded keys must never answer ad-hoc queries.
+  const meshHeights = new Float64Array(vertices.length / 3);
   for (let i = 0; i < vertices.length; i += 3) {
     const x = vertices[i]!, z = vertices[i + 2]!;
     const y = getTerrainHeightUncached(x, z);
     vertices[i + 1] = y;
-    heightMap[`${Math.round(x * 10)},${Math.round(z * 10)}`] = y;
+    meshHeights[i / 3] = y;
   }
+  recordMeshHeights(meshHeights);
   geometry.computeVertexNormals();
   // Smooth the *shading* normals (positions/physics untouched) so the directional
   // light stops raking every terrain bump into a grey band (PR #181 review). Must
@@ -124,8 +126,7 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   // installed the smoothed snow-shading normals and a plain computeVertexNormals
   // would overwrite them with the raw faceted ones (reintroducing the grey banding).
 
-  // Debug log to verify our height map is working
-  console.log(`Height map contains ${Object.keys(heightMap).length} terrain points`);
+  console.log(`Height map contains ${meshHeights.length} terrain points`);
 
   // Add rocks to make the mountain more realistic. The returned subset is the
   // collision source of truth for rocks large enough to read as hazards; `allRocks`

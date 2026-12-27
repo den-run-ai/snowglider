@@ -70,18 +70,32 @@ export function sastrugiDriftAmount(x: number, z: number, tilt: number, stand: n
 // existing snowflake/splash canvases) and tile seamlessly so they can repeat
 // across the 300x400 terrain plane without visible seams.
 
+// Fixed-seed fields are identical across scenes. Retain at most six 256² RGBA
+// arrays (1.5 MiB total), never canvases, scenes, materials or GPU resources.
+// A fresh canvas and texture per call preserve disposal, independent mutations
+// and the exact UUID draws in the seeded obstacle stream.
+const SIZE = 256;
+const MAP_BYTES = SIZE * SIZE * 4;
+let snowmanAlbedo: Uint8ClampedArray | undefined;
+let snowmanNormal: Uint8ClampedArray | undefined;
+
+function canvasFromPixels(pixels: Uint8ClampedArray): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = SIZE;
+  const ctx = canvas.getContext('2d')!;
+  const image = ctx.createImageData(SIZE, SIZE);
+  image.data.set(pixels);
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
 /**
  * Near-white albedo with restrained, irregular powder mottling. Domain-warped
  * periodic gradient noise tiles seamlessly without the old sine-wave lattice.
  * Sparkle belongs to the light response, not bright dots painted into the snow.
  */
-export function createSnowAlbedoTexture(): THREE.CanvasTexture {
-  const SIZE = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = SIZE;
-  const ctx = canvas.getContext('2d')!;
-  const image = ctx.createImageData(SIZE, SIZE);
-  const data = image.data;
+function bakeSnowAlbedo(): Uint8ClampedArray {
+  const data = new Uint8ClampedArray(MAP_BYTES);
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const u = x / SIZE, v = y / SIZE;
@@ -95,8 +109,11 @@ export function createSnowAlbedoTexture(): THREE.CanvasTexture {
       data[idx + 3] = 255;
     }
   }
-  ctx.putImageData(image, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
+  return data;
+}
+
+export function createSnowAlbedoTexture(): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvasFromPixels(snowmanAlbedo ??= bakeSnowAlbedo()));
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 3);
   return tex;
@@ -108,19 +125,14 @@ export function createSnowAlbedoTexture(): THREE.CanvasTexture {
  * Wrapped central differences keep tile edges continuous, and mipmaps average
  * the fine normal detail away in the distance instead of drawing a distant grid.
  */
-export function createSnowNormalTexture(): THREE.CanvasTexture {
-  const SIZE = 256;
+function bakeSnowNormal(): Uint8ClampedArray {
   const height = new Float32Array(SIZE * SIZE);
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       height[y * SIZE + x] = snowGrain(x / SIZE, y / SIZE);
     }
   }
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = SIZE;
-  const ctx = canvas.getContext('2d')!;
-  const image = ctx.createImageData(SIZE, SIZE);
-  const data = image.data;
+  const data = new Uint8ClampedArray(MAP_BYTES);
   const STRENGTH = 2.0; // height -> slope gain
   const wrap = (i: number) => (i + SIZE) % SIZE;
   for (let y = 0; y < SIZE; y++) {
@@ -141,14 +153,110 @@ export function createSnowNormalTexture(): THREE.CanvasTexture {
       data[idx + 3] = 255;
     }
   }
-  ctx.putImageData(image, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
+  return data;
+}
+
+export function createSnowNormalTexture(): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvasFromPixels(snowmanNormal ??= bakeSnowNormal()));
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(16, 20); // fine: sub-metre grain that mip-maps to smooth at distance
   // Normal maps are data, not colour: keep them out of any sRGB decode. (The
   // project disables ColorManagement, so this is belt-and-suspenders.)
   tex.colorSpace = THREE.NoColorSpace;
   return tex;
+}
+
+// Ordinary runs need only the green roughness channel. Keep one height tile
+// until the first banked run, then replace it with the packed bank map.
+interface TerrainPixels {
+  albedo: Uint8ClampedArray;
+  normal: Uint8ClampedArray;
+  roughness: Uint8ClampedArray;
+  bank: Float32Array | Uint8ClampedArray;
+}
+
+let terrainPixels: TerrainPixels | undefined;
+
+function packBankPixel(
+  pixels: Uint8ClampedArray, x: number, y: number, height: number, mottle: number,
+): void {
+  const offset = (y * SIZE + x) * 4;
+  const grain = snowGrain(2 * x / SIZE, 2 * y / SIZE);
+  // Warp joint edges with two periodic fields at different scales.
+  pixels[offset] = 128 + 244 * mottle + 138 * grain;
+  pixels[offset + 2] = 255 * bankSlabTone(
+    x / SIZE + 0.14 * mottle + 0.018 * grain,
+    y / SIZE + 0.24 * height + 0.01 * grain
+  );
+}
+
+function bakeTerrainPixels(banked: boolean): TerrainPixels {
+  // 12.5cm texels resolve the half-metre ribs without a 512px bake's 4x startup
+  // work/memory. Keep all physical derivative/occlusion distances in metres.
+  const size = SIZE;
+  const spacing = SNOW_RELIEF_TILE_SIZE / size;
+  const hollowRadius = Math.round(0.5 / spacing);
+  const heights = new Float32Array(size * size);
+  const crust = new Float32Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const sample = snowRelief(x / size, y / size);
+      heights[y * size + x] = sample.height;
+      crust[y * size + x] = sample.crust;
+    }
+  }
+  const albedo = new Uint8ClampedArray(MAP_BYTES);
+  const normal = new Uint8ClampedArray(MAP_BYTES);
+  const roughness = new Uint8ClampedArray(MAP_BYTES);
+  const bank = banked ? new Uint8ClampedArray(MAP_BYTES) : null;
+  const heightAt = (x: number, y: number) => heights[((y + size) % size) * size + (x + size) % size]!;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const index = y * size + x;
+      const rgba = index * 4;
+      // Central derivatives are slopes in metres/metre, independent of bake size.
+      const dx = (heightAt(x + 1, y) - heightAt(x - 1, y)) / (2 * spacing);
+      const dy = (heightAt(x, y + 1) - heightAt(x, y - 1)) / (2 * spacing);
+      const length = Math.hypot(dx, dy, 1);
+      normal[rgba] = (0.5 - dx / length * 0.5) * 255;
+      normal[rgba + 1] = (0.5 - dy / length * 0.5) * 255;
+      normal[rgba + 2] = (0.5 + 0.5 / length) * 255;
+      normal[rgba + 3] = 255;
+      // Half-metre neighbourhood: tint the actual concave pockets, not arbitrary
+      // dark flecks. The tiny cool shift supplies depth even in diffuse skylight.
+      const neighbourMean = (heightAt(x - hollowRadius, y) + heightAt(x + hollowRadius, y) +
+        heightAt(x, y - hollowRadius) + heightAt(x, y + hollowRadius)) * 0.25;
+      const hollow = Math.min(1, Math.max(0, (neighbourMean - heights[index]!) * 16));
+      const mottle = snowMottle(x / size, y / size);
+      const base = 248 + mottle * 8;
+      albedo[rgba] = base - hollow * 28;
+      albedo[rgba + 1] = base - hollow * 20;
+      albedo[rgba + 2] = base - hollow * 7;
+      albedo[rgba + 3] = 255;
+      const rough = Math.min(0.96, Math.max(0.58, 0.93 - crust[index]! * 0.40)) * 255;
+      roughness[rgba] = roughness[rgba + 1] = roughness[rgba + 2] = rough;
+      roughness[rgba + 3] = 255;
+      // If the first run is banked, reuse this pass's mottle values.
+      if (bank) {
+        bank[rgba + 1] = rough; // Three reads roughness from green.
+        bank[rgba + 3] = 255;
+        packBankPixel(bank, x, y, heights[index]!, mottle);
+      }
+    }
+  }
+  return { albedo, normal, roughness, bank: bank ?? heights };
+}
+
+function bankedRoughness(maps: TerrainPixels): Uint8ClampedArray {
+  if (maps.bank instanceof Uint8ClampedArray) return maps.bank;
+  const pixels = maps.roughness.slice();
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      packBankPixel(pixels, x, y, maps.bank[y * SIZE + x]!, snowMottle(x / SIZE, y / SIZE));
+    }
+  }
+  maps.bank = pixels;
+  return pixels;
 }
 
 /**
@@ -166,72 +274,15 @@ export function createTerrainSnowTextures(banked = false): {
   normal: THREE.CanvasTexture;
   roughness: THREE.CanvasTexture;
 } {
-  // 12.5cm texels resolve the half-metre ribs without a 512px bake's 4x startup
-  // work/memory. Keep all physical derivative/occlusion distances in metres.
-  const size = 256;
-  const spacing = SNOW_RELIEF_TILE_SIZE / size;
-  const hollowRadius = Math.round(0.5 / spacing);
-  const heights = new Float32Array(size * size);
-  const crust = new Float32Array(size * size);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const sample = snowRelief(x / size, y / size);
-      heights[y * size + x] = sample.height;
-      crust[y * size + x] = sample.crust;
-    }
-  }
-  const makeCanvas = () => {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = size;
-    const context = canvas.getContext('2d')!;
-    return { canvas, context, image: context.createImageData(size, size) };
-  };
-  const albedo = makeCanvas(), normal = makeCanvas(), roughness = makeCanvas();
-  const heightAt = (x: number, y: number) => heights[((y + size) % size) * size + (x + size) % size]!;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const index = y * size + x;
-      const rgba = index * 4;
-      // Central derivatives are slopes in metres/metre, independent of bake size.
-      const dx = (heightAt(x + 1, y) - heightAt(x - 1, y)) / (2 * spacing);
-      const dy = (heightAt(x, y + 1) - heightAt(x, y - 1)) / (2 * spacing);
-      const length = Math.hypot(dx, dy, 1);
-      normal.image.data[rgba] = (0.5 - dx / length * 0.5) * 255;
-      normal.image.data[rgba + 1] = (0.5 - dy / length * 0.5) * 255;
-      normal.image.data[rgba + 2] = (0.5 + 0.5 / length) * 255;
-      normal.image.data[rgba + 3] = 255;
-      // Half-metre neighbourhood: tint the actual concave pockets, not arbitrary
-      // dark flecks. The tiny cool shift supplies depth even in diffuse skylight.
-      const neighbourMean = (heightAt(x - hollowRadius, y) + heightAt(x + hollowRadius, y) +
-        heightAt(x, y - hollowRadius) + heightAt(x, y + hollowRadius)) * 0.25;
-      const hollow = Math.min(1, Math.max(0, (neighbourMean - heights[index]!) * 16));
-      const mottle = snowMottle(x / size, y / size);
-      const base = 248 + mottle * 8;
-      albedo.image.data[rgba] = base - hollow * 28;
-      albedo.image.data[rgba + 1] = base - hollow * 20;
-      albedo.image.data[rgba + 2] = base - hollow * 7;
-      albedo.image.data[rgba + 3] = 255;
-      const rough = Math.min(0.96, Math.max(0.58, 0.93 - crust[index]! * 0.40)) * 255;
-      // Banked runs pack two independent, seamless scales of fracture into
-      // the channels Three ignores. Powder roughness is unchanged.
-      const grain = banked ? snowGrain(2 * x / size, 2 * y / size) : 0;
-      roughness.image.data[rgba] = banked ? 128 + 244 * mottle + 138 * grain : rough;
-      roughness.image.data[rgba + 1] = rough; // Three reads roughness from green.
-      // Warp joint edges with two existing periodic fields at different
-      // scales. The broad fold bends whole strata, the fine one chips edges.
-      roughness.image.data[rgba + 2] = banked ? 255 * bankSlabTone(
-        x / size + 0.14 * mottle + 0.018 * grain,
-        y / size + 0.24 * heights[index]! + 0.01 * grain
-      ) : rough;
-      roughness.image.data[rgba + 3] = 255;
-    }
-  }
-  for (const target of [albedo, normal, roughness]) target.context.putImageData(target.image, 0, 0);
+  const maps = terrainPixels ??= bakeTerrainPixels(banked);
+  const albedo = canvasFromPixels(maps.albedo);
+  const normal = canvasFromPixels(maps.normal);
+  const roughness = canvasFromPixels(banked ? bankedRoughness(maps) : maps.roughness);
   // Albedo + normal replace the two existing textures, retaining their UUID draw
   // count/order. Only the additional roughness texture needs the private stream.
-  const albedoMap = new THREE.CanvasTexture(albedo.canvas);
-  const normalMap = new THREE.CanvasTexture(normal.canvas);
-  const roughnessMap = withPrivateThreeRandom(() => new THREE.CanvasTexture(roughness.canvas));
+  const albedoMap = new THREE.CanvasTexture(albedo);
+  const normalMap = new THREE.CanvasTexture(normal);
+  const roughnessMap = withPrivateThreeRandom(() => new THREE.CanvasTexture(roughness));
   for (const texture of [albedoMap, normalMap, roughnessMap]) {
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
     texture.repeat.set(300 / SNOW_RELIEF_TILE_SIZE, 400 / SNOW_RELIEF_TILE_SIZE);

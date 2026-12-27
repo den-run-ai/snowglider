@@ -187,6 +187,42 @@ function spectrum(values, size) {
       assert.equal(texture.flipY, false, 'normal derivative and colour/roughness must use the same +v bake axis');
       texture.dispose();
     }
+
+    // A remount must create fresh wrappers and canvases, with no dependency
+    // on the old canvas contents and no change to the gameplay UUID draws.
+    const expected = images.map(bytes => bytes.slice());
+    for (const pixels of images) pixels.fill(0);
+    const originalImul = Math.imul;
+    let warmDraws = 0, hashes = 0;
+    let warm;
+    try {
+      Math.random = () => { warmDraws++; return 0.5; };
+      // The texture noise hashes use imul many times per texel. This counts
+      // work directly without a platform-dependent wall-clock threshold.
+      Math.imul = (a, b) => { hashes++; return originalImul(a, b); };
+      warm = [createSnowAlbedoTexture(), createSnowNormalTexture(),
+        ...Object.values(createTerrainSnowTextures()), ...Object.values(createTerrainSnowTextures(true))];
+    } finally {
+      Math.imul = originalImul;
+      Math.random = originalRandom;
+    }
+    assert.equal(warmDraws, oldDraws + terrainDraws + bankDraws);
+    assert(hashes < 100, 'warm remount regenerated noise fields');
+    assert.deepEqual(images.slice(8), expected, 'an old canvas contaminated a remount');
+    const cold = [albedo, normal, ...Object.values(terrain), ...Object.values(bank)];
+    warm.forEach((texture, i) => {
+      assert.notEqual(texture, cold[i]);
+      assert.notEqual(texture.image, cold[i].image);
+      texture.dispose();
+    });
+
+    // A new module instance exercises a cold banked start, then straight.
+    const freshModule = '../src/mountains/snow-surface.ts?bank-first';
+    const fresh = await import(freshModule);
+    const bankFirst = fresh.createTerrainSnowTextures(true);
+    const plainSecond = fresh.createTerrainSnowTextures(false);
+    assert.deepEqual(images.slice(16), [...expected.slice(5), ...expected.slice(2, 5)]);
+    for (const map of [bankFirst, plainSecond]) Object.values(map).forEach(t => t.dispose());
   } finally {
     Math.random = originalRandom;
     if (descriptor) Object.defineProperty(globalThis, 'document', descriptor);
