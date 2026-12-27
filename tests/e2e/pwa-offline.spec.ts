@@ -61,6 +61,32 @@ test.describe('PWA offline mode', () => {
     expect(pageErrors, `unexpected page errors offline:\n${pageErrors.join('\n')}`).toEqual([]);
   });
 
+  test('the demo opens outside the cached game and defers video playback', async ({ page }) => {
+    const requests: string[] = [];
+    page.on('request', req => {
+      if (req.url().includes('/demo/')) requests.push(req.url());
+    });
+    await page.goto('/');
+    await waitForControl(page);
+    await page.locator('#startHelpDetails > summary').click();
+    const link = page.getByRole('link', { name: 'Watch the 41-second demo' });
+    await expect(link).toHaveAttribute('href', '/demo/index.html?no-sw=1');
+    expect(requests).toEqual([]);
+    await link.click();
+    const player = page.getByLabel('SnowGlider gameplay demo');
+    await expect(player).toBeVisible();
+    await expect(player).toHaveAttribute('preload', 'none');
+    await expect(player).toHaveJSProperty('paused', true);
+    await expect(player).toHaveJSProperty('controls', true);
+    await expect(player).toHaveJSProperty('playsInline', true);
+    expect(requests.some(url => url.endsWith('.mp4'))).toBe(false);
+    // A bookmark without the legacy-worker flag must also reach the player.
+    await page.goto('/demo/');
+    await expect(player).toBeVisible();
+    await page.getByRole('link', { name: /Play free/ }).click();
+    await expect(page.locator('#startGameButton')).toBeVisible();
+  });
+
   test('does not register the service worker under ?test=', async ({ page }) => {
     // A fresh context: navigating straight to a ?test= route must NOT register the SW
     // (main.ts gates registration off), so the deployed in-page suites keep the real

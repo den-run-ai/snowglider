@@ -30,6 +30,9 @@ dist/
 # ignore the tests/coverage/ tooling sources)
 /coverage/
 
+# Versioned demo media staged by scripts/fetch-demo.sh
+/public/demo/media/
+
 # Large video files
 *.mov
 *.mp4

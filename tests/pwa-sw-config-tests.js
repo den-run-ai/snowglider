@@ -71,6 +71,11 @@ async function main() {
   check('do NOT serve shell under ?no-sw', c.shouldServeAppShell({ pathname: '/', search: '?no-sw=1' }) === false);
   check('do NOT serve shell under ?sw=reset', c.shouldServeAppShell({ pathname: '/', search: '?sw=reset' }) === false);
 
+  for (const pathname of ['/demo', '/demo/', '/demo/index.html', '/demo/media/video.mp4']) {
+    check(`bypass the standalone demo at ${pathname}`, !c.shouldServeAppShell(https(pathname)));
+  }
+  check('demo bypass respects path boundaries', c.shouldServeAppShell(https('/demolition')));
+
   // --- isAutomationSearch mirrors the codebase automation gate ---
   check('isAutomationSearch true for ?test=', c.isAutomationSearch('?test=camera') === true);
   check('isAutomationSearch true for bare ?test', c.isAutomationSearch('?test') === true);

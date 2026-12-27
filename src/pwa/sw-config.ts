@@ -28,6 +28,8 @@ export const FORBIDDEN_PRECACHE_SUBSTRINGS: readonly string[] = [
   '/node_modules/',
   'auth.html',
   '.mp3',
+  '.mp4',
+  'demo/',
   '.map',
   'README',
   'LICENSE',
@@ -35,11 +37,13 @@ export const FORBIDDEN_PRECACHE_SUBSTRINGS: readonly string[] = [
 ];
 
 /** Path prefixes/files the SW must pass straight through to the network (never serve
- *  from cache, never navigation-fallback). These are the deployed test/auth/source
+ *  from cache, never navigation-fallback). These are the demo and deployed test/auth/source
  *  routes that must load their real bytes. */
 export function isBypassedPath(pathname: string): boolean {
   if (/(^|\/)auth\.html$/.test(pathname)) return true;
   return (
+    pathname === '/demo' ||
+    pathname.startsWith('/demo/') ||
     pathname.startsWith('/tests/') ||
     pathname.startsWith('/src/') ||
     pathname.startsWith('/node_modules/')
