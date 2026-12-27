@@ -54,11 +54,13 @@ Firebase and before `DOMContentLoaded`. They branch on protocol:
   Auth imports and publishes one scoring instance. The game falls back to
   `local-auth.js` if Firebase takes too long to load.
 
-The production v6 shell loads its boot scripts and their relative imports from
-`scores-v6/`. A returning player can still have an older game bundle while
-the browser fetches fresh scoring scripts. Cached v5 pages load `scores-v5/`
-and cached v4 pages use the original `src/boot/local-auth.js` tag. Each shell
-keeps its own version for validation, records and leaderboards.
+The production v6 shell loads its two boot scripts and a single bundled
+`auth.js` from `scores-v6/`. Cached v5 pages use `scores-v5/`. The build
+pins each version's validation and leaderboard rules before bundling its
+local auth and scoring code. The Firebase SDK still loads from gstatic.
+Keep both versions outside the service worker precache and retain their
+individual module files for browsers with an older cached `auth.js`.
+Cached v4 pages use the original `src/boot/local-auth.js` tag.
 The standalone auth page and development server use the current version.
 Keep the previous URLs available across physics releases. Verify the transition
 with `node tests/run-node-suite.js cached-score-shell` after building.
@@ -74,6 +76,9 @@ in document order before `DOMContentLoaded`):
 - `src/main.ts` registers the offline worker and exposes a dynamic import of
   the game. The menu imports audio and sound effects so Play can unlock both
   during the original gesture. Scene code loads after the menu paints.
+  Rolldown inlines the Three revision string. The renderer and detailed
+  forest share a separate Three core chunk that the worker precaches for
+  offline play. This keeps the forest URL stable across menu-only edits.
 - `src/boot/script-loader.ts` — starts optional authentication in parallel with
   scene preparation on `DOMContentLoaded`. After the menu paints, it calls
   `window.__loadSnowGliderOrchestrator` to import `snowglider.ts` and awaits
@@ -106,8 +111,10 @@ modules resolve each other through ES imports (e.g. `camera.ts` imports
 rest), so import order is no longer load-bearing. Test scripts are still appended
 only when a `?test=` parameter is present (see [`tests/README.md`](../tests/README.md)).
 
-> **If you add a module,** `import` it from `src/main.ts` (so it joins the bundle
-> graph) and from whichever module consumes it — not from a script-order list.
+> **If you add a module,** import it from the code that consumes it. An eager
+> import in `src/main.ts` can pull scene dependencies into the menu. Run
+> `npm run build` and `node tests/pwa-build-artifact-tests.js` to check the
+> menu, offline shell and auth bundles.
 
 ---
 

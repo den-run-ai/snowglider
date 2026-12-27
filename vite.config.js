@@ -1,6 +1,7 @@
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { rolldown } from 'rolldown';
 import ts from 'typescript';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -52,6 +53,20 @@ async function publishScoreScripts(distDir) {
     await cp(path.join(src, 'boot/local-auth.js'), path.join(scores, 'boot/local-auth.js'));
     await copyModuleGraph(src, scores, 'auth.js');
     if (version !== scoreVersion) await pinScoreVersion(scores, version);
+
+    // Bundle only after pinning the version. Keep the dependency files for
+    // cached copies of the old auth.js, and keep the SDK on its existing CDN.
+    const entry = path.join(scores, 'auth.js');
+    const bundle = await rolldown({ input: entry, external: [/^https:\/\/www\.gstatic\.com\/firebasejs\//] });
+    try {
+      const { output } = await bundle.generate({ format: 'es', minify: true });
+      if (output.length !== 1 || output[0].type !== 'chunk') {
+        throw new Error(`Expected a single ${scoreDir}/auth.js bundle`);
+      }
+      await writeFile(entry, output[0].code);
+    } finally {
+      await bundle.close();
+    }
   }
 
   // Only the v4 shell has these unversioned boot tags. The standalone
@@ -270,6 +285,14 @@ export default defineConfig({
     outDir,
     sourcemap: true,
     rollupOptions: {
+      // The menu needs only THREE.REVISION, which Rolldown can inline.
+      // A separate core also keeps the pine chunk independent of menu edits
+      // and lets Vite preload it while the main thread builds terrain.
+      output: {
+        codeSplitting: {
+          groups: [{ name: 'three-core', test: /three\/build\/three\.core\.js$/ }]
+        }
+      },
       input: {
         // index.html is Vite's HTML entry. As of Phase 2.1 (issue #84) it loads
         // the ES-module bundle via `<script type="module" src="src/main.ts">`,
