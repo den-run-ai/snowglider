@@ -116,28 +116,41 @@ The cross-section now has five parts, measured out from the line:
    the shoulder.
 4. **Back slope.** Beyond the crest the ground falls 20 to 38 m to the open
    slopes, which sit 1.5 to 4.5 m above the old mountain.
-5. **Ribs and chutes.** The open slopes carry ±2.6 m of relief that runs with
-   the fall line.
+5. **Ribs and chutes.** The open slopes carry ribs up to 5 m high, 26 m apart,
+   that run with the fall line. The chutes between them stay at the slope's own
+   level.
 
 The rim also wanders up to 3.2 m against the line, and the whole term fades out
 above the start (full at `z = -12`, none from `z = 22`), so the summit is the
 bare peak. Every signal is fixed-seed lattice noise of `(x, z)`; nothing draws
 from `Math.random`. `relief` in a level's `terrain` block shifts every signal,
-so Black (1) and Expert (0) are different mountains.
+so Black (3) and Expert (0) are different mountains.
+
+**Nothing dams.** A rib only adds height, keeps its place across the slope all
+the way down, and stops 5 m short of the foot of the ridge, so a chute drains
+between its ribs and then along that foot. A first version with chutes cut
+below the slope left closed hollows up to 1.8 m deep where a chute met a ridge,
+and a rider who stopped in one had nowhere to slide. The deepest closed hollow
+is now 0.08 m on Black and 0.10 m on Expert (v6: 0.13 m), found by filling the
+height field from its border. `tests/terrain-corridor-tests.js` holds both
+levels under 0.5 m.
 
 Measured on the built worlds (1 m samples, start to finish, |x| ≤ 118):
 
 | | v6 wall | Black v7 | Expert v7 |
 |---|---|---|---|
-| Added height 20 m from the line (min / median / max) | 10 / 10 / 10 | 4.3 / 7.9 / 10.5 | 6.5 / 9.8 / 13.6 |
-| 30 m from the line | 10 / 10 / 10 | 8.4 / 10.6 / 14.2 | 10.8 / 13.2 / 17.2 |
-| 70 m from the line | 10 / 10 / 10 | 1.4 / 4.3 / 6.4 | 1.7 / 4.9 / 6.9 |
-| Ridge crest, height | 10 | 8.7 to 15.2 | 11.1 to 18.1 |
-| Ridge crest, distance from the line | none | 28 to 43 m | 27 to 39.5 m |
-| Steepest cross-slope | 2.07 | 3.22 | 2.94 |
-| Steepest slope | 4.05 (Black), 3.68 (Expert) | 4.20 | 4.04 |
-| Ground off the floor steeper than 2.1 | 2.66% (Black), 2.42% (Expert) | 1.05% | 2.16% |
-| Deepest closed hollow | 0.13 m | 0.37 m | not measured |
+| Added height 20 m from the line (min / median / max) | 10 / 10 / 10 | 6.8 / 10.2 / 12.7 | 6.4 / 9.8 / 13.6 |
+| 30 m from the line | 10 / 10 / 10 | 8.0 / 12.3 / 14.3 | 9.9 / 12.9 / 17.2 |
+| 70 m from the line | 10 / 10 / 10 | 2.0 / 2.9 / 4.4 | 2.5 / 3.6 / 4.8 |
+| Ridge crest, height | 10 | 8.5 to 14.8 | 10.0 to 17.5 |
+| Ridge crest, distance from the line | none | 29.5 to 39.5 m | 27 to 39 m |
+| Steepest cross-slope | 2.07 | 2.78 | 2.94 |
+| Steepest slope | 4.05 (Black), 3.68 (Expert) | 5.16 | 4.04 |
+| Ground off the floor steeper than 2.1 | 2.66% (Black), 2.42% (Expert) | 2.21% | 2.16% |
+| Deepest closed hollow | 0.13 m | 0.08 m | 0.10 m |
+
+The steepest slope is where the steepest wall meets the most slanted stretch
+of the line; the wall term measures distance across `x`, as it did in v6.
 
 Riders can leave the floor anywhere (a rider who holds one arrow reaches the
 side boundary on both levels), so this is a change to ranked ground and ships
@@ -145,33 +158,33 @@ as physics v7.
 
 **The forest moves with it.** `Trees.addTrees` draws its placement roll only
 where the ground is gentler than 0.5, so a different slope changes every later
-draw: Black goes from 225 trees and 138 rocks to 198 and 165, Expert from 222
-and 147 to 215 and 169. The rules are unchanged, and the layouts are pinned in
+draw: Black goes from 225 trees and 138 rocks to 193 and 148, Expert from 222
+and 147 to 177 and 178. The rules are unchanged, and the layouts are pinned in
 `tests/helpers/course-layout.ts`. Hazards with under 2 / 4 / 6 m of free snow
-between them and the line: Black 1 / 7 / 17 (v6: 1 / 4 / 19), Expert 1 / 3 / 15
-(v6: 3 / 4 / 17). The tightest tree leaves 1.76 m on Black (v6: 1.94 m) and
-0.78 m on Expert (v6: 0.65 m).
+between them and the line: Black 1 / 2 / 14 (v6: 1 / 4 / 19), Expert 1 / 3 / 17
+(v6: 3 / 4 / 17). The tightest tree leaves 1.50 m on Black (v6: 1.94 m) and
+1.17 m on Expert (v6: 0.65 m).
 
 **Choosing `relief`.** One tree decides whether a scripted rider finishes, so
-candidates 0 to 9 were tried in order and the first kept on which these hold:
-the line-follower of `tests/run-seed-world-tests.js` finishes 10 of 10 with the
-real hazards and the level's slide, and `tests/verification/winnability_harness.js`
-passes (the line is winnable, and a rider at 4 m/s is caught on every seed).
-That is 0 for Expert and 1 for Black. Black's candidate 0 put a tree in the
-follower's path at `z = -48`; candidate 5 let one slow rider in ten escape the
-slide.
+candidates 0 to 9 were tried and kept only if these hold: the line-follower of
+`tests/run-seed-world-tests.js` finishes 10 of 10 with the real hazards and the
+level's slide, and `tests/verification/winnability_harness.js` passes (the line
+is winnable, and a rider at 4 m/s is caught on every seed). Two candidates
+passed on each level: 0 and 4 on Expert, 0 and 3 on Black. Expert takes 0.
+Black takes 3, because its candidate 0 leaves no hazard within 4 m of the line.
 
 The same scripted riders, 20 seeds each, real hazards and slide:
 
 | Rider | Black v6 | Black v7 | Expert v6 | Expert v7 |
 |---|---|---|---|---|
 | Holds the line | 19 | 19 | 15 | 20 |
-| Drifts 2 m either side | 1 | 0 | 1 | 8 |
-| Full tuck on the line | 0 | 0 | 7 | 19 |
+| Drifts 2 m either side | 1 | 3 | 1 | 7 |
+| Full tuck on the line | 0 | 0 | 7 | 0 |
 
-Expert is more forgiving for these three riders than it was; Black is the same.
+These riders do not dodge, so each count turns on one or two trees. The
+full-tuck rider on Expert meets one on every run now.
 `npm run test:floor` (hazards and slide cleared): the fastest sampled finish is
-20.82 s on Black (v6: 21.25 s) and 21.50 s on Expert (v6: 21.45 s), so the 10 s
+20.65 s on Black (v6: 21.25 s) and 21.50 s on Expert (v6: 21.45 s), so the 10 s
 floors stand. The harness's two riders that jump without steering now crash on
 a landing at `z = -44` on Expert, where they come down 11.75 m off the line on a
 wall; 72 line-following riders that jump at set depths finish on both the v6

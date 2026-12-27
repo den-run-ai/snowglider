@@ -10,8 +10,8 @@ const straight = { trees: 201, rocks: 114, hash: '46db44cb1bff4120704bcba77f6d0a
 export const canonicalLayouts = {
   bunny: straight,
   blue: straight,
-  black: { trees: 198, rocks: 165, hash: '879202f6d763d91d6e96355dafa0b126f9558e35ad87f2bd420318ef57d24628' },
-  expert: { trees: 215, rocks: 169, hash: '012bfb1f8bff4d2a90318c7a20c5a7071c7a47ed4ae5e06e2fce56610562ee22' },
+  black: { trees: 193, rocks: 148, hash: 'bca985ead54b238e4e31e49f69b3e34a9341f3617f8c58c6328362bd6adfa8e1' },
+  expert: { trees: 177, rocks: 178, hash: '46eca80ead8533eccc619bfe0a85303a0bbf44f56eb1687e904c3b3be3d6b4e9' },
 };
 
 // Preserve order (obstacle keys are array indices), scale and jump clearance.

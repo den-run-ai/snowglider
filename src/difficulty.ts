@@ -298,11 +298,13 @@ const BLACK: DifficultyConfig = {
   // about 9 u ramp and 10 u height on average that change along the run, ridge crests
   // beyond them and open slopes outside. Running straight when the line turns still
   // climbs a wall, and the walls still funnel avalanche boulders down the valley.
-  // `relief` picks which valley. Candidates were tried in order from 0 and the first one
-  // kept on which the gates hold: the scripted line-follower of
-  // tests/run-seed-world-tests.js finishes every run and the winnability harness passes
-  // (a slow rider is always caught). That is 1 for Black and 0 for Expert.
-  terrain: { channelHalfWidth: 7, wallRamp: 9, wallHeight: 10, relief: 1 },
+  // `relief` picks which valley. Candidates 0 to 9 were tried and kept only if the gates
+  // hold: the scripted line-follower of tests/run-seed-world-tests.js finishes every run
+  // and the winnability harness passes (a slow rider is always caught). Expert takes the
+  // first that passes (0). Black takes 3: its other passing candidate, 0, leaves no
+  // hazard within 4 m of the line, while 3 keeps the forest beside the line about as
+  // tight as it was (docs/PHYSICS.md 2.4).
+  terrain: { channelHalfWidth: 7, wallRamp: 9, wallHeight: 10, relief: 3 },
   // The Black slide is the mountain chasing you: it arms sooner (60 u vs Blue's 80 ⇒ more
   // slides over the run), the boulders start faster (-(9 + rand*3) vs -(7 + rand*3)), and it
   // packs more of them (150 vs 120 ⇒ a broader, harder-to-flank wall). PROVISIONAL — tuned

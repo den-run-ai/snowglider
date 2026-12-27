@@ -30,6 +30,9 @@ const MAX_WALL_PITCH = 1.15;
 const REACH = 46;
 /** How far the rim wanders sideways against the line. */
 const RIM_WANDER = 3.2;
+/** Open slopes: height of a rib above its chute, rib spacing across the slope, how far
+ *  a rib drifts sideways, and the clear strip left along the foot of the ridge. */
+const RIB_HEIGHT = 5, RIB_SPACING = 26, RIB_DRIFT = 3.5, RIB_APRON = 5;
 /** The valley fades out above the start so the summit stays a clean peak. */
 const HEAD_FULL_Z = -12, HEAD_NONE_Z = 22;
 
@@ -90,11 +93,18 @@ export function valleyRelief(x: number, z: number, laneX: number, p: ValleyParam
     h = crest + (outer - crest) * smooth3((t - ramp - crestOut) / fall);
   }
 
-  // Open slopes: ribs and chutes that run with the fall line.
-  const past = t - ramp;
-  if (past > 0) {
-    const ribs = terrainValueNoise(x / 24 + 0.35 * terrainValueNoise(x / 61 + 3.3, z / 61 - 7.7) * 3 + which * 43.3, z / 96 + 41.9);
-    h += 2.6 * (1 - 2 * Math.abs(ribs)) * smooth3(past / 26);
+  // Open slopes: ribs that run with the fall line, with chutes between them at the
+  // slope's own level. A rib only adds height, keeps its place across the slope all the
+  // way down (it drifts sideways by less than 0.07 per metre), and stops short of the
+  // foot of the ridge, so a chute always drains: down between its ribs, then along the
+  // foot. Nothing here can dam snow or a stopped rider.
+  const open = t - ramp - crestOut - fall - RIB_APRON;
+  if (open > 0) {
+    const drift = RIB_DRIFT * terrainValueNoise(z / 150 + 7.7 + which * 3.1, 0.5);
+    const across = terrainValueNoise((x + drift) / RIB_SPACING + which * 43.3, 41.9);
+    const rib = smooth3(1 - 2 * Math.abs(across));
+    const size = RIB_HEIGHT * (0.55 + 0.45 * terrainValueNoise(x / 83 - 19.1 + which * 11.7, z / 140 + 2.9));
+    h += size * rib * smooth3(open / 22);
   }
   const lifted = h * head;
   return lifted > 0 ? lifted : 0;
