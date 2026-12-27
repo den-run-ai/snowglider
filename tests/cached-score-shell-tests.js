@@ -43,7 +43,9 @@ async function checkShell(shell) {
     win.SnowGliderLocalAuth.installScoresModule();
     const fallback = win.ScoresModule;
     const auth = (await load('auth.js')).default;
-    for (const api of [fallback, auth]) {
+    assert.equal(win.AuthModule, auth);
+    assert.notEqual(win.ScoresModule, fallback);
+    async function checkRecord(api) {
       win.localStorage.clear();
       const stamp = { physicsVersion: version, seed: context.CANONICAL_WORLD_SEED, nonce: 1, practice: false };
       win.__snowgliderGetRunStamp = () => stamp;
@@ -61,6 +63,10 @@ async function checkShell(shell) {
         assert.equal(win.localStorage.getItem('snowgliderBestTime_v' + other), null);
       }
     }
+    for (const api of [fallback, auth, win.ScoresModule]) await checkRecord(api);
+    // A cached copy of the previous unbundled auth.js can still request
+    // scores.js. Import it last so it cannot mask a missing bundle export.
+    if (dir !== 'src') await checkRecord((await load('scores.js')).default);
     console.log('PASS', shell, 'score shell v' + version);
   } finally { win.close(); }
 }

@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { gzipSync } = require('node:zlib');
+const ts = require('typescript');
 
 let pass = 0;
 let fail = 0;
@@ -42,7 +43,7 @@ check('precache manifest has entries', urls.length > 0);
 // Forbidden: copied source/tests/node_modules, the auth page, media, maps, ez-tree.
 const FORBIDDEN = [
   '/src/', 'src/', '/tests/', 'tests/', 'node_modules/', 'auth.html', '.mp3',
-  '.map', 'ez-tree', 'README', 'LICENSE', 'THIRD_PARTY_NOTICES',
+  '.map', 'ez-tree', 'scores-v', 'README', 'LICENSE', 'THIRD_PARTY_NOTICES',
 ];
 const offenders = urls.filter((u) => FORBIDDEN.some((f) => u.includes(f)));
 check(`precache excludes all forbidden paths (offenders: ${JSON.stringify(offenders)})`, offenders.length === 0);
@@ -64,7 +65,27 @@ const html = fs.readFileSync(path.join(root, 'dist', 'index.html'), 'utf8');
 const eager = new Set(Array.from(html.matchAll(/(?:src|href)="\/assets\/([^"/]+\.js)"/g), m => m[1]));
 let eagerBytes = 0;
 for (const file of eager) eagerBytes += gzipSync(fs.readFileSync(path.join(assets, file))).byteLength;
-check(`menu JS fits 100 KiB compressed (${eagerBytes} bytes)`, eager.size > 0 && eagerBytes <= 100 * 1024);
+check(`menu JS fits 40 KiB compressed (${eagerBytes} bytes)`, eager.size > 0 && eagerBytes <= 40 * 1024);
+
+// The menu reads the revision, but the renderer and optional forest own
+// Three. The shared module must still be available on an offline reload.
+const core = fs.readdirSync(assets).filter(name => /^three-core-.*\.js$/.test(name));
+check('one shared Three core, precached and deferred until scene startup',
+  core.length === 1 && !eager.has(core[0]) && urls.includes('assets/' + core[0]));
+
+// Cached shells pull their own auth module directly over the network.
+// Keep the four Firebase SDK imports external and avoid a local waterfall.
+for (const version of [5, 6]) {
+  const name = `scores-v${version}/auth.js`;
+  const code = fs.readFileSync(path.join(root, 'dist', name), 'utf8');
+  const imports = ts.preProcessFile(code, true, true).importedFiles.map(file => file.fileName);
+  const services = ['app', 'auth', 'analytics', 'firestore'];
+  check(`${name} imports only the four Firebase SDK modules`,
+    imports.length === services.length && services.every(service => imports.some(url =>
+      url.startsWith('https://www.gstatic.com/firebasejs/') && url.endsWith(`/firebase-${service}.js`))));
+  const bytes = gzipSync(code).byteLength;
+  check(`${name} fits 16 KiB compressed (${bytes} bytes)`, bytes <= 16 * 1024);
+}
 
 // The chunk name is also the worker route. Keep the original needle sprite
 // inside that single offline-cacheable response and bound cellular cost.
@@ -72,6 +93,9 @@ const forest = fs.readdirSync(assets).filter((name) => /^ez-tree.*\.js$/.test(na
 check('one lazy chunk matches the EZ-Tree runtime route', forest.length === 1);
 if (forest.length === 1) {
   const code = fs.readFileSync(path.join(assets, forest[0]), 'utf8');
+  const imports = ts.preProcessFile(code, true, true).importedFiles;
+  check('the forest depends only on Three so menu edits can reuse the cached forest',
+    imports.length === 1 && imports[0].fileName === './' + core[0]);
   const sprite = fs.readFileSync(path.join(root,
     'node_modules/@dgreenheck/ez-tree/src/lib/assets/leaves/pine_color.png'), 'base64');
   check('retains the full pine needle sprite', code.includes('data:image/png;base64,' + sprite));

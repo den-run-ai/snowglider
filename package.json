@@ -133,6 +133,7 @@
     "istanbul-reports": "^3.2.0",
     "jsdom": "^27.0.1",
     "puppeteer": "^25.10.0",
+    "rolldown": "1.2.15",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.61.1",
     "v8-to-istanbul": "^9.3.0",
