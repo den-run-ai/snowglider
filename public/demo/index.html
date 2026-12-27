@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#081722">
+  <title>SnowGlider · Gameplay demo</title>
+  <meta name="description" content="Watch a snowman carve through the pines, flip over a jump and race an avalanche. Then play SnowGlider free in your browser.">
+  <link rel="canonical" href="https://snowglider.ai/demo/">
+  <link rel="icon" href="/icons/icon.svg">
+  <meta property="og:title" content="SnowGlider · Gameplay demo">
+  <meta property="og:image" content="https://snowglider.ai/demo/media/snowglider-a3aaca07.webp">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: clamp(16px, 4vw, 44px);
+      display: grid;
+      place-items: center;
+      min-height: 100svh;
+      background: radial-gradient(ellipse at top left, #21485c, #0c2130 47%, #07141f);
+      color: #f4fbff;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    main { width: min(100%, 910px); min-width: 0; }
+    header, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { font-size: clamp(22px, 4vw, 32px); letter-spacing: -.045em; margin: 0; line-height: 1.2; }
+    h1 span { color: #80dbd0; }
+    a { color: inherit; text-underline-offset: 3px; }
+    a:hover { color: white; }
+    :focus-visible { outline: 3px solid white; outline-offset: 4px; }
+    .play {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 18px;
+      border-radius: 10px;
+      background: #80dbd0;
+      color: #102d35;
+      font-weight: 700;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .play:hover { background: #a0ebdf; color: #102d35; }
+    video {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin: 20px 0 8px;
+      background: #041018;
+      border-radius: 14px;
+      box-shadow: 0 14px 42px #0004;
+    }
+    footer { flex-wrap: wrap; color: #c4d9e5; font-size: 14px; gap: 0 14px; }
+    .download { display: inline-flex; align-items: center; min-height: 44px; color: #82dfef; }
+    p { margin: 4px 0 0; font-size: 13px; color: #afc7d6; }
+    @media (max-height: 520px) and (orientation: landscape) {
+      body { padding: 8px 16px; }
+      main { width: min(100%, calc((100svh - 74px) * 910 / 512)); }
+      video { margin: 6px 0 0; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>SnowGlider <span aria-hidden="true">❄</span></h1>
+      <a class="play" href="/">Play free&nbsp; →</a>
+    </header>
+    <video controls playsinline preload="none" width="910" height="512"
+      aria-label="SnowGlider gameplay demo" aria-describedby="description"
+      poster="media/snowglider-a3aaca07.webp" src="media/snowglider-d81d796a.mp4"></video>
+    <footer>
+      <strong>Gameplay demo · 0:41</strong>
+      <a class="download" href="media/snowglider-d81d796a.mp4" download>Download MP4 (8.4 MB)</a>
+    </footer>
+    <p id="description">A snowman weaves through the pines, lands a flip and outruns an avalanche before skiing under the northern lights.</p>
+    <p>Music from <a href="https://www.newgrounds.com/audio/listen/376737">“Bad Cat [Master Version]”</a> by Skullbeatz, edited for the demo · <a href="https://creativecommons.org/licenses/by-sa/3.0/" rel="license">CC BY-SA 3.0</a></p>
+  </main>
+</body>
+</html>

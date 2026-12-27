@@ -100,6 +100,7 @@
 .menu-details[open] .panel-chevron { transform: translateY(2px) rotate(225deg); }
 .menu-details[open] { grid-column: 1 / -1; }
 .menu-details-body { padding: 0 12px 12px; color: #cfdef2; overflow-wrap: anywhere; }
+.menu-details-body .demo-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
 .menu-details-body p { margin: 8px 0 0; }
 #controlsGuide { max-height: none; max-width: none; margin: 0; padding: 0; overflow: visible; background: none; }
 #controlsGuide h3 { margin: 4px 0 10px; text-align: left; font-size: 14px; }

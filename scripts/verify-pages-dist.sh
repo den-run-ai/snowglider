@@ -48,6 +48,11 @@ require_file() {
     exit 1
   fi
 }
+require_file dist/demo/index.html
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  require_file dist/demo/media/snowglider-d81d796a.mp4
+  require_file dist/demo/media/snowglider-a3aaca07.webp
+fi
 require_file dist/manifest.webmanifest
 require_file dist/icons/icon.svg
 require_file dist/THIRD_PARTY_NOTICES.md
@@ -85,7 +90,7 @@ if [ -z "$PRECACHE_URLS" ]; then
 fi
 while IFS= read -r u; do
   case "$u" in
-    *src/*|*tests/*|*node_modules/*|*auth.html*|*.mp3|*.map|*README*|*LICENSE*|*THIRD_PARTY_NOTICES*)
+    *src/*|*tests/*|*node_modules/*|*auth.html*|*.mp3|*.mp4|*demo/*|*.map|*README*|*LICENSE*|*THIRD_PARTY_NOTICES*)
       echo "::error::service-worker precache manifest includes a forbidden path: '$u' — check the injectManifest globs"
       exit 1;;
   esac

@@ -59,6 +59,15 @@ jobs:
       - name: Type-check app, worker, tests and coverage guard
         run: npm run typecheck:all
 
+      - name: Cache demo media outside the game bundle
+        uses: actions/cache@v6
+        with:
+          path: public/demo/media
+          key: demo-${{ hashFiles('scripts/fetch-demo.sh') }}
+
+      - name: Verify or fetch the demo for Pages
+        run: bash scripts/fetch-demo.sh
+
       # Must precede the Node suite. Cached-shell and PWA artifact tests read dist/.
       - name: Build and verify the production bundle once
         run: |

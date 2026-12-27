@@ -61,6 +61,26 @@ Keep that branch while it serves either reference. If a release asset replaces
 the card, verify the new URL and the public link previews before retiring the old
 address. Refresh cached previews when the card changes.
 
+## Gameplay demo
+
+GitHub plays the 41-second MP4 inline in the README. The standalone
+[/demo/](https://snowglider.ai/demo/?no-sw=1) player uses the same encode on
+GitHub Pages. The query flag lets older service workers reach the player.
+The game never preloads either file. The player fetches a poster first and
+uses native video controls with inline playback.
+
+Run `bash scripts/fetch-demo.sh` before previewing the player locally. CI
+verifies both files by SHA-256 before the production build. Keep the pinned
+`assets/gameplay-demo` commit available. When replacing the clip, update
+the README attachment, media pin and digests, player URLs and Pages checks.
+Use H.264 with the MP4 index at the front and a new filename for changed bytes.
+
+The maintainer approved retaining the submitted soundtrack for this demo.
+The edit uses excerpts of [“Bad Cat [Master Version]”](https://www.newgrounds.com/audio/listen/376737)
+by Skullbeatz ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)).
+This decision covers this clip only. [#418](https://github.com/den-run-ai/snowglider/issues/418)
+tracks the bundled game recording separately.
+
 ## Screen recordings & demo videos
 
 The choreographed video recorder proposed in
