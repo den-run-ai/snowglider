@@ -5,11 +5,9 @@
 
 A cheerful snowman shredding mountain snow powder in a playful Three.js animation. ⛄️🎿
 
-www.snowglider.ai
+[Play SnowGlider](https://snowglider.ai/) · [Watch the 41-second demo](https://snowglider.ai/demo/?no-sw=1)
 
-
-
-https://github.com/user-attachments/assets/6eed3feb-0352-42bc-9768-91654e93b5e1
+https://github.com/user-attachments/assets/0ed6f224-fb37-428b-b867-68193e46a34f
 
 ## Play
 
@@ -127,6 +125,7 @@ the problem occurred on the first run or after a restart.
 SnowGlider's source code and original assets are available under the [MIT
 License](LICENSE). Bundled third-party material is excluded from that grant. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attribution and its license.
-The background track is “Bad Cat [Master Version]” by Skullbeatz.
+The game and demo feature [“Bad Cat [Master Version]”](https://www.newgrounds.com/audio/listen/376737)
+by Skullbeatz ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)). The demo uses edited excerpts.
 [Issue #418](https://github.com/den-run-ai/snowglider/issues/418) tracks verification
 of the bundled recording's license.
