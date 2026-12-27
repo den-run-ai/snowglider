@@ -351,6 +351,13 @@ function near(a, b, eps, msg) {
     assert(!D.onLakeIce(plan, 0, -300, ground(plan, 0, -300)), 'snow in the run-out');
     assert(!D.onLakeIce(plan, 0, -300, plan.iceY), 'ice level outside the bay is not lake ice');
     assert(!D.onLakeIce(plan, 60, -350, ground(plan, 60, -350)), 'the snow arm beside the bay');
+    // The ice never holds a rider: it keeps a slow glide toward the line.
+    assert(D.ICE_GLIDE_SPEED > 0 && D.ICE_GLIDE_SPEED < 3, 'a slow glide, not a push');
+    assert(D.iceGlideVelocityZ(-8) === -8, 'a rider moving faster is left untouched');
+    assert(D.iceGlideVelocityZ(-D.ICE_GLIDE_SPEED) === -D.ICE_GLIDE_SPEED, 'the glide speed itself is kept');
+    assert(D.iceGlideVelocityZ(-0.2) === -D.ICE_GLIDE_SPEED, 'a braked rider keeps the glide');
+    assert(D.iceGlideVelocityZ(0) === -D.ICE_GLIDE_SPEED, 'a stopped rider is set gliding');
+    assert(D.iceGlideVelocityZ(2) === -D.ICE_GLIDE_SPEED, 'a rider sliding back up the course turns for the line');
   });
 
   // --- Cabins ----------------------------------------------------------------

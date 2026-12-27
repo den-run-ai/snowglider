@@ -551,6 +551,20 @@ export function iceFrictionScale(speed: number): number {
   return ICE_FRICTION_SCALE + (1 - ICE_FRICTION_SCALE) * smootherstep01((speed - 2) / 4);
 }
 
+/** The slowest a rider on the lake ice travels toward the finish, in m/s. */
+export const ICE_GLIDE_SPEED = 1.5;
+
+/**
+ * The down-course velocity (z component; the finish lies toward -z) of a rider on
+ * the lake ice, given the value left by this step's brake and drag. The ice never
+ * holds a rider: whatever they do, they keep at least a slow glide toward the
+ * line. Braking on the lake slows a run, and it can no longer strand it a few
+ * metres short of the finish. A rider already moving faster is left untouched.
+ */
+export function iceGlideVelocityZ(velocityZ: number): number {
+  return velocityZ < -ICE_GLIDE_SPEED ? velocityZ : -ICE_GLIDE_SPEED;
+}
+
 /**
  * Whether a rider at (x, z) standing at `surfaceY` is on the lake ice. The kernel
  * asks this once per ground step, and only while a descent is active.
