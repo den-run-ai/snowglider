@@ -112,9 +112,43 @@ const assert = require('node:assert/strict');
   assert.equal(pixelRatio, 1, 'moving displays honors actual device pixel ratio');
   control.setDevicePixelRatio(NaN);
   assert.equal(pixelRatio, 1, 'invalid DPR has a finite fallback');
-  const fixed = createRenderQuality(renderer, sun, 'high', 2);
+  assert.equal(control.autoTier(), 'balanced');
+  const replacementSun = new THREE.DirectionalLight();
+  Object.assign(renderer, { capabilities: { maxTextureSize: 4096 } });
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  const resumed = createRenderQuality(renderer, replacementSun, 'auto', 3, control.autoTier());
+  assert.equal(pixelRatio, 1.5, 'a remount uses the learned tier before the first full-size buffer');
+  function checkPCF(size) {
+    const target = replacementSun.shadow.map;
+    assert.ok(target);
+    assert.deepEqual([target.width, target.height], [size, size]);
+    assert.equal(target.texture.format, THREE.RedFormat);
+    assert.ok(target.depthTexture);
+    assert.equal(target.depthTexture.type, THREE.UnsignedIntType);
+    assert.equal(target.depthTexture.compareFunction, THREE.LessEqualCompare);
+    assert.equal(target.depthTexture.magFilter, THREE.LinearFilter);
+    assert.equal(target.depthTexture.minFilter, THREE.LinearFilter);
+    return target;
+  }
+  let released = 0;
+  checkPCF(1024).addEventListener('dispose', () => released++);
+  for (let i = 0; i < 225; i++) resumed.sample(1 / 30);
+  assert.equal(released, 1);
+  assert.equal(resumed.autoTier(), 'low');
+  checkPCF(512);
+  for (let i = 0; i < 2100; i++) resumed.sample(1 / 60);
+  assert.equal(resumed.autoTier(), 'high', 'a carried tier can recover');
+  checkPCF(2048);
+  const fixed = createRenderQuality(renderer, sun, 'high', 2, 'low');
+  assert.equal(fixed.autoTier(), undefined, 'manual tiers never seed later automatic decisions');
   for (let i = 0; i < 1000; i++) fixed.sample(1 / 30);
   assert.equal(pixelRatio, 2, 'fixed inspection/automation tier stays deterministic');
   assert.equal(sun.shadow.mapSize.x, 2048);
+  // No adaptive allocation should advance the private stream that determines
+  // crash fragment poses. Compare to an untouched copy of the module.
+  const { withPrivateThreeRandom } = await import('../src/scenery/scenery-rng.js');
+  /** @type {typeof import('../src/scenery/scenery-rng.js')} */
+  const baseline = await import('../src/scenery/scenery-rng.ts' + '?no-shadow-resizes');
+  assert.equal(withPrivateThreeRandom(() => Math.random()), baseline.withPrivateThreeRandom(() => Math.random()));
   console.log('Render quality: timing hysteresis, sustained overload, bounded resources, overrides and disposal passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

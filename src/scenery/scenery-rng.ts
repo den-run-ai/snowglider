@@ -70,7 +70,8 @@ function threeUuidRandom(): number {
  * Run `fn` with `Math.random` swapped for a private, deterministic generator so any
  * Three.js UUID draws inside it cannot perturb the caller's seeded global stream.
  * The original `Math.random` is always restored (even if `fn` throws), and `fn`'s
- * return value is passed straight through.
+ * return value is passed straight through. Supply a separate generator for
+ * allocations that must also leave the scenery and debris sequence unchanged.
  *
  * Use this around EVERY Three.js object construction in scenery code — `Group`,
  * `Mesh`, `InstancedMesh`, `BufferGeometry`, any `Material`, `Texture`,
@@ -79,9 +80,9 @@ function threeUuidRandom(): number {
  * In non-browser/Node contexts there is still a global `Math`, so the swap works
  * the same headlessly — which is exactly what the stream-neutrality tests rely on.
  */
-export function withPrivateThreeRandom<T>(fn: () => T): T {
+export function withPrivateThreeRandom<T>(fn: () => T, random = threeUuidRandom): T {
   const savedRandom = Math.random;
-  Math.random = threeUuidRandom;
+  Math.random = random;
   try {
     return fn();
   } finally {

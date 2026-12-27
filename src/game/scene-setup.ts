@@ -22,7 +22,7 @@ import { AudioModule } from '../audio.js';
 import { Sky } from '../sky.js';
 import { configureSunShadow } from './sun-shadow.js';
 import { createSnowLighting } from './snow-lighting.js';
-import { createRenderQuality, resolveRenderQualityMode } from './render-quality.js';
+import { createRenderQuality, resolveRenderQualityMode, type RenderQualityName } from './render-quality.js';
 import type { RockPosition } from '../mountains.js';
 import type { TreePosition } from '../trees.js';
 import { getDifficultyConfig, BLUE_AVALANCHE, type Difficulty } from '../difficulty.js';
@@ -115,7 +115,7 @@ function resolveSnowDepthConfig(): { enabled: boolean; options: SnowDepthOptions
 /**
  * Build the scene, renderer, camera, DOM overlays, and every game subsystem once.
  */
-export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty()) {
+export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty(), previousAutoTier?: RenderQualityName) {
   // Publish the test-mode flag FIRST: subsystems built during scene construction
   // gate on it (the EZ evergreen forest keeps the stylized trees for the `?test=`
   // browser suites — issue #282 PR 3), so assigning it after tree creation (its
@@ -165,11 +165,6 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty())
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   preloadEzForestModule();
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-  // Render at the device pixel ratio (capped at 2) so the scene is crisp on
-  // HiDPI/Retina displays instead of soft; the cap keeps the framebuffer — and
-  // GPU cost — bounded on 3x phone screens.
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   // Update to assign renderer to a specific div with an ID
   const rendererContainer = document.createElement('div');
@@ -232,7 +227,9 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty())
   scene.add(directionalLight.target);
   const renderQuality = createRenderQuality(renderer, directionalLight,
     resolveRenderQualityMode(window.location.search, window.isTestMode || navigator.webdriver),
-    window.devicePixelRatio || 1);
+    window.devicePixelRatio || 1, previousAutoTier);
+  // Apply the selected DPR before the first full-size allocation on a remount.
+  renderer.setSize(window.innerWidth, window.innerHeight);
 
   // --- Sky & fog ---
   // Preetham atmospheric sky + sun, with horizon-tinted distance fog (issue #2),
