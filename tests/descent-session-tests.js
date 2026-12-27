@@ -164,6 +164,22 @@ async function main() {
     assert.equal(context.challenge_entry, 'none');
   });
 
+  await runTest('run telemetry names the course the scene was built with', () => {
+    open('?descent=long');
+    D.setActiveDescent(D.createLongDescent({ level: 'black' }));
+    try {
+      assert.equal(runTelemetryContext('black', false).course, 'long');
+      assert.equal(runTelemetryContext('black', false).run_mode, 'practice');
+    } finally {
+      D.setActiveDescent(null);
+    }
+    // The label follows the built scene, not the address.
+    assert.equal(runTelemetryContext('black', false).course, 'classic');
+    open('');
+    assert.equal(runTelemetryContext('blue', false).course, 'classic');
+    assert.equal(runTelemetryContext('blue', false).run_mode, 'regular');
+  });
+
   // ---------- 5) sharing ----------
   await runTest('a share link from a preview drops the flag and carries no seed or target', () => {
     open('?descent=long');

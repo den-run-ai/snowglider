@@ -1,6 +1,7 @@
 import { isAutomatedClient } from './analytics-env.js';
 import type { Difficulty } from './difficulty.js';
 import { getDailySelection, getSharedRun, isSharedDaily } from './daily-session.js';
+import { getActiveDescent } from './descent.js';
 import { getRunStamp } from './run-context.js';
 
 /** Low-cardinality run context, without IDs, dates, seeds, targets or nonces. */
@@ -23,6 +24,9 @@ export function runTelemetryContext(
     practice: stamp.practice ? 'true' : 'false',
     timing_compromised: timingCompromised ? 'true' : 'false',
     run_mode: daily ? 'daily' : stamp.practice ? 'practice' : 'regular',
+    // Which course the scene was built with: the classic run, or the long run to
+    // the lake (always a practice run). Read from the built scene, not the URL.
+    course: getActiveDescent() !== null ? 'long' : 'classic',
     challenge_entry: daily ? (isSharedDaily() ? 'friend' : 'daily')
       : getSharedRun(difficulty) ? 'friend' : 'none',
   };

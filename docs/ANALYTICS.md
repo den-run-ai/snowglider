@@ -100,7 +100,7 @@ event sends a parameter the list lacks.
 |---|---|---|
 | `is_bot`, `app_build` | Every event | `true`/`false`; the deployed build label |
 | `difficulty` | Run events and page markers | `bunny`, `blue`, `black`, `expert` |
-| `run_attempt`, `run_mode`, `challenge_entry`, `funnel_version` | Run events | See the funnel below |
+| `run_attempt`, `run_mode`, `course`, `challenge_entry`, `funnel_version` | Run events | See the funnel below |
 | `sim_bucket` | Run markers | `under_5`, `5_to_20`, `20_plus` |
 | `reason` | `game_over` | The fixed message for what ended the run |
 | `score_eligible`, `timing_compromised`, `practice`, `physics_version` | Run events | Ranking context |
@@ -161,6 +161,17 @@ not later URL edits. Register both as event-scoped dimensions. Daily finishes
 deliberately retain `practice = true` and `score_eligible = false` to isolate them
 from canonical ranking; include them when measuring gameplay, completion and replay.
 These fields emit no challenge date, seed, identifier, nonce or shared target.
+
+`course` is `classic` or `long`. It names the course the scene was built with and is
+fixed at the playable start, like `run_mode`. `long` is the unranked long run to the
+lake that a finished run is offered on its result sheet (see
+[LONG_DESCENT.md](LONG_DESCENT.md)); such a run always has `practice = true` and
+`score_eligible = false`. Compare `game_start` with `course = long` against
+`complete_run` with `course = classic` to see how many finishers take the offer, and
+split `game_over` and `complete_run` by `course` to keep long runs out of the classic
+completion rate. `course` needs one more event-scoped custom dimension on the property:
+run `npm run analytics:definitions -- --apply` (or add it by hand) after this client is
+deployed. Events sent before the registration cannot be split by it.
 
 `challenge_entry=friend` indicates a run opened from a shared link. A daily link
 qualifies with a valid `beat` target or a single `via=share` marker. Regular and

@@ -28,6 +28,8 @@ export const CUSTOM_DIMENSIONS = [
     description: 'first, second or later playable run in this browser tab.', events: 'run events' },
   { parameterName: 'run_mode', displayName: 'Run mode',
     description: 'regular, practice or daily.', events: 'run events' },
+  { parameterName: 'course', displayName: 'Course',
+    description: 'classic, or long for the unranked long run to the lake.', events: 'run events' },
   { parameterName: 'challenge_entry', displayName: 'Challenge entry',
     description: 'none, daily or friend, fixed when the run became playable.', events: 'run events' },
   { parameterName: 'funnel_version', displayName: 'Funnel version',
