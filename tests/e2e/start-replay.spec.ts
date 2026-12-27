@@ -385,6 +385,59 @@ test.describe('start and replay audio gestures', () => {
   });
 });
 
+test('mobile telemetry separates steering touches and interruptions during play and before the recap', async ({ page, baseURL }, testInfo) => {
+  test.skip(!['Mobile Safari', 'Android Chrome'].includes(testInfo.project.name), 'Portrait touch browsers.');
+  test.setTimeout(120_000);
+  await collectRunEvents(page);
+  await mockFirebase(page, baseURL);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await gotoGame(page, '?intro=off');
+  await page.locator('#startGameButton').tap();
+  await waitForRun(page);
+
+  // A tap can end between two physics samples. Observe native pad input
+  // independently of how many frames the skier actually turns for.
+  const { width, height } = page.viewportSize()!;
+  await page.touchscreen.tap(width / 2, height / 2);
+  expect(await page.evaluate(() => (window as TelemetryWindow).runFunnelEvents!
+    .filter(e => e.name.startsWith('run_touch')).map(e => e.name))).toEqual(['run_touch']);
+  await page.touchscreen.tap(width * 0.15, height / 2);
+
+  const snapshots = await page.evaluate(() => {
+    const events = (window as TelemetryWindow).runFunnelEvents!;
+    const steps = () => events.map(e => e.name).filter(name => [
+      'run_touch', 'run_touch_steer', 'run_hidden', 'run_resumed', 'game_over', 'result_hidden', 'result_shown',
+    ].includes(name));
+    function visibility(hidden: boolean) {
+      if (hidden) {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      } else {
+        Reflect.deleteProperty(document, 'hidden');
+        Reflect.deleteProperty(document, 'visibilityState');
+      }
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event(hidden ? 'pagehide' : 'pageshow'));
+    }
+    visibility(true);
+    visibility(false);
+    // Hide in the same task as impact so no animation frame or fallback
+    // timer can reveal the recap between the crash and the interruption.
+    window.testHooks!.debrisEnabled = true;
+    window.showGameOver!('BANG!!! You hit a tree!');
+    const preview = !!document.getElementById('skipCrash');
+    visibility(true);
+    const hidden = steps();
+    visibility(false);
+    return { preview, hidden, resumed: steps() };
+  });
+  expect(snapshots.preview).toBe(true);
+  const hidden = ['run_touch', 'run_touch_steer', 'run_hidden', 'run_resumed', 'game_over', 'result_hidden'];
+  expect(snapshots.hidden).toEqual(hidden);
+  expect(snapshots.resumed).toEqual([...hidden, 'result_shown']);
+  await expect(page.locator('#restartButton')).toBeVisible();
+});
+
 test('a crash shows the breakup before the compact recap and can be skipped', async ({ page, hasTouch, baseURL }, testInfo) => {
   test.skip(!['chromium', 'Mobile Safari', 'Android Chrome landscape'].includes(testInfo.project.name),
     'Keyboard, phone portrait and phone landscape.');

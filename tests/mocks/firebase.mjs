@@ -490,13 +490,14 @@ export function logEvent(_analytics, name, params) {
 }
 
 // ---- firebase-performance.js surface ----
-/** @type {{loads: number, traces: Array<{name: string, start: number, duration: number, options: any}>}} */
-export const performanceCalls = { loads: 0, traces: [] };
+/** @type {{loads: number, failInitialization: boolean, failRecord: boolean, traces: Array<{name: string, start: number, duration: number, options: any}>}} */
+export const performanceCalls = { loads: 0, failInitialization: false, failRecord: false, traces: [] };
 /** @param {unknown} _app @param {{instrumentationEnabled: boolean, dataCollectionEnabled: boolean}} options */
 export function initializePerformance(_app, options) {
   if (options.instrumentationEnabled !== false || options.dataCollectionEnabled !== true) {
     throw new Error('Only explicit custom traces are permitted');
   }
+  if (performanceCalls.failInitialization) throw new Error('Unavailable');
   performanceCalls.loads++;
   return performanceCalls;
 }
@@ -506,6 +507,7 @@ export function trace(_perf, name) {
   return {
     /** @param {number} start @param {number} duration @param {unknown} options */
     record(start, duration, options) {
+      if (performanceCalls.failRecord) throw new Error('Trace rejected');
       performanceCalls.traces.push({ name, start, duration, options });
     },
   };
