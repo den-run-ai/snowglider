@@ -50,7 +50,7 @@ function materializeHeightMap(): void {
 // A write/delete before the first read must win over the original snapshot too.
 // No sampler or reset goes through the proxy.
 export const heightMap = new Proxy(diagnosticEntries, {
-  get(target, key, receiver) { materializeHeightMap(); return Reflect.get(target, key, receiver); },
+  get(target, key, receiver): unknown { materializeHeightMap(); return Reflect.get(target, key, receiver); },
   has(target, key) { materializeHeightMap(); return Reflect.has(target, key); },
   ownKeys(target) { materializeHeightMap(); return Reflect.ownKeys(target); },
   getOwnPropertyDescriptor(target, key) { materializeHeightMap(); return Reflect.getOwnPropertyDescriptor(target, key); },
