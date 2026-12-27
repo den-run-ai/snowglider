@@ -64,6 +64,42 @@ async function main() {
   assert.equal(trees.count, 3);
   trees.onAfterShadow(renderer, scene, view, light, trees.geometry, depth, group);
   assert.equal(trees.count, 3);
+  // The wind-motion pixel probe isolates one pine after the chunk is built.
+  // No view may reveal extra instances or undo that cap on the next pass.
+  trees.count = 1;
+  for (const cull of [true, false]) {
+    trees.frustumCulled = cull;
+    trees.onBeforeShadow(renderer, scene, view, light, trees.geometry, depth, group);
+    assert.equal(trees.count, cull ? 0 : 1); // the light sees only tree #3
+    trees.onAfterShadow(renderer, scene, view, light, trees.geometry, depth, group);
+    assert.equal(trees.count, 1);
+    trees.onBeforeRender(renderer, scene, view, trees.geometry, trees.material, group);
+    assert.equal(trees.count, 1);
+    trees.onAfterRender(renderer, scene, view, trees.geometry, trees.material, group);
+    assert.equal(trees.count, 1);
+  }
+  trees.frustumCulled = true;
+  trees.count = 3;
+
+  // Intersect each live terrain range with the visible rows. Keep both
+  // boundaries when the caller requests a smaller interval than the camera.
+  view.position.set(0, 4, 0);
+  view.lookAt(0, 0, -30);
+  view.updateMatrixWorld();
+  ground.onBeforeRender(renderer, scene, view, ground.geometry, ground.material, group);
+  const end = range.start + range.count;
+  assert.ok(range.count > 600 && end + 300 <= index.count);
+  ground.onAfterRender(renderer, scene, view, ground.geometry, ground.material, group);
+  for (const [start, count, expected] of [[end - 300, 600, 300], [end - 600, 90, 90], [end, 300, 0]]) {
+    ground.geometry.setDrawRange(start, count);
+    for (const cull of [true, false]) {
+      ground.frustumCulled = cull;
+      ground.onBeforeRender(renderer, scene, view, ground.geometry, ground.material, group);
+      assert.deepEqual(range, { start, count: cull ? expected : count });
+      ground.onAfterRender(renderer, scene, view, ground.geometry, ground.material, group);
+      assert.deepEqual(range, { start, count });
+    }
+  }
   // Moving only the shadow camera must invalidate its planes, even during
   // another render in this frame. Its last potentially visible tree is #2.
   light.position.set(0, 20, 30);

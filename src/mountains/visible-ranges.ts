@@ -28,7 +28,7 @@ function localFrustum(mesh: THREE.Mesh, camera: THREE.Camera): THREE.Frustum {
 }
 
 /** The two static indexed sheets store every row contiguously. Submit one
- * conservative interval per view. Restore the whole sheet for off-camera
+ * conservative interval per view. Restore the caller's range for off-camera
  * raycasts. The sheets receive shadows but do not cast them. */
 export function limitTerrainRows(mesh: THREE.Mesh, columns: number): void {
   const geometry = mesh.geometry;
@@ -44,16 +44,22 @@ export function limitTerrainRows(mesh: THREE.Mesh, columns: number): void {
     const points = position.array.subarray(first * columns * 3, (end + 1) * columns * 3);
     bands.push(new THREE.Box3().setFromArray(points).expandByScalar(0.01));
   }
-  const { start, count } = geometry.drawRange;
+  let start = 0, count = 0;
   mesh.onBeforeRender = (_renderer, _scene, camera) => {
-    if (!mesh.frustumCulled) return;
+    // Draw limits may change between passes. A shifted triangle boundary
+    // would change the topology, so leave that unusual range untouched.
+    start = geometry.drawRange.start;
+    count = geometry.drawRange.count;
+    if (!mesh.frustumCulled || start % 3 !== 0) return;
     const planes = localFrustum(mesh, camera);
     let first = 0, end = bands.length;
     while (first < end && !planes.intersectsBox(bands[first]!)) first++;
     while (end > first && !planes.intersectsBox(bands[end - 1]!)) end--;
     const lo = Math.min(rows, first * step);
     const hi = Math.min(rows, end * step);
-    geometry.setDrawRange(lo * stride, (hi - lo) * stride);
+    const from = Math.max(start, lo * stride);
+    const to = Math.min(start + count, hi * stride);
+    geometry.setDrawRange(from, Math.max(0, to - from));
   };
   mesh.onAfterRender = () => geometry.setDrawRange(start, count);
 }
@@ -71,12 +77,15 @@ export function trimTreeDraw(mesh: THREE.InstancedMesh, padding: number): void {
     const box = geometry.boundingBox!.clone().applyMatrix4(matrix);
     bounds.push(box.expandByScalar(padding));
   }
-  const count = mesh.count;
+  let count = 0;
   function trim(camera: THREE.Camera): void {
-    if (!mesh.frustumCulled) return;
+    // A caller can isolate a prefix of the chunk after construction.
+    // Respect that prefix in both passes, even when culling is disabled.
+    count = mesh.count;
+    if (!mesh.frustumCulled || count > bounds.length) return;
     const planes = localFrustum(mesh, camera);
     let end = count;
-    while (end && !planes.intersectsBox(bounds[end - 1]!)) end--;
+    while (end > 0 && !planes.intersectsBox(bounds[end - 1]!)) end--;
     mesh.count = end;
   }
   function restore(): void { mesh.count = count; }
