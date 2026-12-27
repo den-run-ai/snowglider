@@ -505,9 +505,8 @@ import { Snowman } from '../src/snowman.js';
       for (let i = 0; i < scene.children.length; i++) {
         const object = scene.children[i];
         
-        // Look for rock object (usually a mesh with dodecahedron geometry)
-        if (!rockFound && object.type === 'Mesh' && object.geometry && 
-            object.geometry.type && object.geometry.type.includes('Dodecahedron')) {
+        // Sample an individual rock. A merged cell's origin is not a rock seat.
+        if (!rockFound && object.isMesh && object.userData.isRock && !object.userData.rockCount) {
           rockFound = true;
           
           // Get rock position
@@ -544,7 +543,11 @@ import { Snowman } from '../src/snowman.js';
       }
       
       if (!rockFound) {
-        assert(true, 'Rock Positioning', 'No rocks found to test');
+        // All rocks can be batched on a small course. Check their original seats.
+        const rocks = (window.rockPositions || []).filter(rock => !rock.kind);
+        const anchored = rocks.length > 0 && rocks.every(rock =>
+          Math.abs(rock.y - Utils.getTerrainHeight(rock.x, rock.z)) < 0.001);
+        assert(anchored, 'Rock Positioning', 'Batched rocks retain terrain-aligned seats');
       }
     }
     

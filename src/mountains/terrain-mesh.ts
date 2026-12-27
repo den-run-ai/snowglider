@@ -1,7 +1,7 @@
 // mountains/terrain-mesh.ts - Build the natural-mountain terrain mesh.
 //
 // THREE-heavy (browser-only): createTerrain rasterizes the analytic height field
-// into a PlaneGeometry, records the diagnostic vertex heights, applies the
+// into an indexed grid, records the diagnostic vertex heights, applies the
 // snow look, and scatters rocks + trees. Since #401 the mesh has NO formula of
 // its own: every vertex samples getTerrainHeightUncached (terrain.ts), the same
 // pure function physics/collision/placement read — the old duplicated
@@ -14,7 +14,11 @@
 import * as THREE from 'three';
 import { limitTerrainRows } from './visible-ranges.js';
 import { Trees, type TreePosition } from './trees.js';
-import { recordMeshHeights, getTerrainHeightUncached, hasActiveCorridor } from './terrain.js';
+import { terrainIndices } from './grid-indices.js';
+import {
+  GRID_X0, GRID_Z0, GRID_STEP, GRID_NX, GRID_NZ, recordMeshHeights, getTerrainHeightUncached,
+  getTerrainHeight as sampleTerrainHeight, hasActiveCorridor,
+} from './terrain.js';
 import {
   createTerrainSnowTextures,
   applySnowVertexColors,
@@ -23,7 +27,6 @@ import {
 import { addDescentRocks, addRocks, type RockHazardPosition, type RockPosition } from './rocks.js';
 import { applyBankRock } from './bank-rock.js';
 import { addContactShadows } from './contact-shadows.js';
-import { getTerrainHeight as sampleTerrainHeight } from './terrain.js';
 import { Sky } from '../sky.js';
 import { getRunStamp, withGameplayStream } from '../run-context.js';
 import { descentObstacles, getActiveDescent } from '../descent.js';
@@ -43,40 +46,34 @@ export function createTerrain(scene: THREE.Scene) {
 }
 
 function createTerrainUnstreamed(scene: THREE.Scene) {
-  // Create a large natural mountain terrain
-  const geometry = new THREE.PlaneGeometry(300, 400, 150, 200);
-  geometry.rotateX(-Math.PI / 2);
-
-  // Store the original terrain geometry for raycasting
-  scene.userData = scene.userData || {};
-  scene.userData.terrainGeometry = geometry;
-
-  // BufferAttribute.array is typed ArrayLike<number> (read-only); the concrete
-  // buffer is a writable Float32Array, which we mutate in place below.
-  const vertices = geometry.attributes.position!.array as Float32Array;
-
-  // ONE height field (#401): every mesh vertex samples getTerrainHeightUncached —
-  // the SAME pure analytic function physics, collision grounding, and tree/rock
-  // placement read. The old vertex loop kept a hand-copied variant behind "MUST
-  // MATCH" comments and it had materially drifted (Simplex noise x2.0 + ridge x1.5
-  // + per-vertex Math.random bumps vs the sampler's sin*cos x1.5 + ridge x0.8), so
-  // the surface players SAW was not the surface the kernel and the headless
-  // harnesses simulated — and the mesh differed run to run (unseeded Simplex +
-  // random bumps). Sampling the one function ends the drift class: the corridor
-  // and kicker terms ride along automatically (the sampler already gates them),
-  // and the mesh is exactly as deterministic as the sampler.
-  //
-  // Preserve the mesh-vertex snapshot for debugging. Physics samples the exact
-  // triangle directly; these rounded keys must never answer ad-hoc queries.
-  const meshHeights = new Float64Array(vertices.length / 3);
-  for (let i = 0; i < vertices.length; i += 3) {
-    const x = vertices[i]!, z = vertices[i + 2]!;
-    const y = getTerrainHeightUncached(x, z);
-    vertices[i + 1] = y;
-    meshHeights[i / 3] = y;
+  // Match a rotated PlaneGeometry directly in its final buffers. This avoids
+  // growable JS arrays, a full matrix transform and discarded flat normals.
+  // Preserve one geometry UUID draw before entering seeded rock placement.
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(GRID_NX * GRID_NZ * 3);
+  const uv = new Float32Array(GRID_NX * GRID_NZ * 2);
+  const meshHeights = new Float64Array(GRID_NX * GRID_NZ);
+  for (let row = 0; row < GRID_NZ; row++) {
+    const z = GRID_Z0 + GRID_STEP * row;
+    for (let col = 0; col < GRID_NX; col++) {
+      const x = GRID_X0 + GRID_STEP * col;
+      const k = col + row * GRID_NX;
+      // Use the gameplay sampler even at edges shared with the lower sheet.
+      const y = getTerrainHeightUncached(x, z);
+      positions[k * 3] = x;
+      positions[k * 3 + 1] = y;
+      positions[k * 3 + 2] = z;
+      uv[k * 2] = col / (GRID_NX - 1);
+      uv[k * 2 + 1] = 1 - row / (GRID_NZ - 1);
+      meshHeights[k] = y; // the diagnostic snapshot predates Float32 rounding
+    }
   }
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setIndex(terrainIndices(GRID_NX, GRID_NZ, 'uphill'));
+  scene.userData.terrainGeometry = geometry;
   recordMeshHeights(meshHeights);
-  geometry.computeVertexNormals();
+
   // Smooth the *shading* normals (positions/physics untouched) so the directional
   // light stops raking every terrain bump into a grey band (PR #181 review). Must
   // run before applySnowVertexColors (which derives the slope tint from these
@@ -84,7 +81,7 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   // overwrite them). PlaneGeometry(150,200 segments) => 151x201 grid vertices.
   // Two passes remove the 2m-grid facets while retaining the mountain's smaller
   // rolls. Seven passes erased these forms over a ~4m radius, flattening the snow.
-  applySmoothShadingNormals(geometry, 151, 201, 2);
+  applySmoothShadingNormals(geometry, GRID_NX, GRID_NZ, 2);
 
   // One coherent height field supplies wind-shaped normals, cool hollow colour
   // and compressed-shoulder roughness. Grain remains subordinate to the larger
@@ -93,7 +90,7 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   const snow = createTerrainSnowTextures(banked);
   // Pass the 151x201 grid so the slope tint also bakes the cavity/AO term (hollows
   // read as shaded depressions, not flat white). Same grid as applySmoothShadingNormals.
-  applySnowVertexColors(geometry, 151, 201);
+  applySnowVertexColors(geometry, GRID_NX, GRID_NZ);
 
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -115,7 +112,7 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   const terrain = new THREE.Mesh(geometry, material);
   terrain.receiveShadow = true;
   terrain.name = 'terrain'; // Add a name for easy identification
-  limitTerrainRows(terrain, 151);
+  limitTerrainRows(terrain, GRID_NX);
   scene.add(terrain);
 
   // Store terrain mesh in scene userData and global window for precise object placement

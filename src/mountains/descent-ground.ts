@@ -10,6 +10,7 @@
 // call and no shader program or texture. Everything here is constructed under
 // withPrivateThreeRandom: THREE's uuid draws must not move the seeded world.
 import * as THREE from 'three';
+import { terrainIndices } from './grid-indices.js';
 import { limitTerrainRows } from './visible-ranges.js';
 import type { DescentCabin, DescentPlan } from '../descent.js';
 import { creekIceAmount, seamBlend } from '../descent.js';
@@ -53,19 +54,10 @@ export function addDescentGround(scene: THREE.Scene, plan: DescentPlan, upper: T
         uvs[k * 2 + 1] = (200 - z) / 400;
       }
     }
-    const indices: number[] = [];
-    for (let r = 0; r + 1 < nz; r++) {
-      for (let c = 0; c + 1 < nx; c++) {
-        const a = r * nx + c, b = a + nx, d = a + 1, cc = b + 1;
-        // (a,d,b) and (b,d,cc): the split lowerTerrainHeight interpolates.
-        indices.push(a, d, b, b, d, cc);
-      }
-    }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geometry.setIndex(indices);
-    geometry.computeVertexNormals();
+    geometry.setIndex(terrainIndices(nx, nz, 'downhill'));
     applySmoothShadingNormals(geometry, nx, nz, 2);
     applySnowVertexColors(geometry, nx, nz);
     // The creek shows as a frozen stream: blue ice on the bed, snow on the banks.

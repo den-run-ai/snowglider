@@ -92,6 +92,22 @@ async function main() {
       mismatches === 0, `${mismatches} mismatching vertices`);
   }
 
+  // The direct grid must preserve the exact legacy triangle order, UVs and
+  // positions. Row culling and the triangle sampler both use this ordering.
+  {
+    const reference = new THREE.PlaneGeometry(300, 400, 150, 200).rotateX(-Math.PI / 2);
+    const p = reference.getAttribute('position');
+    for (let i = 0; i < p.count; i++) {
+      p.setY(i, terrain.getTerrainHeightUncached(p.getX(i), p.getZ(i)));
+    }
+    const actual = built.terrain.geometry;
+    const identical = (a, b) => a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+    check('upper sheet matches the rotated plane exactly',
+      identical(verts, p.array) && identical(actual.index.array, reference.index.array) &&
+      identical(actual.getAttribute('uv').array, reference.getAttribute('uv').array));
+    reference.dispose();
+  }
+
   // ---------- 2) build determinism ----------
   console.log('\n--- build determinism ---');
   {

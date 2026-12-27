@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import { rectangularNoise } from './snow-texture.js';
 import { smoothRockCorners } from './rock-smoothing.js';
 import { sculptRock } from './rock-surface.js';
+import { createCollisionGeometry } from './rock-template.js';
 import { batchStaticRocks } from './rock-batches.js';
 import {
   getTerrainHeight, getTerrainGradient, type TerrainVec2,
@@ -887,7 +888,7 @@ function buildRock(size: number, opts: RockOptions, placement?: { x: number; z: 
   const cliff = opts.cliff === true;
   // Keep the template detail levels fixed. They determine the number of
   // random draws and the exact candidates for the collision summit.
-  const geometry = new THREE.DodecahedronGeometry(size, cliff ? 0 : 1);
+  const geometry = createCollisionGeometry(size, cliff);
 
   // Deform vertices for a more natural shape
   // (writable Float32Array under the read-only ArrayLike<number> type)

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
+import { skipPrivateThreeUUIDs, withPrivateThreeRandom } from '../scenery/scenery-rng.js';
 
 // Smaller than forest cells: rocks are dense, low and opaque, so fewer draws
 // outweigh a little extra off-screen geometry without one mountain-wide batch.
@@ -9,6 +9,17 @@ export const ROCK_CHUNK_SIZE = 40;
 function isStaticRock(child: THREE.Object3D): child is THREE.Mesh<THREE.BufferGeometry, THREE.Material> {
   return child instanceof THREE.Mesh && child.userData.isRock === true &&
     child.geometry instanceof THREE.BufferGeometry && child.material instanceof THREE.Material;
+}
+
+// The fast path transforms packed vec3 views of the merged arrays. Leave any
+// future tangents, morphs or incompatible vertex layouts on their own meshes.
+function supportsBatchTransform(geometry: THREE.BufferGeometry): boolean {
+  const { position, normal, tangent } = geometry.attributes;
+  return !tangent && Object.keys(geometry.morphAttributes).length === 0 &&
+    position instanceof THREE.BufferAttribute && position.itemSize === 3 &&
+    normal instanceof THREE.BufferAttribute && normal.itemSize === 3 &&
+    position.array instanceof Float32Array && normal.array instanceof Float32Array &&
+    !position.normalized && !normal.normalized && position.count === normal.count;
 }
 
 /** Merge already-placed static rocks, after collision tops and contact-shadow
@@ -27,7 +38,7 @@ export function batchStaticRocks(scene: THREE.Scene, only?: (rock: THREE.Object3
       else cells.set(key, [child]);
     }
     for (const [cell, rocks] of cells) {
-      if (rocks.length < 2) continue;
+      if (rocks.length < 2 || !rocks.every(rock => supportsBatchTransform(rock.geometry))) continue;
       const first = rocks[0]!;
       // Bake in cell-relative space to preserve float precision on a long run.
       const origin = new THREE.Vector3(
@@ -35,22 +46,31 @@ export function batchStaticRocks(scene: THREE.Scene, only?: (rock: THREE.Object3
         first.position.y,
         (Math.floor(first.position.z / ROCK_CHUNK_SIZE) + 0.5) * ROCK_CHUNK_SIZE
       );
+      // Merge before transforming. A view of each rock's output range can
+      // be transformed in place without cloning the full source geometry.
+      // Each removed BufferGeometry clone consumed one UUID (four draws).
+      // This private stream also drives crash debris. Keep fragment poses
+      // stable without allocating the temporary geometries or UUID strings.
+      skipPrivateThreeUUIDs(rocks.length);
+      const geometry = mergeGeometries(rocks.map(rock => rock.geometry), false);
+      if (!geometry) continue;
       const matrix = new THREE.Matrix4();
-      const geometries = rocks.map(rock => {
+      const normalMatrix = new THREE.Matrix3();
+      const pos = geometry.getAttribute('position').array as Float32Array;
+      const norm = geometry.getAttribute('normal').array as Float32Array;
+      let offset = 0;
+      for (const rock of rocks) {
         rock.updateMatrix();
         matrix.copy(rock.matrix);
         matrix.elements[12] -= origin.x;
         matrix.elements[13] -= origin.y;
         matrix.elements[14] -= origin.z;
-        // A shape-specific clone reconstructs the procedural shape, only
-        // to overwrite it with these same attributes. Merge needs plain buffers.
-        return new THREE.BufferGeometry().copy(rock.geometry).applyMatrix4(matrix);
-      });
-      // Every createRock shape has the same position/normal/uv/colour layout.
-      // If a future shape violates that contract, retain its original meshes.
-      const geometry = mergeGeometries(geometries, false);
-      geometries.forEach(g => g.dispose());
-      if (!geometry) continue;
+        const end = offset + 3 * rock.geometry.getAttribute('position').count;
+        new THREE.BufferAttribute(pos.subarray(offset, end), 3).applyMatrix4(matrix);
+        new THREE.BufferAttribute(norm.subarray(offset, end), 3)
+          .applyNormalMatrix(normalMatrix.getNormalMatrix(matrix));
+        offset = end;
+      }
       geometry.computeBoundingBox();
       geometry.computeBoundingSphere();
       const batch = new THREE.Mesh(geometry, first.material);
