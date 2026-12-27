@@ -5,33 +5,8 @@ import { getStartupStatus, setStartupStatus } from './startup-status.js';
 import { waitForStartupPaint } from './startup-warmup.js';
 
 (function () {
-  const GAME_SCRIPT_ORDER: string[] = [
-    // mountains.js converted to an ES module (issue #84, PR 2.7); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // trees.js converted to an ES module (issue #84, PR 2.4); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // snow.js converted to an ES module (issue #84, cluster); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // camera.js converted to an ES module (issue #84, PR 2.3); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // snowman.js converted to an ES module (issue #84, PR 2.8); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // audio.js converted to an ES module (issue #84); it now loads via the
-    // bundle entry (src/main.js), not this classic loader. GAME_SCRIPT_ORDER is
-    // now empty — every game module loads through src/main.js.
-    // controls.js converted to an ES module (issue #84, PR 2.5); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // avalanche.js converted to an ES module (issue #84, PR 2.1); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // effects.js converted to an ES module (issue #84, PR 2.6); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // course.js converted to an ES module (issue #84, PR 2.2); it now loads
-    // via the bundle entry (src/main.js), not this classic loader.
-    // snowglider.js converted to an ES module (issue #84, PR 2.9); it can't be a
-    // classic <script>, so it loads via the deferred dynamic-import hook below
-    // (window.__loadSnowGliderOrchestrator, set by src/main.js) — kept LAST so it
-    // still runs after audio.js + Auth, sharing the bundled module graph.
-  ];
+  // All game dependencies now load as ES modules through the orchestrator.
+  const GAME_SCRIPT_ORDER: string[] = [];
 
   const TEST_SCRIPTS: Record<string, string[]> = {
     true: ['browser-tests'],
@@ -157,12 +132,8 @@ import { waitForStartupPaint } from './startup-warmup.js';
     initialization = loadScriptsInOrder(GAME_SCRIPT_ORDER)
       .then(() => waitForStartupPaint())
       .then(() => {
-        // snowglider.js (the orchestrator) is now an ES module loaded by the
-        // bundle entry's deferred dynamic-import hook (GAME_SCRIPT_ORDER above is
-        // empty — every game module loads through src/main.js). Run it after the
-        // module bundle has loaded, then proceed exactly as before. If the hook is
-        // missing (bundle failed to load), fall through so the catch below surfaces
-        // the error rather than silently hanging.
+        // Share the menu's module graph. A missing hook must surface as
+        // a startup failure so a queued Play never hangs silently.
         const loadOrchestrator = window.__loadSnowGliderOrchestrator;
         return typeof loadOrchestrator === 'function'
           ? loadOrchestrator()

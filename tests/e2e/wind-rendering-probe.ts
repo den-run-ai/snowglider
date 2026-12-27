@@ -21,7 +21,9 @@ export async function measureTreeWindNormals(page: Page) {
     const materials = new Map<string, { part: string; material: import('three').Material }>();
     for (const mesh of meshes) {
       const material = mesh.material as import('three').Material;
-      materials.set(material.customProgramCacheKey(), { part: String(mesh.userData.forestPart), material });
+      // Shared shader programs still have a distinct root-height uniform for
+      // each species and detail level. Exercise every material instance.
+      materials.set(material.customProgramCacheKey() + ':' + material.uuid, { part: String(mesh.userData.forestPart), material });
     }
     const gl = document.createElement('canvas').getContext('webgl2');
     if (!gl) throw new Error('Wind qualification requires WebGL2');
@@ -32,7 +34,7 @@ export async function measureTreeWindNormals(page: Page) {
     const results = [];
     try {
       for (const [key, { part, material }] of materials) {
-        const shader = { uniforms: {}, vertexShader: shaderTemplate, fragmentShader: '' };
+        const shader = { uniforms: {} as Record<string, { value: number }>, vertexShader: shaderTemplate, fragmentShader: '' };
         material.onBeforeCompile(shader as Parameters<typeof material.onBeforeCompile>[0], {} as import('three').WebGLRenderer);
         let src = shader.vertexShader.replaceAll('attribute ', 'in ');
         src = src.replace(/#include <(\w+)>/g, (_, name: string) => {
@@ -56,7 +58,13 @@ export async function measureTreeWindNormals(page: Page) {
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`${key}: ${gl.getProgramInfoLog(program)}`);
         gl.deleteShader(vs); gl.deleteShader(fs); gl.useProgram(program);
         const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-        const height = Number(src.match(/#define TREE_SWAY_ROOT_HEIGHT ([\d.]+)/)?.[1] || 10);
+        const heightLocation = gl.getUniformLocation(program, 'uTreeRootHeight');
+        const root = shader.uniforms.uTreeRootHeight?.value;
+        if (part !== 'ezSnowPatch') {
+          if (!heightLocation || !root || !Number.isFinite(root)) throw new Error(`Missing tree height for ${key}`);
+          gl.uniform1f(heightLocation, root);
+        }
+        const height = root ?? 10;
         const normal = norm([1, 0.4, 0.2]);
         const tangent = norm(cross(normal, [0, 0, 1]));
         const bitangent = norm(cross(normal, tangent));

@@ -365,9 +365,18 @@ async function main() {
       leafShader.fragmentShader.includes('diffuseColor.rgb = mix( needles') &&
       !leafShader.fragmentShader.includes('USE_INSTANCING'),
       'visible needles use distance-faded frost that vanishes at zero load');
-    assert(/^tree-wind-sway-rooted-h/.test(branchMat.customProgramCacheKey()),
-      'per-archetype root height is part of the program cache key',
-      branchMat.customProgramCacheKey());
+    const templates = EzForest.getEzArchetypesSync();
+    assert(new Set(ezBranchMeshes.map(m => m.material.customProgramCacheKey())).size === 1 &&
+      new Set(ezLeafMeshes.map(m => m.material.customProgramCacheKey())).size === 1,
+      'height differences do not create additional shader programs');
+    assert([...ezBranchMeshes, ...ezLeafMeshes].every(mesh => {
+      const expected = Number(templates[mesh.userData.ezArchetype].height.toFixed(2));
+      return [mesh.material, mesh.customDepthMaterial].every(mat => {
+        const shader = { uniforms: {}, vertexShader: stubVS, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+        mat.onBeforeCompile(shader);
+        return shader.uniforms['uTreeRootHeight']?.value === expected;
+      });
+    }), 'each tree retains its rounded root height in color and depth');
     const depth = ezBranchMeshes[0].customDepthMaterial;
     const leafDepth = ezLeafMeshes[0].customDepthMaterial;
     assert(depth instanceof THREE.MeshDepthMaterial && leafDepth instanceof THREE.MeshDepthMaterial,
@@ -417,12 +426,23 @@ async function main() {
     // archetypes so the next build really goes through the failing import.
     /** @type {(err: Error) => void} */
     let rejectImport = () => {};
-    EzForest.__setEzModuleImporterForTests(
-      () => new Promise((_resolve, reject) => { rejectImport = reject; }));
+    let imports = 0;
+    EzForest.__setEzModuleImporterForTests(() => {
+      imports++;
+      return new Promise((_resolve, reject) => { rejectImport = reject; });
+    });
     EzForest.resetEzForest();
+    Trees.setEzForestEnabled(false);
+    EzForest.preloadEzForestModule();
+    assert(imports === 0, 'stylized trees never request the detailed forest');
+    Trees.setEzForestEnabled(true);
+    EzForest.preloadEzForestModule();
+    assert(imports === 1 && Trees.treeCollidersReady(),
+      'preload starts only the download and leaves collider accounting to the build');
 
     const scene = new THREE.Scene();
     Trees.addTrees(scene);
+    assert(imports === 1, 'the forest build shares the pending module request');
     assert(Trees.treeCollidersReady() === false,
       'tree colliders are gated while the EZ build awaits its chunk');
 
@@ -651,6 +671,42 @@ async function main() {
   // strings in numeric fields were silently overwritten/coerced into valid output.
   {
     const installed = await import('@dgreenheck/ez-tree');
+    // Compare the exported options path to the SDK's original loadPreset,
+    // including all near/far geometry buffers. Count generation calls so
+    // falling back to building and discarding a stock mesh cannot go unnoticed.
+    const strict = require('node:assert/strict');
+    let generated = 0;
+    class CountedTree extends installed.Tree {
+      generate() {
+        generated++;
+        super.generate();
+      }
+    }
+    EzForest.resetEzForest();
+    const presets = structuredClone(installed.TreePreset);
+    EzForest.__setEzModuleImporterForTests(() => Promise.resolve({ Tree: CountedTree, TreePreset: presets }));
+    const tuned = await EzForest.ensureEzArchetypes();
+    strict.equal(generated, EzForest.EZ_SPECIES_COUNT * 2);
+    strict.deepEqual(presets, installed.TreePreset, 'tuning leaves the shared recipes untouched');
+    EzForest.resetEzForest();
+    EzForest.__setEzModuleImporterForTests(() => Promise.resolve({ Tree: installed.Tree }));
+    const reference = await EzForest.ensureEzArchetypes();
+    strict.equal(reference.length, tuned.length);
+    for (const [i, expected] of reference.entries()) {
+      const actual = tuned[i];
+      strict.equal(actual.height, expected.height);
+      strict.equal(actual.leafMap, expected.leafMap);
+      strict.deepEqual(actual.snowAnchors, expected.snowAnchors);
+      for (const part of /** @type {const} */ (['branches', 'leaves'])) {
+        const a = actual[part], b = expected[part];
+        strict.deepEqual(a.index.array, b.index.array);
+        strict.deepEqual(Object.keys(a.attributes), Object.keys(b.attributes));
+        for (const key of Object.keys(b.attributes)) {
+          strict.deepEqual(a.getAttribute(key).array, b.getAttribute(key).array);
+        }
+      }
+    }
+    EzForest.resetEzForest();
     for (const stage of ['constructor', 'preset']) {
       let disposed = 0;
       class ChangedTree extends installed.Tree {

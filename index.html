@@ -70,8 +70,8 @@
     }
   }
   </script>
-  <script src="src/boot/local-auth.js"></script>
-  <script src="src/boot/firebase-bootstrap.js"></script>
+  <script defer src="src/boot/local-auth.js"></script>
+  <script defer src="src/boot/firebase-bootstrap.js"></script>
 </head>
 <body class="start-screen-active">
   <!-- Shared paint servers stay available when either menu panel is hidden. -->
@@ -492,23 +492,9 @@
   <!-- Leaderboard Container (will be added to game over overlay) -->
   <div id="leaderboard" style="display:none;"></div>
 
-  <!--
-    ES-module bundle entry (issue #84, Phase 2). Deferred like every module
-    script, so it runs before DOMContentLoaded and before the module loader
-    triggers the deferred snowglider orchestrator. main.ts imports three and the
-    game modules from npm/src directly; the old `window.THREE` and per-module
-    `window.*` migration bridges are gone. PR 2.10 removed the redundant CDN UMD
-    <script> global that used to sit here; three is now bundled (Vite build) or
-    import-mapped from node_modules (raw source) — a single copy.
-  -->
+  <!-- The menu binds Play and its audio gesture before the loader imports
+       the heavier scene. Optional sign-in runs independently. -->
   <script type="module" src="src/main.ts"></script>
-  <!--
-    Boot + start-menu scripts. As of issue #84 these are ES modules too (loaded
-    with type="module"), so they `import { AudioModule }` from src/audio.js
-    directly instead of reading the retired window.AudioModule bridge. Like every
-    module script they are deferred and run in document order after main.js but
-    before DOMContentLoaded, so their DOMContentLoaded handlers still fire.
-  -->
   <script type="module" src="src/boot/script-loader.ts"></script>
   <script type="module" src="src/ui/start-menu.ts"></script>
   <script type="module" src="src/ui/feedback.ts"></script>

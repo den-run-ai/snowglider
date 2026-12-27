@@ -171,6 +171,7 @@ interface EzTreeInstance {
   loadPreset(name: string): void;
   generate(): void;
   options: Pick<PublishedOptions, 'seed'> & {
+    copy?: (preset: Record<string, unknown>) => void;
     branch: Pick<PublishedBranch, 'levels'> & {
       children: Pick<PublishedBranch['children'], 0 | 1>;
       segments: Pick<PublishedBranch['segments'], 0 | 1>;
@@ -184,6 +185,7 @@ interface EzTreeInstance {
 
 /** The module shape we expect from the lazy `@dgreenheck/ez-tree` import. */
 interface EzTreeModule {
+  TreePreset?: Record<string, unknown>;
   Tree: new () => unknown;
 }
 
@@ -334,8 +336,16 @@ function generateArchetype(EZ: EzTreeModule, recipe: EzRecipe, species: number, 
   const rawTree = new EZ.Tree();
   try {
     const tree = asEzTreeInstance(rawTree);
-    tree.loadPreset(recipe.preset);
-    // loadPreset mutates options and generates meshes; validate that boundary too.
+    // loadPreset generates a full-detail tree before we can tune it. Copy
+    // the same preset data directly when both public APIs are available.
+    const preset = EZ.TreePreset?.[recipe.preset];
+    const options = tree.options;
+    if (isRecord(preset) && typeof options.copy === 'function') {
+      options.copy(structuredClone(preset));
+    } else {
+      tree.loadPreset(recipe.preset);
+    }
+    // Check the options again before tuning the recipe.
     asEzTreeInstance(tree);
     tree.options.seed = recipe.seed;
     // Low-poly tuning: single branching level, coarser tubes, fewer/larger needle
@@ -461,4 +471,10 @@ export function resetEzForest(): void {
   }
   archetypesCache = null;
   archetypesPromise = null;
+}
+
+/** Overlap the optional download with synchronous terrain construction. The
+ * regular forest builder owns generation, fallback, and collision readiness. */
+export function preloadEzForestModule(): void {
+  if (isEzForestEnabled()) void loadEzTreeModule().catch(() => {});
 }

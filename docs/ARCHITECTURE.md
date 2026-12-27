@@ -42,7 +42,9 @@ dependencies. `index.html` loads scripts in two places.
 ### 2.1 Classic boot scripts (`<head>`, protocol-branching)
 
 `src/boot/local-auth.js` and `src/boot/firebase-bootstrap.js` are the only
-remaining **classic** (non-module) scripts. They branch on protocol:
+remaining **classic** (non-module) scripts. Both use `defer` to let the menu
+markup parse during download. The local fallback still executes before
+Firebase and before `DOMContentLoaded`. They branch on protocol:
 
 - **`file://`** — Firebase is unavailable, so `local-auth.js` defines mock
   `ScoresModule`/`AuthModule` implementations (localStorage-only). The game
@@ -69,15 +71,15 @@ intercepts the `/__/firebase/init.json` fetch to stop Firebase's auto-init 404s.
 After the markup, `index.html` loads four `type="module"` scripts (deferred, run
 in document order before `DOMContentLoaded`):
 
-- `src/main.ts` — the **bundle entry**. It eagerly `import`s the core modules
-  (mountains, trees, snow, camera, snowman, audio, controls, avalanche, effects,
-  course) so they join the graph, and three.js is bundled by Vite (or import-mapped
-  from `node_modules` in raw source). The orchestrator `snowglider.ts` imports them
-  too and drives the game.
+- `src/main.ts` registers the offline worker and exposes a dynamic import of
+  the game. The menu imports audio and sound effects so Play can unlock both
+  during the original gesture. Scene code loads after the menu paints.
 - `src/boot/script-loader.ts` — starts optional authentication in parallel with
   scene preparation on `DOMContentLoaded`. After the menu paints, it calls
   `window.__loadSnowGliderOrchestrator` to import `snowglider.ts` and awaits
-  `prepareGameForStart()`. The forest must be ready or fall back to visible
+  `prepareGameForStart()`. When detailed trees are enabled, scene setup starts
+  their shared import after WebGL initialization, overlapping the download
+  with terrain construction. The forest must be ready or fall back to visible
   trees before the loader sets `window.SnowGliderGameScriptsReady` and dispatches
   `snowglider:game-scripts-ready`. Slow sign-in does not block local play.
 - `src/ui/start-menu.ts` — owns the start/about menu handlers and forwards game

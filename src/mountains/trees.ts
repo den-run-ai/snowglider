@@ -552,7 +552,7 @@ type LoadMode = 'flex' | 'shrink';
 /** Inject the wind vertex sway into a tree material's shader. An optional
  *  `rootHeight` roots the bend against a local-space height instead of the pooled
  *  trunk's half-height — the EZ archetype geometries sit base-at-0 with per-archetype
- *  heights, so each material carries its own height define. An optional `loadMode`
+ *  heights, passed as a per-material uniform. An optional `loadMode`
  *  adds the per-instance snow-load response (see {@link LoadMode}). */
 function applyTreeSway(material: THREE.Material, profile: SwayProfile, rootHeight?: number, loadMode?: LoadMode): void {
   let head = TREE_SWAY_HEAD_BASE;
@@ -566,13 +566,16 @@ function applyTreeSway(material: THREE.Material, profile: SwayProfile, rootHeigh
     head += '\n  #define TREE_SWAY_HOST_ROOT\n  attribute vec2 aSwayOrigin;';
   }
   if (rootHeight !== undefined && rootHeight > 0) {
-    head += `\n  #define TREE_SWAY_ROOT_HEIGHT ${rootHeight.toFixed(2)}`;
+    head += '\n  uniform float uTreeRootHeight;\n  #define TREE_SWAY_ROOT_HEIGHT uTreeRootHeight';
   }
   if (loadMode) {
     head += '\n  #define TREE_SNOW_LOAD\n  attribute float aSnowLoad;';
     if (loadMode === 'shrink') head += '\n  #define TREE_SNOW_SHRINK\n  attribute float aSnowRatio;';
   }
   material.onBeforeCompile = (shader) => {
+    if (rootHeight !== undefined && rootHeight > 0) {
+      shader.uniforms.uTreeRootHeight = { value: Number(rootHeight.toFixed(2)) };
+    }
     shader.uniforms.uWindDir = treeWindUniforms.uWindDir;
     shader.uniforms.uWindAmp = treeWindUniforms.uWindAmp;
     shader.uniforms.uWindSwayTime = treeWindUniforms.uWindSwayTime;
@@ -586,11 +589,11 @@ function applyTreeSway(material: THREE.Material, profile: SwayProfile, rootHeigh
       .replace('#include <begin_vertex>', TREE_SWAY_BEGIN_VERTEX);
   };
   // onBeforeCompile edits are not part of three's default program cache key; a stable key
-  // (varied by profile + root height + load mode) keeps the swayed program from colliding
+  // (varied by profile + rooting mode + load mode) keeps the swayed program from colliding
   // with an unswayed build or a differently-rooted/loaded variant.
-  const heightTag = rootHeight !== undefined && rootHeight > 0 ? `-h${rootHeight.toFixed(2)}` : '';
+  const heightTag = rootHeight !== undefined && rootHeight > 0 ? '-heightUniform' : '';
   const loadTag = loadMode ? `-${loadMode}` : '';
-  material.customProgramCacheKey = () => `tree-wind-sway-${profile}${heightTag}${loadTag}-v7`;
+  material.customProgramCacheKey = () => `tree-wind-sway-${profile}${heightTag}${loadTag}-v8`;
 }
 
 /** Advance the forest's wind sway one render frame. Reads the shared Wind field (downwind

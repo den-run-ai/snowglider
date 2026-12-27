@@ -8,6 +8,7 @@
 
 import * as THREE from 'three';
 import { isTestModeSearch } from '../test-mode.js';
+import { preloadEzForestModule } from '../mountains/ez-forest.js';
 import { Camera } from '../camera.js';
 import { Snow } from '../snow.js';
 import { Snowman, SKI_TOP_SHEET } from '../snowman.js';
@@ -162,6 +163,7 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty())
   // NOT need `preserveDrawingBuffer: true`, which would tax every frame by
   // blocking present-path optimizations just for that occasional capture.
   const renderer = new THREE.WebGLRenderer({ antialias: true });
+  preloadEzForestModule();
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   // Render at the device pixel ratio (capped at 2) so the scene is crisp on
   // HiDPI/Retina displays instead of soft; the cap keeps the framebuffer — and
