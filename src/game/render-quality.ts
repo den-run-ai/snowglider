@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
+import { makeSceneryRng, withPrivateThreeRandom } from '../scenery/scenery-rng.js';
 
 /** Render-only budgets. The highest tier preserves the shipped framebuffer/shadows. */
 export const RENDER_QUALITY_LEVELS = [
@@ -63,6 +63,10 @@ export function createQualityPolicy(onChange: (level: number) => void, initialLe
   };
 }
 
+// Shadow quality can change between any two frames. Its UUIDs must never
+// advance the shared stream used for scenery and crash debris.
+const shadowUUIDRandom = makeSceneryRng(0x75cd2a8e);
+
 // r184 samples the PCF depth texture, not the accompanying color attachment.
 // WebGL2 R8 keeps that attachment renderable at one byte per texel. Match
 // WebGLShadowMap's native depth precision, comparison and bilinear filtering.
@@ -75,7 +79,7 @@ function prepareSunTarget(renderer: THREE.WebGLRenderer, sun: THREE.DirectionalL
     depthTexture.compareFunction = THREE.LessEqualCompare;
     depthTexture.minFilter = depthTexture.magFilter = THREE.LinearFilter;
     return new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, depthTexture });
-  });
+  }, shadowUUIDRandom);
   sun.shadow.camera.updateProjectionMatrix();
 }
 
