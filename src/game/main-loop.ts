@@ -27,6 +27,8 @@ import { aimSunLight, compensateShadowBiasForElevation, createShadowTracker } fr
 import { Wind } from '../wind.js';
 import { TreeShed, forestProximityAt } from '../tree-shed.js';
 import { Snowman, type UpdateResult, type LandingQuality } from '../snowman.js';
+import { fitGroundSkis } from '../snowman/ski-contact.js';
+import { getSnowmanUserData } from '../snowman/user-data.js';
 import { Flex } from '../snowman-flex.js';
 import { Expression } from '../snowman-expression.js';
 import { CourseModule } from '../course.js';
@@ -158,6 +160,7 @@ export function createMainLoop(deps: MainLoopDeps) {
   // substeps (a >60 Hz panel) can still repaint the HUD / advance cosmetics from the
   // last known state instead of going blank.
   let lastResult: UpdateResult | null = null;
+  const displayed = new THREE.Vector3();
   // Persistent render-interpolation window: the player position BEFORE (`interpPrev`)
   // and AFTER (`interpCur`) the most recent fixed step. They update ONLY when a step
   // runs, so on a no-step render frame (a >60 Hz panel) they hold their values while
@@ -833,6 +836,16 @@ export function createMainLoop(deps: MainLoopDeps) {
       // shedding and sound now read the same gust, including on >60 Hz frames.
       advanceWeather(frameDelta);
 
+      // Fit contact where the skis will be drawn, including on a 120 Hz
+      // frame with no fixed step. Keep the authoritative root for observers.
+      const renderX = interpPrev.x + (interpCur.x - interpPrev.x) * alpha;
+      const renderY = interpPrev.y + (interpCur.y - interpPrev.y) * alpha;
+      const renderZ = interpPrev.z + (interpCur.z - interpPrev.z) * alpha;
+      if (result && !player.isInAir) {
+        fitGroundSkis(getSnowmanUserData(snowman), displayed.set(renderX, renderY, renderZ),
+          snowman.rotation.y, Snow.getTerrainHeight);
+      }
+
       // Per-render-frame observers + telemetry — once per frame on the REAL delta.
       // `result` is null only before the very first physics step has ever run; on a
       // no-step (>60 Hz) frame it is the retained last result, so the FPS/clamped signal
@@ -875,9 +888,6 @@ export function createMainLoop(deps: MainLoopDeps) {
       // the authoritative physics position so the camera manager's own smoothing and the
       // next frame stay clean. (Up to ~1 fixed step of visual latency; acceptable for this
       // game — see §7 of the plan.)
-      const renderX = interpPrev.x + (interpCur.x - interpPrev.x) * alpha;
-      const renderY = interpPrev.y + (interpCur.y - interpPrev.y) * alpha;
-      const renderZ = interpPrev.z + (interpCur.z - interpPrev.z) * alpha;
       snowman.position.set(renderX, renderY, renderZ);
 
       // Dynamic ski trails / snow accumulation (#17): carve fading grooves behind the

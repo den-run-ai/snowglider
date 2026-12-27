@@ -9,8 +9,8 @@ import { Snow } from '../snow.js';
 import { Flex } from '../snowman-flex.js';
 import { Expression } from '../snowman-expression.js';
 import { resetAirPose } from '../snowman/air-pose.js';
-import { fitSkiFrame, BASE_CLEARANCE } from '../snowman/ski-contact.js';
-import { SKI_ROOT_Y } from '../snowman/ski.js';
+import { fitGroundSkis } from '../snowman/ski-contact.js';
+import { skiRootHeight } from '../snowman/ski.js';
 import { getSnowmanUserData } from '../snowman/user-data.js';
 import { FINISH_Z } from '../snowman/collision.js';
 import { descentLaneX, getActiveDescent } from '../descent.js';
@@ -179,7 +179,7 @@ export function createFinishArrival(deps: FinishArrivalDeps): FinishArrival {
       ski.rotation.y = entry.wedge[i as 0 | 1] * (1 - blend);
       ski.rotation.z = THREE.MathUtils.lerp(entry.edge[i as 0 | 1], pose.edge, blend);
       ski.position.x = THREE.MathUtils.lerp(entry.skiX[i as 0 | 1], bases[i]!, blend);
-      if (ski.position.y !== undefined) ski.position.y = SKI_ROOT_Y + 0.15 * Math.abs(Math.sin(ski.rotation.z));
+      if (ski.position.y !== undefined) ski.position.y = skiRootHeight(ski.rotation.z);
     }
     const { bodyPose, skiFrame, flipPivot } = data;
     if (flipPivot) {
@@ -187,8 +187,8 @@ export function createFinishArrival(deps: FinishArrivalDeps): FinishArrival {
       flipPivot.rotation.z = entry.flipZ * (1 - blend);
     }
     if (!bodyPose || !skiFrame || !flipPivot) return;
-    fitSkiFrame(skiFrame, snowman.position, snowman.rotation.y, flipPivot.position.y, getTerrainHeight);
-    bodyPose.position.y = skiFrame.position.y + BASE_CLEARANCE;
+    data.groundTuck = 0;
+    fitGroundSkis(data, snowman.position, snowman.rotation.y, getTerrainHeight);
     bodyPose.scale.y = THREE.MathUtils.lerp(entry.bodyScale, pose.crouch, blend);
     bodyPose.rotation.set(
       THREE.MathUtils.lerp(entry.bodyX, skiFrame.rotation.x * 0.6, blend),

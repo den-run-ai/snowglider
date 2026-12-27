@@ -29,6 +29,11 @@ export interface SnowmanUserData {
   bodyPose?: THREE.Object3D;
   skiFrame?: THREE.Object3D;
   technique?: SkiTechnique;
+  /** Cosmetic stance, binding travel along the snow normal and world support height. */
+  groundTuck?: number;
+  tuckGrace?: number;
+  bindingLift?: number;
+  supportY?: number;
   targetRotationY?: number;
   currentRotX?: number;
   currentRotZ?: number;
@@ -112,6 +117,10 @@ const fieldValidators = {
   bodyPose: (value: unknown) => value instanceof THREE.Object3D,
   skiFrame: (value: unknown) => value instanceof THREE.Object3D,
   technique: isTechnique,
+  groundTuck: isNumber,
+  tuckGrace: isNumber,
+  bindingLift: isNumber,
+  supportY: isNumber,
   targetRotationY: isNumber,
   currentRotX: isNumber,
   currentRotZ: isNumber,

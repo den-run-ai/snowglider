@@ -1,6 +1,8 @@
 // Fit the visual ski frame at the soles. This doesn't move the physics root.
 import * as THREE from 'three';
 import { crossedKickerLip } from '../mountains/terrain.js';
+import { skiRootHeight, SKI_Z_WAIST } from './ski.js';
+import type { SnowmanUserData } from './user-data.js';
 import type { PlayerPos, TerrainHeightFn } from './index.js';
 
 // Four corners of the running surface, in the skier's yaw frame. The bindings
@@ -16,9 +18,10 @@ export const BASE_CLEARANCE = 0.07; // root height .10 + waist camber .04 - base
 
 /** Rotate local +Z along the fall of the snow, then roll around that tangent.
  * The yaw stays on the parent. In particular, a positive local pitch lowers the
- * front of the skis even at the spawn yaw of PI. No physics position is changed. */
+ * front of the skis even at the spawn yaw of PI. Returns true on a supported lip,
+ * where the shovels may overhang the drop and the tails carry both skis. */
 export function fitSkiFrame(frame: THREE.Object3D, pos: PlayerPos, yaw: number,
-  pivotY: number, height: TerrainHeightFn): void {
+  pivotY: number, height: TerrainHeightFn): boolean {
   const sin = Math.sin(yaw), cos = Math.cos(yaw);
   const dx = cos * HALF_WIDTH, dz = -sin * HALF_WIDTH;
   const frontX = pos.x + FRONT * sin, frontZ = pos.z + FRONT * cos;
@@ -67,4 +70,45 @@ export function fitSkiFrame(frame: THREE.Object3D, pos: PlayerPos, yaw: number,
   // gap on a slope by 1 / normal.y. Keep the bases in contact at steep angles.
   frame.position.y = -pivotY + THREE.MathUtils.clamp(center - pos.y, -0.5, maxLift)
     - BASE_CLEARANCE * Math.sqrt(1 + forward * forward + across * across);
+  return !!lip;
+}
+
+const point = new THREE.Vector3();
+const MAX_BINDING_TRAVEL = 0.16;
+
+// Sample the base under the actual waist, after stance draw and wedge. Lift
+// along the fitted normal, retaining the separate roll about the loaded edge.
+// Always start at the rest height, even on a render without a physics tick.
+function seatBinding(ski: SnowmanUserData['leftSki'], frame: THREE.Object3D,
+  pos: PlayerPos, pivotY: number, sin: number, cos: number, normalY: number,
+  height: TerrainHeightFn, onLip: boolean): number {
+  if (!(ski instanceof THREE.Object3D)) return 0;
+  ski.position.y = skiRootHeight(ski.rotation.z);
+  if (onLip) return 0;
+  point.set(ski.position.x + SKI_Z_WAIST * Math.sin(ski.rotation.y), BASE_CLEARANCE,
+    ski.position.z + SKI_Z_WAIST * Math.cos(ski.rotation.y)).applyQuaternion(frame.quaternion);
+  const snow = height(pos.x + cos * point.x + sin * point.z, pos.z - sin * point.x + cos * point.z);
+  const gap = snow - (pos.y + pivotY + frame.position.y + point.y);
+  const lift = THREE.MathUtils.clamp(gap * normalY, -MAX_BINDING_TRAVEL, MAX_BINDING_TRAVEL);
+  ski.position.y += lift;
+  return lift;
+}
+
+/** Fit each boot separately. Only their mean drives the suspension, so a
+ * one-sided bump can lift one foot without throwing the whole rider up. */
+export function fitGroundSkis(data: SnowmanUserData, pos: PlayerPos, yaw: number, height: TerrainHeightFn): void {
+  const { skiFrame, flipPivot, bodyPose } = data;
+  if (!skiFrame || !flipPivot || !bodyPose) return;
+  const pivotY = flipPivot.position.y;
+  const onLip = fitSkiFrame(skiFrame, pos, yaw, pivotY, height);
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  const normalY = Math.cos(skiFrame.rotation.x) * Math.cos(skiFrame.rotation.z);
+  const left = seatBinding(data.leftSki, skiFrame, pos, pivotY, sin, cos, normalY, height, onLip);
+  const right = seatBinding(data.rightSki, skiFrame, pos, pivotY, sin, cos, normalY, height, onLip);
+  data.bindingLift = (left + right) / 2;
+  bodyPose.position.y = skiFrame.position.y + BASE_CLEARANCE + data.bindingLift * normalY;
+  // Follow a neutral hip centre in world space, including the effect of
+  // changing pitch. Never feed the animated tuck or landing back into it.
+  point.set(0, 2.66 + data.bindingLift, 0.59).applyQuaternion(skiFrame.quaternion);
+  data.supportY = pos.y + pivotY + skiFrame.position.y + point.y;
 }

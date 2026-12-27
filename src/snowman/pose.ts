@@ -1,10 +1,10 @@
 // Snowman visual pose updates: ski wedge, heading, terrain tilt, jump tilt, and turn lean.
 import * as THREE from 'three';
 import { crossedKickerLip } from '../mountains/terrain.js';
-import { fitSkiFrame, BASE_CLEARANCE } from './ski-contact.js';
+import { fitGroundSkis, fitSkiFrame, BASE_CLEARANCE } from './ski-contact.js';
 import { flipPitch, poseAirSkis, resetAirPose } from './air-pose.js';
 import { landingTime, KICKER_MIN_FORWARD, KICKER_MIN_RISE } from './flight.js';
-import { SKI_ROOT_Y } from './ski.js';
+import { SKI_ROOT_Y, skiRootHeight } from './ski.js';
 import { getSnowmanUserData } from './user-data.js';
 
 import type { PlanarVelocity, PlayerPos, SkiTechnique, TerrainHeightFn } from './index.js';
@@ -20,6 +20,7 @@ interface SnowmanPoseState {
   gravity?: number;
   lipLaunch?: boolean;
   technique: SkiTechnique;
+  accelerating?: boolean;
   turnLoad: number;
   getTerrainHeight: TerrainHeightFn;
 }
@@ -28,13 +29,13 @@ interface SnowmanPoseState {
 export function resetGroundPose(snowman: THREE.Object3D, height: TerrainHeightFn): void {
   const data = getSnowmanUserData(snowman);
   resetAirPose(data);
+  data.groundTuck = data.tuckGrace = 0;
   const { bodyPose, skiFrame, flipPivot, leftSki, rightSki } = data;
   if (leftSki?.position.y !== undefined) leftSki.position.y = SKI_ROOT_Y;
   if (rightSki?.position.y !== undefined) rightSki.position.y = SKI_ROOT_Y;
   if (!bodyPose || !skiFrame || !flipPivot) return;
-  fitSkiFrame(skiFrame, snowman.position, snowman.rotation.y, flipPivot.position.y, height);
+  fitGroundSkis(data, snowman.position, snowman.rotation.y, height);
   bodyPose.scale.y = 1;
-  bodyPose.position.y = skiFrame.position.y + BASE_CLEARANCE;
   bodyPose.rotation.set(0, 0, 0);
 }
 
@@ -67,6 +68,17 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
   // of this touches the physics.
   const turning = technique === 'carve' || technique === 'parallel';
   const grip = turning ? (userData.carveCharge ?? 0) : 0;
+  // Steering takes precedence over 'tuck' in the HUD. Keep the posture
+  // through a course correction or a short lift of the accelerator. Braking
+  // and flight cancel the hold immediately. A loaded carve opens the stance.
+  const active = !isInAir && technique !== 'snowplow';
+  const wantsTuck = active && (state.accelerating ?? technique === 'tuck');
+  const grace = userData.tuckGrace ?? 0;
+  userData.tuckGrace = !active ? 0 : wantsTuck ? 0.09 : Math.max(0, grace - delta);
+  const target = wantsTuck ? 1 - 0.65 * grip : 0;
+  const elapsed = active && !wantsTuck ? Math.max(0, delta - grace) : delta;
+  const previous = userData.groundTuck ?? 0;
+  const tuck = userData.groundTuck = previous + (target - previous) * -Math.expm1(-(active ? 10 : 18) * elapsed);
   if (userData.leftSki && userData.rightSki) {
     const ls = userData.leftSki, rs = userData.rightSki;
     const lerp = 1 - Math.exp(-(isInAir ? 26 : 12) * delta);
@@ -86,15 +98,15 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     // Roll progressively as the trajectory bends. The turning load passes
     // through zero on a reversal, even with a button held throughout.
     const edge = turning ? turnLoad * (0.27 + 0.25 * grip) : 0;
-    const draw = turning ? 0.08 + 0.30 * grip : technique === 'tuck' ? 0.22 : 0;
+    const tuckDraw = wantsTuck || userData.tuckGrace > 0 ? 0.22 : 0;
+    const draw = Math.max(turning ? 0.08 + 0.30 * grip : 0, tuckDraw);
     const lbx = (userData.leftSkiBaseX ?? -1) + draw;
     const rbx = (userData.rightSkiBaseX ?? 1) - draw;
     ls.rotation.z += (edge - ls.rotation.z) * lerp;
     rs.rotation.z += (edge - rs.rotation.z) * lerp;
-    // Pivot about the loaded edge near the waist. Rolling around the
-    // centerline alone would drive the lower edge through the snow.
-    if (ls.position.y !== undefined) ls.position.y = SKI_ROOT_Y + 0.15 * Math.abs(Math.sin(ls.rotation.z));
-    if (rs.position.y !== undefined) rs.position.y = SKI_ROOT_Y + 0.15 * Math.abs(Math.sin(rs.rotation.z));
+    // Clear any previous binding travel before the aerial pose takes over.
+    if (ls.position.y !== undefined) ls.position.y = skiRootHeight(ls.rotation.z);
+    if (rs.position.y !== undefined) rs.position.y = skiRootHeight(rs.rotation.z);
     ls.position.x += (lbx - ls.position.x) * lerp;
     rs.position.x += (rbx - rs.position.x) * lerp;
     if (isInAir && state.airTime !== undefined) poseAirSkis(userData, delta, state.airTime, remaining);
@@ -161,8 +173,7 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
     const plowCharge = userData.plowCharge || 0;
     let crouchTarget = 1.0;
     if (!isInAir) {
-      if (technique === 'tuck') crouchTarget = 0.86;                            // deep aero crouch
-      else if (technique === 'snowplow') crouchTarget = 1.0 - 0.10 * plowCharge; // squat into the wedge
+      crouchTarget -= technique === 'snowplow' ? 0.10 * plowCharge : 0.14 * tuck;
       // Load on the approach to an actual launchable crest. A tap elsewhere
       // still takes off immediately, and a slow roll-over stays planted.
       if (state.lipLaunch && -velocity.z > KICKER_MIN_FORWARD && skiFrame) {
@@ -203,18 +214,18 @@ export function applySnowmanPose(snowman: THREE.Object3D, state: SnowmanPoseStat
         skiFrame.rotation.x = pitch;
         skiFrame.rotation.z = roll;
       }
+      userData.bindingLift = 0;
+      body.position.y = skiFrame.position.y + BASE_CLEARANCE;
     } else {
-      fitSkiFrame(skiFrame, pos, snowman.rotation.y, pivotY, getTerrainHeight);
+      fitGroundSkis(userData, pos, snowman.rotation.y, getTerrainHeight);
     }
-    body.position.y = skiFrame.position.y + BASE_CLEARANCE;
     body.rotation.y = -0.17 * (userData.airLead ?? 0) * (userData.airTuck ?? 0);
   }
 
   // Inclination responds to the acceleration across the skis. A diagonal
   // traverse has zero lateral load regardless of its velocity along world X.
-  const isTuck = technique === 'tuck';
-  const tuckLean = isTuck ? 0.28 : 0;
-  const maxPitchAngle = isTuck ? 0.5 : 0.42;
+  const tuckLean = 0.28 * tuck;
+  const maxPitchAngle = 0.42 + 0.08 * tuck;
   const maxRollAngle = 0.42;
   const slopeTilt = (skiFrame?.rotation.x ?? 0) * 0.6;
   const targetRotX = isInAir ? THREE.MathUtils.lerp(jumpTilt, slopeTilt, landing) : slopeTilt + tuckLean;
