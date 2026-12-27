@@ -22,8 +22,42 @@ export interface TerrainVec2 {
   z: number;
 }
 
-// Mesh-vertex snapshot populated by createTerrain; never authoritative for queries.
-export const heightMap: Record<string, number> = {};
+// Keep one compact snapshot of the exact mesh samples (before Float32 rounding).
+// Only a diagnostic reader needs the 30,351 string keys. Don't retain a scene or
+// re-sample a potentially different surface when that first read finally happens.
+const diagnosticEntries: Record<string, number> = {};
+let pendingHeights: Float64Array | null = null;
+
+/** Hand off the canonical PlaneGeometry samples in row-major order. */
+export function recordMeshHeights(samples: Float64Array): void {
+  pendingHeights = samples;
+}
+
+function materializeHeightMap(): void {
+  if (!pendingHeights) return;
+  const samples = pendingHeights;
+  pendingHeights = null;
+  for (let row = 0; row < GRID_NZ; row++) {
+    const z = GRID_Z0 + row * GRID_STEP;
+    for (let col = 0; col < GRID_NX; col++) {
+      const x = GRID_X0 + col * GRID_STEP;
+      diagnosticEntries[`${x * 10},${z * 10}`] = samples[row * GRID_NX + col]!;
+    }
+  }
+}
+
+// Preserve the mutable singleton used by Snow, Mountains and direct imports.
+// A write/delete before the first read must win over the original snapshot too.
+// No sampler or reset goes through the proxy.
+export const heightMap = new Proxy(diagnosticEntries, {
+  get(target, key, receiver): unknown { materializeHeightMap(); return Reflect.get(target, key, receiver); },
+  has(target, key) { materializeHeightMap(); return Reflect.has(target, key); },
+  ownKeys(target) { materializeHeightMap(); return Reflect.ownKeys(target); },
+  getOwnPropertyDescriptor(target, key) { materializeHeightMap(); return Reflect.getOwnPropertyDescriptor(target, key); },
+  defineProperty(target, key, desc) { materializeHeightMap(); return Reflect.defineProperty(target, key, desc); },
+  deleteProperty(target, key) { materializeHeightMap(); return Reflect.deleteProperty(target, key); },
+  preventExtensions(target) { materializeHeightMap(); return Reflect.preventExtensions(target); },
+});
 
 // --- Difficulty corridor (D3.2b: "the line is the difficulty") --------------------
 //
@@ -171,7 +205,8 @@ export function setTerrainCorridor(corridor: TerrainCorridor | null): void {
 
 /** Empty the shared heightMap cache in place (it is an imported singleton, not reassigned). */
 export function resetHeightMap(): void {
-  for (const key in heightMap) delete heightMap[key];
+  pendingHeights = null;
+  for (const key in diagnosticEntries) delete diagnosticEntries[key];
   resetGridCorners(); // the render-grid corner cache keys off the same surface recipe
 }
 

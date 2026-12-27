@@ -95,6 +95,41 @@ async function main() {
   for (let i = 0; i < 10000; i++) terrain.getTerrainHeight((i % 101) / 7, -15 - i / 100);
   assert.equal(Object.keys(terrain.heightMap).length, before);
   console.log('PASS: moving runtime queries never grow the diagnostic height map');
+
+  // The debug singleton must keep the exact pre-rounding samples without
+  // formatting thousands of keys on a normal build or a discarded scene.
+  const { GRID_NX, GRID_NZ, heightMap, recordMeshHeights, resetHeightMap } = terrain;
+  const samples = new Float64Array(GRID_NX * GRID_NZ).fill(Math.PI);
+  samples[0] = 1;
+  samples[samples.length - 1] = 2;
+  let reads = 0;
+  const tracked = new Proxy(samples, {
+    get(target, key) { reads++; return Reflect.get(target, key); },
+  });
+  resetHeightMap();
+  recordMeshHeights(tracked);
+  terrain.getTerrainHeight(0, -40);
+  resetHeightMap();
+  assert.equal(reads, 0, 'unobserved snapshot was materialized during build or reset');
+  assert.deepEqual(Object.keys(heightMap), []);
+  recordMeshHeights(tracked);
+  assert.equal(heightMap['0,-400'], Math.PI);
+  assert.equal(reads, samples.length);
+  assert.equal(Object.keys(heightMap).length, samples.length);
+  assert.equal(heightMap['-1500,-2000'], 1);
+  assert.equal(heightMap['1500,2000'], 2);
+  assert.equal(reads, samples.length, 'snapshot rebuilt for a second reader');
+  assert.notEqual(terrain.getTerrainHeight(0, -40), Math.PI);
+  resetHeightMap();
+  recordMeshHeights(samples);
+  heightMap['0,-400'] = 123;
+  assert.equal(heightMap['0,-400'], 123);
+  recordMeshHeights(samples);
+  delete heightMap['0,-400'];
+  assert(!('0,-400' in heightMap));
+  terrain.setTerrainCorridor(null);
+  assert.equal(terrain.heightMap, heightMap);
+  assert.deepEqual(Object.keys(heightMap), []);
   runContext.setRunSeed(null);
   dom.window.close();
 }
