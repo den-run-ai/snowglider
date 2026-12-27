@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { forestCasterVolume } from './forest-shadow.js';
 
 // All forest chunks in a pass normally have identical world transforms.
 // Share one set of planes across them without retaining any cameras/meshes.
@@ -78,18 +79,22 @@ export function trimTreeDraw(mesh: THREE.InstancedMesh, padding: number): void {
     bounds.push(box.expandByScalar(padding));
   }
   let count = 0;
-  function trim(camera: THREE.Camera): void {
+  function trim(camera: THREE.Camera, receivers: THREE.Frustum | null = null): void {
     // A caller can isolate a prefix of the chunk after construction.
     // Respect that prefix in both passes, even when culling is disabled.
     count = mesh.count;
     if (!mesh.frustumCulled || count > bounds.length) return;
     const planes = localFrustum(mesh, camera);
     let end = count;
-    while (end > 0 && !planes.intersectsBox(bounds[end - 1]!)) end--;
+    while (end > 0) {
+      const box = bounds[end - 1]!;
+      if (planes.intersectsBox(box) && (!receivers || receivers.intersectsBox(box))) break;
+      end--;
+    }
     mesh.count = end;
   }
   function restore(): void { mesh.count = count; }
   mesh.onBeforeRender = (_renderer, _scene, camera) => trim(camera);
-  mesh.onBeforeShadow = (_renderer, _scene, _camera, sun) => trim(sun);
+  mesh.onBeforeShadow = (renderer, _scene, camera, sun) => trim(sun, forestCasterVolume(mesh, renderer, camera, sun));
   mesh.onAfterRender = mesh.onAfterShadow = restore;
 }

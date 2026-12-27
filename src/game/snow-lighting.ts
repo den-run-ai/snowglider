@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { trackForestReceivers } from '../mountains/forest-shadow.js';
 
 /** Static snow light rig. Keep diffuse highlights below the linear framebuffer's
  * ceiling so slope normals and powder relief survive instead of clipping white.
@@ -15,5 +16,6 @@ export function createSnowLighting(scene: THREE.Scene): THREE.DirectionalLight {
   sun.position.set(50, 100, 50);
   sun.castShadow = true;
   scene.add(sun);
+  trackForestReceivers(scene, sun);
   return sun;
 }
