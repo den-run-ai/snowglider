@@ -32,6 +32,8 @@ import { Diag } from './diagnostics.js';
 import { flushRunTelemetry, logPageStep, markRunStep, requestReplay } from './run-telemetry.js';
 import { noop } from './noop.js';
 import { CourseModule } from './course.js';
+import { getActiveDescent } from './descent.js';
+import { LONG_RUN_START_NOTE, LONG_RUN_START_NOTE_COMPACT, longRunNoteWanted } from './ui/long-run-offer.js';
 import { EffectsModule } from './effects.js';
 import { Sky } from './sky.js';
 import { Physics } from './player-state.js';
@@ -252,6 +254,11 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
     getDifficulty: () => state.difficulty,
     getRunZ: () => pos.z,
     onPlayDaily: (url, tier) => {
+      replaceScene(tier, url, requestReplay(state));
+    },
+    // "Ski on to the lake" after a finish, and "Back to the classic run" after a
+    // long run: the same in-place scene swap as the Daily card's.
+    onSwitchCourse: (url, tier) => {
       replaceScene(tier, url, requestReplay(state));
     },
     // Keep the finish-screen tier picker directly above RESTART and reflecting the tier
@@ -547,6 +554,11 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
     // resetSnowman already initialized weather before loading. Keep the last
     // flyover pose through this handoff, including a mid-flight skip.
     startLoop(true);
+    // A long run says once, on the split line above the rider, what it is. The
+    // scene's first run only: a restart on the same course does not repeat it.
+    if (getActiveDescent() !== null && longRunNoteWanted()) {
+      CourseModule.flashNote(LONG_RUN_START_NOTE, LONG_RUN_START_NOTE_COMPACT);
+    }
   }
 
   // Function to initialize the game with audio - called from the start button.

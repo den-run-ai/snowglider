@@ -190,15 +190,16 @@ export interface ResultSyncState {
   anonymous: boolean;
   /** True for a ?seed= practice WORLD (#403): nothing is saved at all. */
   practiceWorld?: boolean;
-  /** True for a long-descent preview (?descent=long): a different, unranked course. */
+  /** True for a long run to the lake (?descent=long): a different, unranked course. */
   descentPreview?: boolean;
   /** True when the run was flagged timing-compromised (#403 review): heavy
    *  stalls gave it slow motion, so nothing was recorded at all. */
   timingCompromised?: boolean;
 }
 
-/** Long-descent preview copy: the course is not the ranked one, so nothing is kept. */
-export const RESULT_DESCENT_PREVIEW_COPY = 'Long descent preview. This run is unranked and nothing was saved.';
+/** Long-run copy: the course is not the ranked one, so nothing is kept, and the
+ *  player's classic records are left exactly as they were. */
+export const RESULT_DESCENT_PREVIEW_COPY = 'Long run to the lake. Not ranked: your classic times and boards are unchanged.';
 /** Practice-tier copy (unranked): best times stay local, no global board. */
 export const RESULT_UNRANKED_COPY = 'Practice run. Best times stay on this device.';
 /**

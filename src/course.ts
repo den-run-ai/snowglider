@@ -303,15 +303,39 @@ export const CourseModule = (function () {
     hud = { root, fill, distance, ghostDelta, flash };
   }
 
+  // Where the flash line sits: centred under the progress bar (the values it is
+  // built with). A note on a narrow screen moves it, so every flash puts it back.
+  const FLASH_PLACE = { top: '64px', left: '50%', transform: 'translateX(-50%)', padding: '8px 18px', fontSize: '18px', whiteSpace: '' };
+  // A phone held upright has the folded Controls panel on the left and the timer
+  // on the right of that line. One small line under the Controls panel is clear
+  // of both, and of the Tuck button below.
+  const NOTE_PLACE_NARROW = { top: '104px', left: '10px', transform: 'none', padding: '6px 12px', fontSize: '13px', whiteSpace: 'nowrap' };
+  const NOTE_NARROW_WIDTH = 600;
+
   let flashTimer: ReturnType<typeof setTimeout> | null = null;
-  function showFlash(html: string, color?: string) {
+  function showFlash(html: string, color?: string, holdMs = 1600) {
     if (!hud.flash) return;
     const flashEl = hud.flash;
+    Object.assign(flashEl.style, FLASH_PLACE);
     flashEl.innerHTML = html;
     flashEl.style.color = color || '#fff';
     flashEl.style.opacity = '1';
     if (flashTimer) clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => { flashEl.style.opacity = '0'; }, 1600);
+    flashTimer = setTimeout(() => { flashEl.style.opacity = '0'; }, holdMs);
+  }
+
+  /**
+   * A short plain-text note on the flash line the splits use, so it never
+   * covers the rider. `compact` is the wording for a narrow screen, where the
+   * note is one small line under the folded panels. A split or a landing that
+   * comes first replaces the note.
+   */
+  function flashNote(text: string, compact = text, holdMs = 3200) {
+    if (!hud.flash) return;
+    showFlash('', '#dff3ff', holdMs);
+    const narrow = window.innerWidth < NOTE_NARROW_WIDTH;
+    if (narrow) Object.assign(hud.flash.style, NOTE_PLACE_NARROW);
+    hud.flash.textContent = narrow ? compact : text;
   }
 
   // Public, purpose-built toast for a graded manual-jump landing (meaningful jumps
@@ -881,9 +905,10 @@ export const CourseModule = (function () {
     }
     if (getRunStamp().practice) {
       return buildResultPanel(totalTime, previousBest, false, false,
-        { key: 'finish', icon: '\u{1F9EA}', label: layoutPlan
-          ? 'Preview run \u2014 long descent, unranked'
-          : 'Practice run \u2014 custom mountain' }, false);
+        layoutPlan
+          // The status line above the panel says that a long run is not ranked.
+          ? { key: 'finish', icon: '\u{1F3BF}', label: 'Lake finish!' }
+          : { key: 'finish', icon: '\u{1F9EA}', label: 'Practice run \u2014 custom mountain' }, false);
     }
     if (!recordEligible) {
       return buildResultPanel(totalTime, previousBest, false, false,
@@ -1106,6 +1131,7 @@ export const CourseModule = (function () {
     flashAir,
     flashClear,
     flashDodge,
+    flashNote,
     addAirScore,
     getAirScore,
     hideHud,

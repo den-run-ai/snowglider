@@ -37,6 +37,8 @@ import { showCrashPreview } from './crash-preview.js';
 import { showArrivalPreview, type ArrivalEffect } from './arrival-preview.js';
 import type { CrashClip } from './crash-clip.js';
 import { buildDailyResultSummary, formatFriendComparison, regularMountainUrl } from './daily-mountain.js';
+import { courseSwitchFor, createCourseSwitch } from './long-run-offer.js';
+import { isTestModeSearch } from '../test-mode.js';
 
 export function isValidScoreTime(time: number): boolean {
   if (window.ScoresModule && typeof window.ScoresModule.isValidScoreTime === 'function') {
@@ -149,6 +151,9 @@ export interface ResultOverlayDeps {
   /** A collision can fire before the next course/HUD update. */
   getRunZ?: () => number;
   onPlayDaily?: (url: string, tier: Difficulty) => void;
+  /** Swap the scene for the long run to the lake, or back to the classic run
+   *  (src/ui/long-run-offer.ts). Omitted => the link loads its address instead. */
+  onSwitchCourse?: (url: string, tier: Difficulty) => void;
   // Optional finish-screen difficulty picker. The result screen owns its controls
   // so both level selectors choose the same next run before the terrain rebuild.
   finishDifficultyPicker?: HTMLElement;
@@ -192,6 +197,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
   let saveControls: ResultSaveControls | null = null;
   let leaderboardPanel: LeaderboardPanel | null = null;
   let dailyReturn: ReturnType<typeof createDailyReturn> | null = null;
+  let courseSwitch: ReturnType<typeof createCourseSwitch> | null = null;
   let runNotice: HTMLElement | null = null;
   const finishPicker = finishDifficultyPicker ? buildDifficultyPicker(finishDifficultyPicker, {
     initial: getDifficulty ? getDifficulty() : readStoredDifficulty(),
@@ -202,10 +208,17 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     },
   }) : null;
 
+  function removeCourseSwitch(): void {
+    courseSwitch?.dispose();
+    courseSwitch = null;
+    actions.classList.remove('has-course-switch');
+  }
+
   function selectReplayDifficulty(tier: Difficulty): void {
     deps.onReplayDifficultyChange?.(tier);
     finishPicker?.setSelected(tier);
     dailyReturn?.setTier(tier);
+    courseSwitch?.setTier(tier);
     setPickerTier?.(tier);
   }
 
@@ -234,6 +247,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     saveControls = null;
     leaderboardPanel?.dispose();
     leaderboardPanel = null;
+    removeCourseSwitch();
     let initialSave: Promise<ScoreSaveResult> | void = undefined;
     state.gameActive = false;
     deps.onEndRun?.();
@@ -484,6 +498,23 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       : state.bestTime === Infinity || getRunStamp().practice);
     dailyReturn = createDailyReturn(tier, dailyResult, deps.onPlayDaily);
     (saveControls?.element ?? bestTimeDisplay).after(dailyReturn.element);
+    // The long run to the lake is a reward for finishing: a finished regular run
+    // is offered it, above the level picker. Any long run shows the way back to
+    // the classic run; after a crash that sits with the other run options.
+    const switchKind = courseSwitchFor({
+      finished, validFinish: hasValidFinishTime, daily: daily !== null,
+      practice: getRunStamp().practice, long: getActiveDescent() !== null,
+      testMode: isTestModeSearch(window.location.search),
+    });
+    if (switchKind) {
+      courseSwitch = createCourseSwitch(switchKind, tier, deps.onSwitchCourse);
+      if (crash) extra.appendChild(courseSwitch.element);
+      else {
+        actions.prepend(courseSwitch.element);
+        // The landscape action row wraps only when it carries the link.
+        actions.classList.add('has-course-switch');
+      }
+    }
     // After the daily card: it is what records today's finish in the streak.
     runNotice?.remove();
     // A stalled clock disqualifies the run from device rewards as well as records.
@@ -647,6 +678,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         leaderboardPanel?.dispose();
         dailyReturn?.dispose();
         dailyReturn = null;
+        removeCourseSwitch();
         runNotice?.remove();
         runNotice = null;
         // The board belongs to the page. A tier change removes this entire

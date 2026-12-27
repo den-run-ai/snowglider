@@ -361,7 +361,7 @@ export function createLongDescent(options: { level?: DescentLevel; creek?: Creek
   const cabins = cabinsForStreet(course.street);
   return {
     id: 'long',
-    label: 'Long descent preview',
+    label: 'Long run',
     startZ: CANONICAL_START_Z,
     finishZ: FINISH_Z,
     courseLength: CANONICAL_START_Z - FINISH_Z,
