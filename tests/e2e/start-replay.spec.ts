@@ -248,9 +248,23 @@ test.describe('start and replay audio gestures', () => {
   test('a Start before scripts arrive completes once when they become ready', async ({ page, hasTouch }) => {
     await collectRunEvents(page);
     const release = await deferGameScripts(page);
+    let bootReady = () => {};
+    const boot = new Promise<void>(resolve => { bootReady = resolve; });
+    await page.route('**/src/boot/local-auth.js*', async route => {
+      await boot;
+      await route.continue();
+    });
     try {
-      await page.goto('/index.html?intro=off', { waitUntil: 'domcontentloaded' });
-      await activate(page.locator('#startGameButton'), hasTouch);
+      // The parser can paint the menu while an ordered boot script is in flight.
+      await page.goto('/index.html?intro=off', { waitUntil: 'commit' });
+      const start = page.locator('#startGameButton');
+      await expect(start).toBeVisible();
+      await expect(start).toBeDisabled();
+      await expect(start).toHaveAttribute('aria-busy', 'true');
+      bootReady();
+      await page.waitForLoadState('domcontentloaded');
+      await expect(start).toBeEnabled();
+      await activate(start, hasTouch);
       await expect(page.locator('#startGameButton')).toBeDisabled();
       await expect(page.locator('#startGameButton')).toHaveAttribute('aria-busy', 'true');
       expect(await runEvents(page), 'loading intent is not a playable start').toEqual([]);
@@ -263,6 +277,7 @@ test.describe('start and replay audio gestures', () => {
       expect((await runEvents(page)).filter(e => e.name === 'game_start')).toHaveLength(1);
       await expect(page.locator('#fatalErrorOverlay')).toHaveCount(0);
     } finally {
+      bootReady();
       release();
     }
   });

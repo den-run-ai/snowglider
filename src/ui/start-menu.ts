@@ -431,6 +431,9 @@ import { buildOutfitPicker } from './outfit-picker.js';
         if (card && !card.querySelector('.start-extras > details[open]')) card.scrollTop = 0;
       }, listenerOptions);
     });
+    // The menu can paint before the deferred boot scripts execute. Make
+    // Start actionable in this same binding task, before assigning focus.
+    setStartButtonWaiting(startGamePending || (preparingNewTier && getStartupStatus().stage !== 'ready'));
     const account = document.getElementById('authContainer');
     if (startContainer && !isOverlayCovered(startContainer)) openOverlayFocus(startContainer, {
       initialFocus: document.getElementById('startGameButton'),
