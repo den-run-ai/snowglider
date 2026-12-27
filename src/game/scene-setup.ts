@@ -33,7 +33,7 @@ import { scenerySeedFor } from '../scenery/scenery-budget.js';
 import { getRunStamp } from '../run-context.js';
 import { wornOutfit } from '../wardrobe-store.js';
 import { configureDailySession, getSessionDescent } from '../daily-session.js';
-import { createLongDescent, getActiveDescent, setActiveDescent, type CreekStyle } from '../descent.js';
+import { createLongDescent, getActiveDescent, setActiveDescent } from '../descent.js';
 
 // The shipped Blue avalanche numbers, re-exported from the difficulty spine so there is
 // ONE source of truth (difficulty.ts BLUE_AVALANCHE). The winnability harness reads these
@@ -256,13 +256,12 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty(),
   const runConfig = getDifficultyConfig(builtDifficulty);
   const courseLine = runConfig.line.curviness > 0 ? courseLineFor(runConfig) : null;
   setActiveCourseLine(courseLine);
-  // Long-descent preview (`?descent=long`, src/descent.ts): select the plan BEFORE
-  // the terrain is built, so the mesh, the gameplay sampler, the obstacles and the
-  // gates all read it. Levels without a jump get a creek that never runs uphill;
-  // the winding levels get a channel to hop. Off by default: null keeps every
-  // reader on the canonical course.
-  const creek: CreekStyle = !runConfig.ski.manualJump ? 'swale' : courseLine ? 'gully' : 'dip';
-  setActiveDescent(getSessionDescent() === 'long' ? createLongDescent({ creek }) : null);
+  // Long run (`?descent=long`, src/descent.ts): select the plan BEFORE the terrain
+  // is built, so the mesh, the gameplay sampler, the obstacles and the gates all
+  // read it. The plan is built for this level: its creek, the swing of its line,
+  // its boulders and the width of its village street tighten from Bunny to Expert.
+  // Off by default: null keeps every reader on the canonical course.
+  setActiveDescent(getSessionDescent() === 'long' ? createLongDescent({ level: builtDifficulty }) : null);
   Snow.setTerrainCorridor(
     courseLine && runConfig.terrain ? { line: courseLine, params: runConfig.terrain } : null
   );

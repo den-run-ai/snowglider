@@ -83,6 +83,34 @@ export interface DescentRock {
 /** How the creek crosses the meadows. Levels without a jump get the swale. */
 export type CreekStyle = 'swale' | 'dip' | 'gully';
 
+/** The four levels, as src/difficulty.ts names them. Repeated so the plan needs no import. */
+export type DescentLevel = 'bunny' | 'blue' | 'black' | 'expert';
+
+/**
+ * How demanding the added ground is on one level. The forest keeps its trees
+ * within a metre or two of the line; below it the mountain is open, so the
+ * lower course places its own hazards beside the line, scaled by level. No
+ * new rule or control is involved: boulders, the creek and the cabins are the
+ * hazards the preview always had.
+ */
+export interface LowerCourse {
+  creek: CreekStyle;
+  /** Sideways reach of the meadow line's two swings, metres. */
+  meander: number;
+  /** Boulder gardens: bands of boulders across the meadows, each with gaps to thread. */
+  gardens: number;
+  /** Boulders on each side of the line in one garden. */
+  gardenRocks: number;
+  /** Centre-to-centre distance between neighbouring boulders of a garden, metres. */
+  gardenGap: number;
+  /** Free snow between the line and the edge of the nearest boulder, metres. */
+  room: number;
+  /** Single boulders scattered between the gardens. */
+  strays: number;
+  /** Free snow between the line and the nearest cabin, metres. */
+  street: number;
+}
+
 interface CreekShape {
   /** Depth of the channel below the surrounding slope. */
   depth: number;
@@ -115,6 +143,10 @@ export interface DescentPlan {
   sheet: DescentSheet;
   /** The lake surface. The added sheet dips below it inside the finish bay. */
   iceY: number;
+  /** The level this plan was built for, and what its lower course asks of the rider. */
+  level: DescentLevel;
+  course: LowerCourse;
+  /** The same value as `course.creek`. */
   creek: CreekStyle;
   cabins: readonly DescentCabin[];
   colliders: readonly DescentCollider[];
@@ -176,6 +208,34 @@ const REACH_BOTTOM_Z = FINISH_Z - 6;
 
 const SHEET: DescentSheet = { x0: -150, zTop: SEAM_Z, step: 2, nx: 151, nz: 91 };
 
+/**
+ * The lower course per level. The forest above is dense in every direction, so
+ * its trees have to be threaded; a few boulders on open meadow can simply be
+ * skied round. The meadows therefore carry boulder gardens: bands across the
+ * fall line whose gaps the rider picks between, as between trees. The gap on
+ * the line is always the widest, and it leaves more room than the forest's
+ * tightest spot (0.6 m, docs/LONG_DESCENT.md) because open ground is skied
+ * faster. Every value tightens from Bunny to Expert.
+ */
+const LOWER_COURSES: Record<DescentLevel, LowerCourse> = {
+  bunny: { creek: 'swale', meander: 6, gardens: 1, gardenRocks: 3, gardenGap: 12, room: 5, strays: 4, street: 10 },
+  blue: { creek: 'dip', meander: 8, gardens: 2, gardenRocks: 4, gardenGap: 10, room: 3.5, strays: 5, street: 7.5 },
+  black: { creek: 'gully', meander: 11, gardens: 3, gardenRocks: 4, gardenGap: 9, room: 3, strays: 6, street: 6 },
+  expert: { creek: 'gully', meander: 12, gardens: 3, gardenRocks: 5, gardenGap: 8, room: 2.5, strays: 6, street: 5 },
+};
+
+/** Fall-line centres of the gardens, by how many a level has. The creek's approach
+ *  and landing (z = -250 to -283 for the widest channel) lie between them. */
+const GARDEN_Z: Record<number, readonly number[]> = { 1: [-230], 2: [-224, -289], 3: [-218, -240, -289] };
+/** A garden's boulders stand within this distance up or down the slope of its centre. */
+const GARDEN_HALF_DEPTH = 5;
+
+/** What the lower course asks of the rider on `level`. */
+export function lowerCourseFor(level: DescentLevel): LowerCourse {
+  return LOWER_COURSES[level];
+}
+
+/** The cabins of the widest street. A narrower street moves each of them toward the line. */
 const CABINS: readonly DescentCabin[] = [
   { x: -18.5, z: -306, width: 7, depth: 5.5, height: 3.1, yaw: 0.16 },
   { x: 19.5, z: -309, width: 6.5, depth: 5.5, height: 3.3, yaw: -0.22 },
@@ -278,12 +338,27 @@ function cabinColliders(cabins: readonly DescentCabin[]): DescentCollider[] {
   return out;
 }
 
+/** Free snow between the line (x = 0 through the run-out) and the nearest cabin circle. */
+function streetRoom(colliders: readonly DescentCollider[]): number {
+  return Math.min(...colliders.map(collider => Math.abs(collider.x) - collider.radius));
+}
+
+/** The cabins of a street that leaves `street` metres of free snow beside the line. */
+function cabinsForStreet(street: number): DescentCabin[] {
+  const shift = streetRoom(cabinColliders(CABINS)) - street;
+  return CABINS.map(cabin => ({ ...cabin, x: cabin.x - Math.sign(cabin.x) * shift }));
+}
+
 /**
- * Build the long descent. The plan is the same for every world seed; only the
- * seeded obstacles (see {@link descentObstacles}) differ between worlds.
+ * Build the long descent for one level. The plan is the same for every world
+ * seed; only the seeded obstacles (see {@link descentObstacles}) differ between
+ * worlds. `creek` overrides the level's own creek, for tests of one shape.
  */
-export function createLongDescent(options: { creek?: CreekStyle } = {}): DescentPlan {
+export function createLongDescent(options: { level?: DescentLevel; creek?: CreekStyle } = {}): DescentPlan {
   const gate = (z: number, halfWidth: number, stretch: StretchId): DescentGate => ({ z, halfWidth, stretch });
+  const level = options.level ?? 'blue';
+  const course: LowerCourse = { ...LOWER_COURSES[level], creek: options.creek ?? LOWER_COURSES[level].creek };
+  const cabins = cabinsForStreet(course.street);
   return {
     id: 'long',
     label: 'Long descent preview',
@@ -294,17 +369,20 @@ export function createLongDescent(options: { creek?: CreekStyle } = {}): Descent
       gate(-60, 9, 'forest'), gate(-105, 9, 'forest'), gate(-150, 9, 'forest'),
       // The old finish line is the gate out of the trees.
       gate(CANONICAL_FINISH_Z, 11, 'forest'),
-      // One more between the cabins. The open meadows have none: every gate costs
-      // nine draw calls and a banner texture, and the cabins frame the run-out.
-      gate(-312, 11, 'runout'),
+      // One more where the meadows end and the street begins, above the first
+      // cabin whatever the street's width. The open meadows have none: every gate
+      // costs nine draw calls and a banner texture.
+      gate(MEADOWS_BOTTOM_Z, 11, 'meadows'),
     ],
     finish: gate(FINISH_Z, 14, 'lake'),
     stretches: buildStretches(),
     sheet: SHEET,
     iceY: LAKE_ICE_Y,
-    creek: options.creek ?? 'dip',
-    cabins: CABINS,
-    colliders: cabinColliders(CABINS),
+    level,
+    course,
+    creek: course.creek,
+    cabins,
+    colliders: cabinColliders(cabins),
   };
 }
 
@@ -337,23 +415,26 @@ export function stretchAt(plan: DescentPlan, z: number): DescentStretch {
 // --- Lane -----------------------------------------------------------------
 
 const MEANDER_TOP_Z = -205;
-const MEANDER_REACH = 8;
 
 /**
  * Centre of the run at depth `z`. The forest keeps its own line (straight, or the
  * winding corridor), which is pinned to x = 0 at the old finish. The meadows swing
- * once each way and return to x = 0 before the cabins.
+ * once each way and return to x = 0 before the cabins. How far they swing is the
+ * level's (`course.meander`); `plan` defaults to the active descent.
  */
-export function descentLaneX(z: number, forestLane: (z: number) => number): number {
+export function descentLaneX(
+  z: number, forestLane: (z: number) => number, plan: DescentPlan | null = activeDescent,
+): number {
   if (z >= MEANDER_TOP_Z) return forestLane(z);
   if (z <= MEADOWS_BOTTOM_Z) return 0;
+  const reach = plan ? plan.course.meander : LOWER_COURSES.blue.meander;
   const t = (MEANDER_TOP_Z - z) / (MEANDER_TOP_Z - MEADOWS_BOTTOM_Z);
-  return MEANDER_REACH * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t);
+  return reach * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t);
 }
 
 /** `descentLaneX` below the forest, where no forest line is needed. */
-function meadowLaneX(z: number): number {
-  return descentLaneX(Math.min(z, MEANDER_TOP_Z), () => 0);
+function meadowLaneX(plan: DescentPlan, z: number): number {
+  return descentLaneX(Math.min(z, MEANDER_TOP_Z), () => 0, plan);
 }
 
 // --- Height of the added ground -------------------------------------------
@@ -398,7 +479,7 @@ function bayCut(x: number, z: number): number {
  */
 export function lowerDesignHeight(plan: DescentPlan, x: number, z: number): number {
   const d = SEAM_Z - z;
-  const lane = meadowLaneX(z);
+  const lane = meadowLaneX(plan, z);
   const off = (x - lane) / 55;
   // A broad, shallow dish keeps the fall line gathering toward the lane.
   const dish = 2.2 * (1 - 1 / (1 + off * off));
@@ -528,8 +609,13 @@ export function shouldRetireSlide(plan: DescentPlan, z: number, closestDistance:
 /** Trees keep this far from the lane centre: in the last of the forest, and in the meadows. */
 const FOREST_LANE_CLEAR = 5;
 const MEADOW_LANE_CLEAR = 7;
-const CREEK_CLEAR = 5;
-const ROCK_LANE_CLEAR = 8;
+/** Stray boulders keep this much further from the line than a garden's own. */
+const STRAY_EXTRA_ROOM = 3;
+/** Boulders stand between these depths, and stay this far above and below the creek. */
+const BOULDER_TOP_Z = -208;
+const BOULDER_BOTTOM_Z = -296;
+const CREEK_APPROACH = 6;
+const CREEK_LANDING = 4;
 
 /**
  * Trees are drawn in 80 m forest chunks (forest-chunks.ts), and every new chunk
@@ -542,11 +628,16 @@ const ROCK_LANE_CLEAR = 8;
 export const TREE_BOTTOM_Z = -240;
 export const TREE_HALF_WIDTH = 78;
 
-function treeAllowed(x: number, z: number, forestLane: (z: number) => number): boolean {
+function treeAllowed(plan: DescentPlan, x: number, z: number, forestLane: (z: number) => number): boolean {
   if (Math.abs(x) > TREE_HALF_WIDTH || z > -184 || z <= TREE_BOTTOM_Z) return false;
   const clear = z > SEAM_Z ? FOREST_LANE_CLEAR : MEADOW_LANE_CLEAR;
-  if (Math.abs(x - descentLaneX(z, forestLane)) < clear) return false;
+  if (Math.abs(x - descentLaneX(z, forestLane, plan)) < clear) return false;
   return true;
+}
+
+/** The kernel's collision radius for a rock of `size` (src/mountains/rocks.ts). */
+function rockReach(size: number): number {
+  return Math.max(1.25, Math.min(3, size * 0.75 + 0.75));
 }
 
 /**
@@ -565,7 +656,7 @@ export function descentObstacles(
   const clearOfCabins = (x: number, z: number, margin: number): boolean =>
     plan.colliders.every(collider => Math.hypot(x - collider.x, z - collider.z) >= collider.radius + margin);
   const addTree = (x: number, z: number, scale: number): void => {
-    if (treeAllowed(x, z, forestLane) && clearOfCabins(x, z, 3)) trees.push({ x, z, scale });
+    if (treeAllowed(plan, x, z, forestLane) && clearOfCabins(x, z, 3)) trees.push({ x, z, scale });
   };
 
   // The forest thins into the meadows: dense at the old tree line, gone by z = -236.
@@ -574,7 +665,7 @@ export function descentObstacles(
     for (let x = -72; x <= 72; x += 16) {
       const jx = x + rng() * 10 - 5, jz = z + rng() * 6 - 3;
       const keep = rng() < density, scale = 0.7 + rng() * 0.3;
-      if (keep) addTree(jx, jz, Math.abs(jx - descentLaneX(jz, forestLane)) < 14 ? scale * 0.85 : scale);
+      if (keep) addTree(jx, jz, Math.abs(jx - descentLaneX(jz, forestLane, plan)) < 14 ? scale * 0.85 : scale);
     }
   }
 
@@ -582,7 +673,7 @@ export function descentObstacles(
   for (let i = 0; i < 2; i++) {
     const z = -218 - i * 10 - rng() * 3;
     const side = (i % 2 === 0 ? 1 : -1) * (rng() < 0.85 ? 1 : -1);
-    const cx = meadowLaneX(z) + side * (16 + rng() * 36);
+    const cx = meadowLaneX(plan, z) + side * (16 + rng() * 36);
     const count = 3 + Math.floor(rng() * 2), radius = 4 + rng() * 3;
     for (let k = 0; k < count; k++) {
       const a = rng() * Math.PI * 2, r = radius * Math.sqrt(rng());
@@ -593,25 +684,44 @@ export function descentObstacles(
   // The last young trees near the line.
   for (let i = 0; i < 3; i++) {
     const z = -221 - rng() * 17, side = rng() < 0.5 ? -1 : 1;
-    addTree(meadowLaneX(z) + side * (9 + rng() * 16), z, 0.55 + rng() * 0.2);
+    addTree(meadowLaneX(plan, z) + side * (9 + rng() * 16), z, 0.55 + rng() * 0.2);
   }
 
-  // Boulders along the creek, off the line, and scattered over the open meadow.
-  // Every boulder's edge stays ROCK_LANE_CLEAR from the line at its own z.
-  const addRock = (x: number, z: number, size: number): void => {
-    const reach = Math.max(1.25, Math.min(3, size * 0.75 + 0.75)); // the kernel's rock radius
-    if (Math.abs(x - meadowLaneX(z)) - reach >= ROCK_LANE_CLEAR && clearOfCabins(x, z, reach)) rocks.push({ x, z, size });
+  // Boulders. Every one keeps its edge `room` metres from the line at its own depth,
+  // stands off the cabins, and leaves the creek open from the rider's approach to
+  // the end of the landing.
+  const course = plan.course;
+  const shape = CREEK_SHAPES[plan.creek];
+  const addRock = (x: number, z: number, size: number, room: number): void => {
+    const reach = rockReach(size);
+    const past = creekCentreZ(x) - z;
+    if (past > -(shape.nearBank + CREEK_APPROACH) && past < shape.farBank + CREEK_LANDING) return;
+    if (z > BOULDER_TOP_Z || z < BOULDER_BOTTOM_Z) return;
+    if (Math.abs(x - meadowLaneX(plan, z)) - reach >= room && clearOfCabins(x, z, reach)) rocks.push({ x, z, size });
   };
-  for (let i = 0; i < 6; i++) {
-    const side = i % 2 === 0 ? 1 : -1;
-    const x = meadowLaneX(CREEK_Z) + side * (13 + rng() * 34);
-    const z = creekCentreZ(x) - 2 - rng() * 3, size = 1.3 + rng() * 0.9;
-    addRock(x, z, size);
-  }
-  for (let i = 0; i < 9; i++) {
-    const z = -228 - rng() * 68, side = i % 2 === 0 ? 1 : -1;
-    const x = meadowLaneX(z) + side * (14 + rng() * 44), size = 1.0 + rng() * 1.4;
-    if (Math.abs(creekCentreZ(x) - z) > CREEK_CLEAR) addRock(x, z, size);
+
+  // The gardens. Boulders step outward from the line on both sides, each a little
+  // up or down the slope of the band's centre, so the band reads as scattered rock
+  // and its gaps are staggered. The line passes through the widest gap.
+  // Every second garden is shifted by half a gap, so one garden's gaps face
+  // the next one's boulders and no straight path off the line runs through all.
+  (GARDEN_Z[course.gardens] ?? []).forEach((centre, garden) => {
+    const shift = garden % 2 === 1 ? 0.5 : 0;
+    for (let k = 0; k < course.gardenRocks; k++) {
+      for (const side of [1, -1]) {
+        const size = 1.3 + rng() * 0.8, z = centre + (rng() * 2 - 1) * GARDEN_HALF_DEPTH;
+        const out = k === 0 ? rng() * 1.5 : (k + shift) * course.gardenGap + (rng() * 2 - 1) * 1.5;
+        addRock(meadowLaneX(plan, z) + side * (course.room + rockReach(size) + out), z, size, course.room);
+      }
+    }
+  });
+
+  // Strays between the gardens, never as close to the line as a garden's own.
+  const strayRoom = course.room + STRAY_EXTRA_ROOM;
+  for (let i = 0; i < course.strays; i++) {
+    const z = BOULDER_TOP_Z - rng() * (BOULDER_TOP_Z - BOULDER_BOTTOM_Z), side = i % 2 === 0 ? 1 : -1;
+    const size = 1.0 + rng() * 1.4;
+    addRock(meadowLaneX(plan, z) + side * (strayRoom + rockReach(size) + rng() * 40), z, size, strayRoom);
   }
   return { trees, rocks };
 }

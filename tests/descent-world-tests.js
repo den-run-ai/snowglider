@@ -76,7 +76,6 @@ async function main() {
     const scene = new THREE.Scene();
     return { scene, ...quiet(() => createTerrain(scene)) };
   };
-  const creekFor = config => !config.ski.manualJump ? 'swale' : config.line.curviness > 0 ? 'gully' : 'dip';
   const sameArray = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const named = (scene, name) => scene.children.find(c => c.name === name);
 
@@ -108,7 +107,7 @@ async function main() {
     // ---------- 2) flag on ----------
     // The live preview is a practice run on the same world seed.
     RC.setWorldContext(RC.CANONICAL_WORLD_SEED, true);
-    const plan = D.createLongDescent({ creek: creekFor(config) });
+    const plan = D.createLongDescent({ level: tier });
     D.setActiveDescent(plan);
     applyTier();
     const on = build();
