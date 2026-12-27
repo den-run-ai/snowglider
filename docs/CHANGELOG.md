@@ -11,6 +11,18 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## Ranked physics v7 — 2026-12-27
+
+- The Black and Expert mountain was reshaped, so ranked runs moved to physics
+  v7. Personal bests, leaderboards, ghosts and Daily Mountain links start fresh
+  on all four levels. Bunny and Blue ski the same mountain as before, but one
+  version covers every level. Earlier records stay in their
+  [separate namespaces](SCORE-SCHEMA-VERSIONING.md) and are never copied forward.
+- Floors stay 15 / 15 / 10 / 10 seconds for Bunny / Blue / Black / Expert with a
+  600-second cap. The Firestore rules add the v7 fields and boards beside every
+  earlier version, and the build keeps `scores-v5/` and `scores-v6/` for pages
+  still cached on a device.
+
 ## Finish arrival — 2026-12-25
 
 - A finish now plays about three seconds of arriving before the result. The

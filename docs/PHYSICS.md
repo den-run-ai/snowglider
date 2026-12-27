@@ -150,8 +150,9 @@ as the skier commits to the edge. Holding Brake selects the snowplow.
 | **Tuck**  | Up, no steer or brake, grounded | 25% less base drag (`TUCK_DRAG_FACTOR = 0.75`), with `accel = 10` on `-z` (Blue). Steering, braking, releasing Up, or taking off restores the corresponding normal drag model. |
 | **Hop turn** | Jump **+** Left/Right (grounded) | A quick edge-set pivot: snaps heading ~0.4 rad toward the steer, scrubs ~18% speed, small pop; lands on a fresh edge (see §4) |
 
-**Ranked physics v6.** Steering and flight change race times. All four
-levels have separate v6 records and Daily Mountain links. Previous clients
+**Ranked physics v7.** The Black and Expert mountain was reshaped, so all
+four levels have separate v7 records and Daily Mountain links. The steering
+and flight on this page came in with v6 and are unchanged. Previous clients
 retain their own boards. Score floors remain 15 / 15 / 10 / 10 seconds
 for Bunny / Blue / Black / Expert.
 

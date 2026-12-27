@@ -33,7 +33,7 @@ trace alone cannot establish thermal throttling.
   shared runs retain the layout but allow fresh variation. Verify a friend's
   target, a retry and the next day's rollover. Daily records stay on the device.
   Global daily ranking would need its own eligibility and storage rules.
-- **Ranked runs.** [Physics v6](PHYSICS.md) has separate boards for Bunny, Blue,
+- **Ranked runs.** [Physics v7](PHYSICS.md) has separate boards for Bunny, Blue,
   Black and Expert. Time determines rank. Air points reward tricks and clean
   landings. Keep [previous score schemas](SCORE-SCHEMA-VERSIONING.md) readable
   and isolated. Signing in must never claim another player's device best.
@@ -62,7 +62,7 @@ trace alone cannot establish thermal throttling.
 |---|---|
 | [Descent variety #381](https://github.com/den-run-ai/snowglider/issues/381) | Build on the existing course, Expert kickers, avalanche, [wind](WIND.md) and [combos](MEANINGFUL_JUMPS.md). Try alternate lines, surface changes, tier-specific hazards or near misses one at a time. Preserve a learnable route. The agent proposal in #366 was dropped. |
 | [Long descent](LONG_DESCENT.md) | `?descent=long` is a playable, unranked preview of a 340 m run that continues below today's finish through meadows and cabins to the lake. Not built: the summit ridge and the chute above the start, and per-level start heights. Before it can be ranked it needs its own world or physics version, new boards and rules, re-measured floors and physical-phone frame times. |
-| [Independent heading #244](https://github.com/den-run-ai/snowglider/issues/244) | Carving already turns the velocity vector. Compare independent ski heading against v6 for slip, S-turns, traverses and switch landings. Verify no-input coasting and all-tier completion before changing ranked physics. |
+| [Independent heading #244](https://github.com/den-run-ai/snowglider/issues/244) | Carving already turns the velocity vector. Compare independent ski heading against the current ranked physics for slip, S-turns, traverses and switch landings. Verify no-input coasting and all-tier completion before changing ranked physics. |
 | [Night skiing #300](https://github.com/den-run-ai/snowglider/issues/300) | Evaluate exposure, sky and shadow behavior beyond the current bounded daylight cycle. See [snow rendering](SNOW_RENDERING.md). |
 | [Tilt controls #24](https://github.com/den-run-ai/snowglider/issues/24) and [pause/save #39](https://github.com/den-run-ai/snowglider/issues/39) | Explicit tilt input, optional assists and resuming a saved run are separate proposals. The existing background pause does not save a run. |
 
