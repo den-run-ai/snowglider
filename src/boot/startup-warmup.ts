@@ -92,3 +92,29 @@ export async function warmupStartupScene(options: StartupWarmupOptions): Promise
   }
   return !signal?.aborted;
 }
+
+/** Submit shaders once if the player lingers on the menu. Never wait for
+ * GPU completion, require an idle deadline, or schedule work during play. */
+export function scheduleShaderWarmup(submit: () => void): () => void {
+  let pending = true;
+  const run = () => {
+    if (!pending) return;
+    pending = false;
+    if (document.visibilityState !== 'visible') return;
+    try {
+      submit();
+    } catch (error) {
+      // The ordinary first render still owns error reporting and recovery.
+      console.warn('Skipping background shader preparation', error);
+    }
+  };
+  const idle = typeof window.requestIdleCallback === 'function' &&
+    typeof window.cancelIdleCallback === 'function';
+  const handle = idle ? window.requestIdleCallback(run) : window.setTimeout(run, 300);
+  return () => {
+    if (!pending) return;
+    pending = false;
+    if (idle) window.cancelIdleCallback(handle);
+    else window.clearTimeout(handle);
+  };
+}

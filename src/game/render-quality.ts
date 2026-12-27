@@ -1,4 +1,5 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
+import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
 
 /** Render-only budgets. The highest tier preserves the shipped framebuffer/shadows. */
 export const RENDER_QUALITY_LEVELS = [
@@ -62,7 +63,25 @@ export function createQualityPolicy(onChange: (level: number) => void, initialLe
   };
 }
 
+// r184 samples the PCF depth texture, not the accompanying color attachment.
+// WebGL2 R8 keeps that attachment renderable at one byte per texel. Match
+// WebGLShadowMap's native depth precision, comparison and bilinear filtering.
+// Leave non-PCF modes, reversed depth and oversized maps to Three itself.
+function prepareSunTarget(renderer: THREE.WebGLRenderer, sun: THREE.DirectionalLight, size: number): void {
+  if (sun.shadow.map || renderer.shadowMap.type !== THREE.PCFShadowMap ||
+      renderer.capabilities.reversedDepthBuffer || size > renderer.capabilities.maxTextureSize) return;
+  sun.shadow.map = withPrivateThreeRandom(() => {
+    const depthTexture = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
+    depthTexture.compareFunction = THREE.LessEqualCompare;
+    depthTexture.minFilter = depthTexture.magFilter = THREE.LinearFilter;
+    return new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, depthTexture });
+  });
+  sun.shadow.camera.updateProjectionMatrix();
+}
+
 export interface RenderQualityController {
+  /** Only the adaptive tier can be passed to another scene in this document. */
+  autoTier: () => RenderQualityName | undefined;
   sample: (dt: number, ready?: boolean) => void;
   resetTiming: () => void;
   setDevicePixelRatio: (ratio: number) => void;
@@ -74,18 +93,19 @@ export function createRenderQuality(
   sun: THREE.DirectionalLight,
   mode: RenderQualityMode,
   devicePixelRatio: number,
+  previousAutoTier?: RenderQualityName,
 ): RenderQualityController {
   const cleanRatio = (ratio: number): number => Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
   let ratio = cleanRatio(devicePixelRatio);
-  let level = mode === 'low' ? 2 : mode === 'balanced' ? 1 : 0;
+  const initial = mode === 'auto' ? previousAutoTier : mode;
+  let level = initial === 'low' ? 2 : initial === 'balanced' ? 1 : 0;
   const apply = (next: number): void => {
     level = next;
     const quality = RENDER_QUALITY_LEVELS[level]!;
     const pixelRatio = Math.min(ratio, quality.pixelRatio);
     if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
     if (sun.shadow.mapSize.x !== quality.shadowSize || sun.shadow.mapSize.y !== quality.shadowSize) {
-      // Three.js creates the replacement on the next shadow pass. Free the previous
-      // GPU targets first; merely changing mapSize would retain the old allocation.
+      // Free the old GPU allocations before the replacement is first bound.
       sun.shadow.map?.dispose();
       sun.shadow.mapPass?.dispose();
       sun.shadow.map = null;
@@ -94,12 +114,14 @@ export function createRenderQuality(
       sun.shadow.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
     }
+    prepareSunTarget(renderer, sun, quality.shadowSize);
     renderer.domElement.dataset.renderQuality = quality.name;
     renderer.domElement.dataset.renderQualityMode = mode;
   };
   const policy = createQualityPolicy(apply, level);
   apply(level);
   return {
+    autoTier: () => mode === 'auto' ? RENDER_QUALITY_LEVELS[level]!.name : undefined,
     sample: (dt, ready = true) => { if (mode === 'auto') policy.sample(dt, ready); },
     resetTiming: policy.resetTiming,
     setDevicePixelRatio(next): void {

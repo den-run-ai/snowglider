@@ -1,4 +1,4 @@
-import { PCFShadowMap } from 'three';
+import { LessEqualCompare, PCFShadowMap, RedFormat, UnsignedIntType } from 'three';
 import { test, expect } from './fixtures';
 import { gotoGame, startGame } from './helpers';
 
@@ -7,7 +7,7 @@ test.describe('render resolution and supported shadows', () => {
   // DPR 1 would give both tiers the same framebuffer and miss a broken DPR cap.
   test.use({ viewport, deviceScaleFactor: 2 });
   test.skip(({ browserName }) => browserName !== 'chromium', 'real GPU resource checks use Chromium');
-  for (const [quality, shadowSize, ratio] of [['high', 2048, 2], ['low', 512, 1]] as const) {
+  for (const [quality, shadowSize, ratio] of [['high', 2048, 2], ['balanced', 1024, 1.5], ['low', 512, 1]] as const) {
     test(`${quality} renders the requested framebuffer and shadow map`, async ({ page }) => {
       await gotoGame(page, `?eztrees=1&quality=${quality}`);
       await startGame(page);
@@ -33,6 +33,10 @@ test.describe('render resolution and supported shadows', () => {
           ratio: r.getPixelRatio(),
           deviceRatio: window.devicePixelRatio,
           shadowType: r.shadowMap.type,
+          color: sun.shadow.map?.texture.format,
+          depth: sun.shadow.map?.depthTexture?.type,
+          compare: sun.shadow.map?.depthTexture?.compareFunction,
+          error: gl.getError(),
           buffer: { width: buffer.x, height: buffer.y },
           drawingBuffer: { width: gl.drawingBufferWidth, height: gl.drawingBufferHeight },
         };
@@ -44,6 +48,10 @@ test.describe('render resolution and supported shadows', () => {
       expect(result.buffer).toEqual(expectedSize);
       expect(result.drawingBuffer).toEqual(expectedSize);
       expect(result.shadowType).toBe(PCFShadowMap);
+      expect(result.color).toBe(RedFormat);
+      expect(result.depth).toBe(UnsignedIntType);
+      expect(result.compare).toBe(LessEqualCompare);
+      expect(result.error).toBe(0);
     });
   }
 });

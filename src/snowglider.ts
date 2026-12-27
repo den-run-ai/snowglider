@@ -49,6 +49,7 @@ import { createFinishArrival } from './game/finish-arrival.js';
 import { activeLaneX } from './course-line.js';
 import { FINISH_Z } from './snowman/collision.js';
 import { setPanelCollapsed, isCompactPanelViewport } from './ui/collapsible-panel.js';
+import type { RenderQualityName } from './game/render-quality.js';
 import { setupScene } from './game/scene-setup.js';
 import { createMainLoop, FIXED_DT, MAX_SUBSTEPS } from './game/main-loop.js';
 import { createRunClockGuard } from './game/run-clock.js';
@@ -57,7 +58,7 @@ import { disposeGame } from './game/teardown.js';
 import { watchContextLoss } from './game/context-loss.js';
 import { showFatalErrorOverlay, resetFatalErrorOverlay } from './ui/fatal-error-overlay.js';
 import { setStartupStatus } from './boot/startup-status.js';
-import { warmupStartupScene } from './boot/startup-warmup.js';
+import { scheduleShaderWarmup, warmupStartupScene } from './boot/startup-warmup.js';
 
 // Only the mounted instance owns game listeners, the renderer and the loop.
 // Drop the preparation closure too when releasing its scene.
@@ -74,7 +75,7 @@ if (import.meta.hot) {
 
 /** A new level needs fresh geometry. Keep the document, audio and the user's
  * original activation while replacing the entire disposable scene. */
-function mountGame(requestedTier?: Difficulty, replay = false): void {
+function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?: RenderQualityName): void {
   // One AbortController owns every game-lifetime DOM listener — the keyboard/touch/resize
   // handlers in Controls, plus those wired below and inside scene-setup/lifecycle (the §4
   // listener-hygiene fix). Threading its `signal` into each addEventListener collapses the
@@ -94,7 +95,7 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
   setStartupStatus('building');
   let sceneContext: ReturnType<typeof setupScene>;
   try {
-    sceneContext = setupScene(requestedTier);
+    sceneContext = setupScene(requestedTier, previousAutoTier);
   } catch (error) {
     // Renderer creation can fail before a scene exists to dispose. Do not leave
     // the controls of that failed module attached to the still-usable menu.
@@ -372,9 +373,10 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
     }
     try {
       if (href) window.history.replaceState(window.history.state, '', href);
+      const previousAutoTier = renderQuality.autoTier();
       disposeSnowGlider(true);
       AudioModule.showMessage('Preparing your run…', 6000);
-      mountGame(tier, fromReplay);
+      mountGame(tier, fromReplay, previousAutoTier);
     } catch (error) {
       window.disposeGame?.();
       AudioModule.clearMessages();
@@ -453,10 +455,11 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
   let pendingStartTimer: ReturnType<typeof setTimeout> | null = null;
   let testAutoStartTimer: ReturnType<typeof setTimeout> | null = null;
   let activeIntro: IntroHandle | null = null;
+  let cancelShaderWarmup = noop;
   let startupPreparation: Promise<void> | null = null;
 
   /** Prepare this exact scene once while the menu is visible; no render loop or
-   * physics update runs here. Shader compilation stays on the normal render path. */
+   * physics update runs here. A queued Play always takes precedence over shader work. */
   function prepareScene(): Promise<void> {
     if (startupPreparation) return startupPreparation;
     startupPreparation = (async () => {
@@ -468,6 +471,14 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
         signal: listenerAbort.signal,
       });
       if (!ready || disposed) throw new Error('WebGL context unavailable during startup.');
+      if (!requestedTier && !window.isTestMode && !state.gameActive && !startInProgress) {
+        cancelShaderWarmup = scheduleShaderWarmup(() => {
+          if (disposed || state.gameActive || startInProgress || renderer.getContext().isContextLost()) return;
+          // compile() submits the same programs as compileAsync() without
+          // starting a timer that could poll materials after scene disposal.
+          if (renderer.extensions.has('KHR_parallel_shader_compile')) renderer.compile(scene, camera);
+        });
+      }
     })();
     return startupPreparation;
   }
@@ -533,6 +544,7 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
   window.initializeGameWithAudio = function() {
     if (disposed || startInProgress || state.gameActive) return false;
     startInProgress = true;
+    cancelShaderWarmup();
     console.log("Initializing game...");
 
     // A remount already unlocked both engines in the initiating gesture.
@@ -755,6 +767,7 @@ function mountGame(requestedTier?: Difficulty, replay = false): void {
     // (the intro's onComplete, the loading timer) short-circuits in
     // startGameplayLoop instead of starting a loop against a disposed renderer.
     disposed = true;
+    cancelShaderWarmup();
     prepareCurrentScene = null;
     // Abort before renderer teardown deliberately loses its context. This also
     // makes retained lifecycle callbacks inert before any subsystem cleanup runs.
