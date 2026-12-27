@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { trimTreeDraw } from './visible-ranges.js';
 import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
 
 // Large enough to amortize draw calls, small enough to reject uphill/off-screen
@@ -123,6 +124,8 @@ export function splitForestMesh(source: THREE.InstancedMesh, motionPadding: numb
       }
       mesh.boundingBox!.expandByScalar(motionPadding);
       mesh.boundingSphere = mesh.boundingBox!.getBoundingSphere(new THREE.Sphere());
+      const part: unknown = mesh.userData.forestPart;
+      if (part === 'ezBranches' || part === 'ezLeaves') trimTreeDraw(mesh, motionPadding);
       chunks.push({ mesh, sourceIndices });
     }
     return chunks;

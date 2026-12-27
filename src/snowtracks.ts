@@ -143,6 +143,18 @@ export class SnowTrails {
     this.getTerrainHeight = fn;
   }
 
+  // A wrapped strip has at most two live ranges. Keep the latest active
+  // span, including when several simulation updates precede one render.
+  private queueRows(attribute: THREE.BufferAttribute, first: number, size: number): void {
+    const start = this.slot(first);
+    const n = Math.min(size, this.rows.length - start);
+    const stride = ROW_VERTICES * attribute.itemSize;
+    attribute.clearUpdateRanges();
+    if (n > 0) attribute.addUpdateRange(start * stride, n * stride);
+    if (size > n) attribute.addUpdateRange(0, (size - n) * stride);
+    attribute.needsUpdate = true;
+  }
+
   private slot(i: number): number {
     return (this.first + i) % this.rows.length;
   }
@@ -221,7 +233,9 @@ export class SnowTrails {
       this.project(i, 'left', height);
       this.project(i, 'right', height);
     }
-    this.positions.needsUpdate = true;
+    // Pending ranges mean that Three has not consumed the previous update.
+    const dirty = this.positions.updateRanges.length ? this.size : Math.min(this.size, added + 1);
+    this.queueRows(this.positions, this.size - dirty, dirty);
   }
 
   // Share the entire cross section at each join. No overlap band, no cap
@@ -229,6 +243,8 @@ export class SnowTrails {
   private draw(): void {
     let index = 0;
     const buffer = this.indices.array;
+    const previousCount = this.mesh.geometry.drawRange.count;
+    let changed = false;
     let end = 0;
     for (let i = this.size - 1; i >= 0; i--) {
       const slot = this.slot(i);
@@ -247,6 +263,15 @@ export class SnowTrails {
       }
       if (!i || row.distance === 0) continue;
       const previous = this.slot(i - 1) * ROW_VERTICES;
+      // The first vertex identifies the entire pair: its successor is the
+      // next slot modulo capacity. Motion within a partial span changes the
+      // profile and positions only. Expiring the oldest span just shortens
+      // the draw range. Keep any queued writes until Three consumes them.
+      if (!changed && index < previousCount && buffer[index] === previous) {
+        index += INDICES_PER_PAIR;
+        continue;
+      }
+      changed = true;
       for (let j = 0; j < ROW_VERTICES; j++) {
         if (j === 2 || j === 5) continue;
         const a = previous + j, b = vertex + j;
@@ -260,8 +285,14 @@ export class SnowTrails {
     }
     this.mesh.visible = index > 0;
     this.mesh.geometry.setDrawRange(0, index);
-    this.indices.needsUpdate = true;
-    this.profiles.needsUpdate = true;
+    if (index > 0) {
+      if (changed) {
+        this.indices.clearUpdateRanges();
+        this.indices.addUpdateRange(0, index);
+        this.indices.needsUpdate = true;
+      }
+      this.queueRows(this.profiles, 0, this.size);
+    }
   }
 
   /** Observe one displayed pose. Never join separate stretches of ground contact. */

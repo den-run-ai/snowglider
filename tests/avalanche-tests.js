@@ -120,6 +120,17 @@ async function main() {
     assert(avalanche.velocities instanceof Float32Array, 'Velocities should be Float32Array');
   });
 
+  runTest('Only an active avalanche submits boulder instances', () => {
+    const system = makeSystem(20);
+    for (let i = 0; i < 2; i++) {
+      assertEquals(system.mesh.count, 0, 'initial and reset pool have no active instances');
+      system.trigger({ x: 0, y: 12, z: -100 });
+      assertEquals(system.mesh.count, system.count, 'trigger restores the whole pool');
+      system.reset();
+    }
+    system.dispose();
+  });
+
   // Test 2: Terrain Function Connection
   runTest('Terrain Function Connection', () => {
     const avalanche = makeSystem(10);

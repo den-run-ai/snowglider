@@ -370,6 +370,7 @@ export class AvalancheSystem {
   // Trigger avalanche behind player position
   trigger(playerPos: Vec3Like): void {
     this.active = true;
+    this.mesh.count = this.count;
     console.log("AVALANCHE TRIGGERED at player position:", playerPos.x.toFixed(1), playerPos.z.toFixed(1));
 
     for (let i = 0; i < this.count; i++) {
@@ -740,6 +741,8 @@ export class AvalancheSystem {
   }
 
   _hideAll(): void {
+    // Keep the material in the first shader warmup, but submit no boulders.
+    this.mesh.count = 0;
     for (let i = 0; i < this.count; i++) {
       this.dummy.position.set(0, -500, 0);
       this.dummy.scale.setScalar(0.01);

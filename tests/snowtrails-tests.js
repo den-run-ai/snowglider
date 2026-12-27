@@ -57,6 +57,51 @@ async function main() {
     close(pos.getY(i) - slope(pos.getX(i), pos.getZ(i)), lift);
   }
 
+  // Sliding the live end within the same sample interval leaves the index
+  // buffer alone. A pending update must survive a skipped draw in between.
+  const slow = make();
+  const strip = slow.mesh.geometry;
+  slow.update(1 / 60, at(0), false);
+  slow.update(1 / 60, at(-0.05), false);
+  const version = strip.index.version;
+  slow.update(1 / 60, at(-0.1), false);
+  assert.equal(strip.index.version, version);
+  assert.deepEqual(strip.index.updateRanges, [{ start: 0, count: 24 }]);
+  strip.index.clearUpdateRanges();
+  slow.update(1 / 60, at(-0.15), false);
+  assert.equal(strip.index.version, version);
+  assert.deepEqual(strip.index.updateRanges, []);
+  slow.update(1 / 60, at(-0.3), false);
+  assert.ok(strip.index.version > version);
+  assert.deepEqual(strip.index.updateRanges, [{ start: 0, count: 48 }]);
+
+  // Reproduce partial GPU writes over several wraps and skipped renders.
+  const rolling = make(26);
+  const geo = rolling.mesh.geometry;
+  const attrs = [geo.index, geo.getAttribute('position'), geo.getAttribute('profile')];
+  const copies = attrs.map(attr => attr.array.slice());
+  for (let frame = 0; frame < 200; frame++) {
+    if (frame === 100) rolling.reset();
+    rolling.update(1 / 60, at(-frame * 0.18, Math.sin(frame / 20)), frame % 31 === 0);
+    if (frame % 7 === 0 || (frame >= 50 && frame < 80) || !rolling.mesh.visible) continue;
+    for (const [k, attr] of attrs.entries()) {
+      assert.ok(attr instanceof THREE.BufferAttribute);
+      assert.ok(attr.updateRanges.length <= 2);
+      for (const { start, count } of attr.updateRanges) {
+        copies[k].set(attr.array.subarray(start, start + count), start);
+      }
+      attr.clearUpdateRanges();
+    }
+    for (let i = 0; i < geo.drawRange.count; i++) {
+      const v = geo.index.getX(i);
+      assert.equal(copies[0][i], v);
+      for (const k of [1, 2]) {
+        const n = attrs[k].itemSize;
+        for (let j = v * n; j < (v + 1) * n; j++) assert.equal(copies[k][j], attrs[k].array[j]);
+      }
+    }
+  }
+
   // A convex fold halfway between two rows can hide a whole band of the
   // imprint even when the sampled vertices are individually above ground.
   const ridge = make();
