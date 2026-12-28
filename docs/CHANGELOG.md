@@ -11,6 +11,29 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## Ranked physics v7 — 2026-12-27
+
+- Black and Expert no longer run through a trench. Until now the ground beside
+  the winding line rose 10 m and stayed there, so from the fly-over the run was
+  a slot cut into a level sheet. Each level now has a valley between two
+  ridges: walls of changing height and pitch, crests that wander 27 to 40 m
+  from the line, bowls where the floor widens, and open slopes outside with
+  ribs and chutes. The floor within 7 m of the line is the same surface as
+  before. Black and Expert are different mountains. See
+  [PHYSICS.md §2.4](PHYSICS.md#24-the-valley-of-the-winding-levels-physics-v7).
+- The forest on Black and Expert is a new draw from the same rules, because
+  trees are planted by slope. Black has 193 trees and 148 rocks (was 225 and
+  138), Expert 177 and 178 (was 222 and 147).
+- The Black and Expert mountain was reshaped, so ranked runs moved to physics
+  v7. Personal bests, leaderboards, ghosts and Daily Mountain links start fresh
+  on all four levels. Bunny and Blue ski the same mountain as before, but one
+  version covers every level. Earlier records stay in their
+  [separate namespaces](SCORE-SCHEMA-VERSIONING.md) and are never copied forward.
+- Floors stay 15 / 15 / 10 / 10 seconds for Bunny / Blue / Black / Expert with a
+  600-second cap. The Firestore rules add the v7 fields and boards beside every
+  earlier version, and the build keeps `scores-v5/` and `scores-v6/` for pages
+  still cached on a device.
+
 ## Finish arrival — 2026-12-25
 
 - A finish now plays about three seconds of arriving before the result. The

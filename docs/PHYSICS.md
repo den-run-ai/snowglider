@@ -50,7 +50,7 @@ distance = sqrt(x² + z²)
 y  = 40 * exp(-distance / 40)                                   // base peak
 y += 1.5 * sin(x*0.05) * cos(z*0.05) * (1 - exp(-distance/60))  // low-freq roll
 y += terrainRidgeField(x,z) * 0.8 * (1 - exp(-distance/60))    // aperiodic ridges
-y += corridorWallHeight(x,z) + kickerRampHeight(x,z)           // when enabled
+y += corridorWallHeight(x,z) + kickerRampHeight(x,z)           // when enabled (§2.4, §4.3)
 if (z < -30) y += (z + 30) * 0.12                               // downhill bias
 ```
 
@@ -91,6 +91,109 @@ fits the terrain under four corners of the running surface and accounts for
 tail support while crossing a kicker lip.
 
 ---
+
+### 2.4 The valley of the winding levels (physics v7)
+
+Black and Expert follow a winding line. `corridorWallHeight(x,z)` is the ground
+added beside that line, and since v7 it returns `valleyRelief` from
+[`src/mountains/valley.ts`](../src/mountains/valley.ts): a valley between two
+ridges.
+
+Through v6 the term was one uniform wall: 0 within 7 m of the line, a 9 m ramp,
+then +10 m everywhere else. Both rims ran parallel to the line at one height and
+the rest of the mountain was a level sheet, so from above the run read as a
+trench cut into a slab.
+
+The cross-section now has five parts, measured out from the line:
+
+1. **Floor.** Exactly 0 within `channelHalfWidth` (7 m) of the line, in height
+   and gradient, so the surface on the line is the mountain's own. In places
+   the floor widens by up to 4.5 m into a bowl.
+2. **Wall.** A smooth ramp up to a shoulder. Shoulder height and ramp width
+   change along the run and differ between the two sides. The mean pitch of a
+   wall never exceeds 1.15.
+3. **Crest.** The ground keeps rising 1 to 5 m to a ridge crest 8 to 19 m past
+   the shoulder.
+4. **Back slope.** Beyond the crest the ground falls 20 to 38 m to the open
+   slopes, which sit 1.5 to 4.5 m above the old mountain.
+5. **Ribs and chutes.** The open slopes carry ribs up to 5 m high, 26 m apart,
+   that run with the fall line. The chutes between them stay at the slope's own
+   level.
+
+The rim also wanders up to 3.2 m against the line, and the whole term fades out
+above the start (full at `z = -12`, none from `z = 22`), so the summit is the
+bare peak. Every signal is fixed-seed lattice noise of `(x, z)`; nothing draws
+from `Math.random`. `relief` in a level's `terrain` block shifts every signal,
+so Black (3) and Expert (0) are different mountains.
+
+**Nothing dams.** A rib only adds height, keeps its place across the slope all
+the way down, and stops 5 m short of the foot of the ridge, so a chute drains
+between its ribs and then along that foot. A first version with chutes cut
+below the slope left closed hollows up to 1.8 m deep where a chute met a ridge,
+and a rider who stopped in one had nowhere to slide. The deepest closed hollow
+is now 0.08 m on Black and 0.10 m on Expert (v6: 0.13 m), found by filling the
+height field from its border. `tests/terrain-corridor-tests.js` holds both
+levels under 0.5 m.
+
+Measured on the built worlds (1 m samples, start to finish, |x| ≤ 118):
+
+| | v6 wall | Black v7 | Expert v7 |
+|---|---|---|---|
+| Added height 20 m from the line (min / median / max) | 10 / 10 / 10 | 6.8 / 10.2 / 12.7 | 6.4 / 9.8 / 13.6 |
+| 30 m from the line | 10 / 10 / 10 | 8.0 / 12.3 / 14.3 | 9.9 / 12.9 / 17.2 |
+| 70 m from the line | 10 / 10 / 10 | 2.0 / 2.9 / 4.4 | 2.5 / 3.6 / 4.8 |
+| Ridge crest, height | 10 | 8.5 to 14.8 | 10.0 to 17.5 |
+| Ridge crest, distance from the line | none | 29.5 to 39.5 m | 27 to 39 m |
+| Steepest cross-slope | 2.07 | 2.78 | 2.94 |
+| Steepest slope | 4.05 (Black), 3.68 (Expert) | 5.16 | 4.04 |
+| Ground off the floor steeper than 2.1 | 2.66% (Black), 2.42% (Expert) | 2.21% | 2.16% |
+| Deepest closed hollow | 0.13 m | 0.08 m | 0.10 m |
+
+The steepest slope is where the steepest wall meets the most slanted stretch
+of the line; the wall term measures distance across `x`, as it did in v6.
+
+Riders can leave the floor anywhere (a rider who holds one arrow reaches the
+side boundary on both levels), so this is a change to ranked ground and ships
+as physics v7.
+
+**The forest moves with it.** `Trees.addTrees` draws its placement roll only
+where the ground is gentler than 0.5, so a different slope changes every later
+draw: Black goes from 225 trees and 138 rocks to 193 and 148, Expert from 222
+and 147 to 177 and 178. The rules are unchanged, and the layouts are pinned in
+`tests/helpers/course-layout.ts`. Hazards with under 2 / 4 / 6 m of free snow
+between them and the line: Black 1 / 2 / 14 (v6: 1 / 4 / 19), Expert 1 / 3 / 17
+(v6: 3 / 4 / 17). The tightest tree leaves 1.50 m on Black (v6: 1.94 m) and
+1.17 m on Expert (v6: 0.65 m).
+
+**Choosing `relief`.** One tree decides whether a scripted rider finishes, so
+candidates 0 to 9 were tried and kept only if these hold: the line-follower of
+`tests/run-seed-world-tests.js` finishes 10 of 10 with the real hazards and the
+level's slide, and `tests/verification/winnability_harness.js` passes (the line
+is winnable, and a rider at 4 m/s is caught on every seed). Two candidates
+passed on each level: 0 and 4 on Expert, 0 and 3 on Black. Expert takes 0.
+Black takes 3, because its candidate 0 leaves no hazard within 4 m of the line.
+
+The same scripted riders, 20 seeds each, real hazards and slide:
+
+| Rider | Black v6 | Black v7 | Expert v6 | Expert v7 |
+|---|---|---|---|---|
+| Holds the line | 19 | 19 | 15 | 20 |
+| Drifts 2 m either side | 1 | 3 | 1 | 7 |
+| Full tuck on the line | 0 | 0 | 7 | 0 |
+
+These riders do not dodge, so each count turns on one or two trees. The
+full-tuck rider on Expert meets one on every run now.
+`npm run test:floor` (hazards and slide cleared): the fastest sampled finish is
+20.65 s on Black (v6: 21.25 s) and 21.50 s on Expert (v6: 21.45 s), so the 10 s
+floors stand. The harness's two riders that jump without steering now crash on
+a landing at `z = -44` on Expert, where they come down 11.75 m off the line on a
+wall; 72 line-following riders that jump at set depths finish on both the v6
+and the v7 mountain.
+
+Not checked: a physical phone, a person's finish times on the new ground, and
+the renderer cost beyond what `tests/e2e/perf-budget.spec.ts` gates in CI (the
+terrain mesh, its material and its draw calls are the same; tree and rock
+counts moved as listed above).
 
 ## 3. Skiing model
 
@@ -150,8 +253,9 @@ as the skier commits to the edge. Holding Brake selects the snowplow.
 | **Tuck**  | Up, no steer or brake, grounded | 25% less base drag (`TUCK_DRAG_FACTOR = 0.75`), with `accel = 10` on `-z` (Blue). Steering, braking, releasing Up, or taking off restores the corresponding normal drag model. |
 | **Hop turn** | Jump **+** Left/Right (grounded) | A quick edge-set pivot: snaps heading ~0.4 rad toward the steer, scrubs ~18% speed, small pop; lands on a fresh edge (see §4) |
 
-**Ranked physics v6.** Steering and flight change race times. All four
-levels have separate v6 records and Daily Mountain links. Previous clients
+**Ranked physics v7.** The Black and Expert mountain was reshaped, so all
+four levels have separate v7 records and Daily Mountain links. The steering
+and flight on this page came in with v6 and are unchanged. Previous clients
 retain their own boards. Score floors remain 15 / 15 / 10 / 10 seconds
 for Bunny / Blue / Black / Expert.
 

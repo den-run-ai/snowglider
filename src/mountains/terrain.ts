@@ -8,6 +8,7 @@
 // physics cache: its historical 0.1-unit keys alias different positions, so using
 // the first sample in each cell changed later physics when cosmetics queried it.
 import { terrainRidgeField } from './noise.js';
+import { valleyRelief, type ValleyParams } from './valley.js';
 // Type-only: the corridor is built from a CourseLine the caller (scene-setup) passes
 // in, so terrain.ts gains no runtime dependency on the course-line / difficulty graph
 // and stays the pure physics seam.
@@ -61,25 +62,18 @@ export const heightMap = new Proxy(diagnosticEntries, {
 
 // --- Difficulty corridor (D3.2b: "the line is the difficulty") --------------------
 //
-// A tier can bank the terrain into a winding skiable channel that follows the descent
-// centerline (course-line.ts). The channel FLOOR is byte-identical to today's terrain
-// — the corridor only RAISES the flanks off the line into walls, so running straight
-// when the line turns climbs a steepening slope (and the same walls funnel avalanche
-// boulders down the channel). Within `channelHalfWidth` of the line the wall term is a
-// flat 0 (height AND gradient unchanged), so the on-line skiing feel is exactly today's.
+// A tier can set its winding line (course-line.ts) in a valley. The valley FLOOR is the
+// mountain's own surface: the term only RAISES the ground off the line, into walls,
+// ridges and open slopes (valley.ts), so running straight when the line turns climbs a
+// steepening slope (and the same walls funnel avalanche boulders down the valley).
+// Within `channelHalfWidth` of the line the term is a flat 0 (height AND gradient
+// unchanged), so the on-line skiing feel is the straight mountain's.
 //
 // Straight tiers (Bunny/Blue) never set a corridor, so `corridorWallHeight` returns 0
 // and getTerrainHeight is untouched — the byte-identical guardrail.
 
-/** Per-tier corridor shape (the `terrain` block of a difficulty config). */
-export interface TerrainCorridorParams {
-  /** Half-width of the flat skiable channel floor; the wall term is 0 within this. */
-  channelHalfWidth: number;
-  /** Lateral distance over which the flank ramps from the floor up to `wallHeight`. */
-  wallRamp: number;
-  /** Height the off-line flanks rise to — how hard the corridor funnels you back. */
-  wallHeight: number;
-}
+/** Per-tier valley shape (the `terrain` block of a difficulty config): see valley.ts. */
+export type TerrainCorridorParams = ValleyParams;
 
 /** The active corridor: a centerline to follow + the wall shape around it. */
 export interface TerrainCorridor {
@@ -224,17 +218,16 @@ function smootherstep01(t: number): number {
 }
 
 /**
- * Extra terrain height from the corridor walls at (x, z): 0 on the line (and anywhere
- * within `channelHalfWidth` of it), ramping up to `wallHeight` off the line. This is the
- * ONE wall formula — both getTerrainHeight and the mesh builder (terrain-mesh.ts) add it,
- * so the two-formula terrain contract holds. Returns 0 when no corridor is set.
+ * Extra terrain height beside the winding line at (x, z): 0 on the line (and anywhere
+ * within `channelHalfWidth` of it), then the valley between two ridges of valley.ts.
+ * This is the ONE formula for that ground: both getTerrainHeight and the mesh builder
+ * (terrain-mesh.ts) add it, so the two-formula terrain contract holds. Returns 0 when
+ * no corridor is set.
  */
 export function corridorWallHeight(x: number, z: number): number {
   const c = activeCorridor;
   if (!c) return 0;
-  const dx = Math.abs(x - c.line.laneX(z));
-  const t = (dx - c.params.channelHalfWidth) / c.params.wallRamp;
-  return c.params.wallHeight * smootherstep01(t);
+  return valleyRelief(x, z, c.line.laneX(z), c.params);
 }
 
 // Sample the exact render triangle. The bounded gridCorner cache below already

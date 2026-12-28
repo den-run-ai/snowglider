@@ -66,8 +66,13 @@ export type CosmeticStreamName = 'snowParticles' | 'avalanchePowder' | 'cameraEf
  *  ghost metadata and both local and account records.
  *
  *  v6: progressive steering, momentum through jumps and terrain-relative
- *  landings change finish times even on the same course. */
-export const PHYSICS_VERSION = 6;
+ *  landings change finish times even on the same course.
+ *
+ *  v7: the ground beside the Black and Expert runs is a valley between ridges
+ *  instead of a level bank. The run's floor is unchanged, but lines that leave
+ *  it and the avalanche's path are not comparable with v6. Bunny and Blue keep
+ *  their world; one version still covers every level, so all four start fresh. */
+export const PHYSICS_VERSION = 7;
 
 /** Small, fast, well-distributed deterministic PRNG (same family the test
  *  fixtures use). Never global: each stream owns one instance. */
