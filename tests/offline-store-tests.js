@@ -125,9 +125,15 @@ async function main() {
     [pk('u1', 'black')]: { tier: 'black', time: 21, uid: 'u1', recordedAt: 1, physicsVersion: PV - 1 },
   });
   ls.setItem('snowgliderPendingSync', previousQueue);
+  // From v6 the previous client keeps its queue under its own versioned key.
+  const previousVersionKey = `snowgliderPendingSync_v${PV - 1}`;
+  ls.setItem(previousVersionKey, previousQueue);
+  check('the active queue has its own key', store.PENDING_SYNC_KEY === `snowgliderPendingSync_v${PV}`);
   check('readPendingSync empty when absent', Object.keys(store.readPendingSync(ls)).length === 0);
+  check('a previous-version queue is never offered for upload', store.getPendingSync('u1', 'black', ls) === null);
   check('markPendingSync writes a valid entry', store.markPendingSync('black', 25, 'u1', { recordedAt: 111, storage: ls }) === true);
   check('writing a new score preserves the cached client’s pending queue', ls.getItem('snowgliderPendingSync') === previousQueue);
+  check('writing a new score preserves the previous version’s own queue', ls.getItem(previousVersionKey) === previousQueue);
   const p1 = store.getPendingSync('u1', 'black', ls);
   check('pending entry has tier/time/uid/recordedAt', !!p1 && p1.tier === 'black' && p1.time === 25 && p1.uid === 'u1' && p1.recordedAt === 111);
   // Version gate (Codex review PR #408): a queued score is only comparable within the

@@ -315,7 +315,8 @@ phone.
 
 `npm run test:floor -- --descent=long`: 60 seeds per level and policy, the
 level's real tuning and avalanche, trees and rocks cleared. Seconds,
-min / median / p95 / max.
+min / median / p95 / max. Measured on physics v7, with the reshaped Black and
+Expert valley above the old finish.
 
 | Level | Policy | Finished | Time | Classic median |
 |---|---|---:|---|---:|
@@ -323,26 +324,27 @@ min / median / p95 / max.
 | Blue | tuck | 60/60 | 43.90 / 44.25 / 44.45 / 44.55 | 21.97 |
 | Blue | one jump | 60/60 | 44.92 / 45.25 / 45.48 / 45.52 | 22.98 |
 | Blue | chained jumps | 60/60 | 53.88 / 53.88 / 54.83 / 54.83 | 24.77 |
-| Black | tuck | 60/60 | 35.77 / 36.05 / 36.27 / 36.27 | 21.25 |
-| Black | one jump | 60/60 | 37.18 / 37.48 / 37.73 / 37.75 | 22.68 |
+| Black | tuck | 60/60 | 35.38 / 35.55 / 35.73 / 35.78 | 20.65 |
+| Black | one jump | 60/60 | 36.62 / 36.80 / 36.97 / 37.02 | 21.88 |
 | Black | chained jumps | 0/60 | buried by the slide | also 0/60 |
-| Expert | tuck | 60/60 | 35.95 / 36.12 / 36.32 / 36.32 | 21.45 |
-| Expert | one jump | 60/60 | 37.27 / 37.57 / 37.60 / 37.68 | 22.80 |
-| Expert | chained jumps | 0/60 | buried by the slide | 27.72 |
+| Expert | tuck | 60/60 | 35.97 / 36.18 / 36.37 / 36.42 | 21.50 |
+| Expert | one jump | 0/60 | crashes on a landing | also 0/60 |
+| Expert | chained jumps | 0/60 | crashes on a landing | also 0/60 |
 
-Against the earlier course, which had one line for every level, Bunny's
-gentler swing is 0.7 s faster, Blue is unchanged, and the wider swings cost
-Black 0.5 s and Expert 1.0 s. The harness clears the boulders, so these times
+Measured before physics v7, against the earlier course, which had one line
+for every level: Bunny's gentler swing is 0.7 s faster, Blue is unchanged, and
+the wider swings cost Black 0.5 s and Expert 1.0 s. The harness clears the boulders, so these times
 do not show the gardens.
 
 A rider who steers without tucking finishes on every level, with the avalanche
-off: 334 s on Bunny, 238 s on Blue, 211 s on Black and 215 s on Expert
+off: 334 s on Bunny, 238 s on Blue, 215 s on Black and 214 s on Expert
 (medians of six). Coasting is slow on the classic course too: a Bunny coaster
 needs more than 100 s for 180 m.
 
-The Expert chained-jump rider finishes the classic course ahead of the slide
-and is buried on the long one, because the slide now follows it past the old
-finish line.
+The two Expert riders that jump without steering crash on a landing at
+`z = -44`, where they come down off the line on a valley wall. That is in the
+classic part of the run and happens on the classic course too since physics v7
+([PHYSICS.md §2.4](PHYSICS.md#24-the-valley-of-the-winding-levels-physics-v7)).
 
 `tests/descent-world-tests.js` runs a cautious rider through the real trees,
 rocks, cabins and avalanche, ten seeds per level:

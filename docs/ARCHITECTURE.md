@@ -54,12 +54,12 @@ Firebase and before `DOMContentLoaded`. They branch on protocol:
   Auth imports and publishes one scoring instance. The game falls back to
   `local-auth.js` if Firebase takes too long to load.
 
-The production v6 shell loads its two boot scripts and a single bundled
-`auth.js` from `scores-v6/`. Cached v5 pages use `scores-v5/`. The build
-pins each version's validation and leaderboard rules before bundling its
-local auth and scoring code. The Firebase SDK still loads from gstatic.
-Keep both versions outside the service worker precache and retain their
-individual module files for browsers with an older cached `auth.js`.
+The production v7 shell loads its two boot scripts and a single bundled
+`auth.js` from `scores-v7/`. Cached v6 and v5 pages use `scores-v6/` and
+`scores-v5/`. The build pins each version's validation and leaderboard rules
+before bundling its local auth and scoring code. The Firebase SDK still loads
+from gstatic. Keep every version outside the service worker precache and retain
+their individual module files for browsers with an older cached `auth.js`.
 Cached v4 pages use the original `src/boot/local-auth.js` tag.
 The standalone auth page and development server use the current version.
 Keep the previous URLs available across physics releases. Verify the transition
@@ -518,7 +518,7 @@ On sign-in and reconnect, `auth.ts` restores validated account bests from the us
 document without overwriting device bests. Views refresh through
 `snowglider:account-bests-changed` while preserving the level being browsed.
 
-Active v6 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
+Active v7 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
 **10s**, with a **600s** maximum. These conservative plausibility bounds match
 client validation, local fallback, the analytics report and Firestore rules.
 `npm run test:floor` samples 60 seeds × three jump policies × four tiers;

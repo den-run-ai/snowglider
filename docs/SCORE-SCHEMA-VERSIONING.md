@@ -21,8 +21,11 @@ For each `PHYSICS_VERSION` bump:
 4. Update the classic fallback in `src/boot/local-auth.js`, the score script
    version in `vite.config.js`, the Daily Mountain link fixtures and the
    [example invitations](DAILY_CHALLENGE.md#link-format-and-validation). Keep
-   earlier scoring graphs available for cached shells. After building, run
-   `node tests/run-node-suite.js cached-score-shell` to exercise both paths.
+   earlier scoring graphs available for cached shells: add the outgoing version
+   to the folders `publishScoreScripts` builds in `vite.config.js` and to the
+   shell lists in `tests/cached-score-shell-tests.js` and
+   `tests/pwa-build-artifact-tests.js`. After building, run
+   `node tests/run-node-suite.js cached-score-shell` to exercise every path.
 5. Run `node --import ./tests/loaders/register-ts-resolve.mjs
    tests/remote-version-sync-tests.js` and `npm run test:firebase`. Both consume
    the complete schema history. The emulator verifies historical profile updates,
@@ -39,6 +42,16 @@ The fast gate replaces the active schema with its successor: complete new-versio
 rules still fail compatibility checks if the edit drops a previously shipped
 version. The Firebase mock accepts only the exact legacy and numeric-version tier
 naming shapes; typos fail immediately.
+
+Physics v7 separates times set on the reshaped Black and Expert mountain from
+v6 times. The ground beside those two runs changed. The floor of the run, Bunny
+and Blue did not. One version covers every level, so personal bests and boards
+start fresh on all four, as they did when v5 changed only the Expert kickers.
+v7 keeps the 15 / 15 / 10 / 10 second floors and the 600-second cap, reuses the
+v4 validators and ranks all four levels. The build publishes `scores-v5/`,
+`scores-v6/` and `scores-v7/`. A v6 page still waiting on a device keeps
+writing v6 records to the v6 boards and to its own pending queue
+(`snowgliderPendingSync_v6`); the v7 client never reads or uploads them.
 
 Physics v6 separates times set with the new steering and jump dynamics from
 v5 times. Both versions rank all four levels independently using the same

@@ -36,6 +36,7 @@ export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 // Cached v4 and v5 pages still use the original queue. A queue rewrite drops
 // foreign-version entries, so from v6 each scorer needs its own storage key.
+// A v6 page waiting on this device keeps `..._v6`; this build never reads it.
 export const PENDING_SYNC_KEY = PHYSICS_VERSION < 6
   ? 'snowgliderPendingSync'
   : `snowgliderPendingSync_v${PHYSICS_VERSION}`;
