@@ -76,7 +76,6 @@ async function main() {
     const scene = new THREE.Scene();
     return { scene, ...quiet(() => createTerrain(scene)) };
   };
-  const creekFor = config => !config.ski.manualJump ? 'swale' : config.line.curviness > 0 ? 'gully' : 'dip';
   const sameArray = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const named = (scene, name) => scene.children.find(c => c.name === name);
 
@@ -108,7 +107,7 @@ async function main() {
     // ---------- 2) flag on ----------
     // The live preview is a practice run on the same world seed.
     RC.setWorldContext(RC.CANONICAL_WORLD_SEED, true);
-    const plan = D.createLongDescent({ creek: creekFor(config) });
+    const plan = D.createLongDescent({ level: tier });
     D.setActiveDescent(plan);
     applyTier();
     const on = build();
@@ -269,6 +268,30 @@ async function main() {
       } else {
         check(`${tier}: no slide ever starts`, runs.every(r => r.retired === 0 && r.minDist === Infinity));
       }
+    }
+
+    // ---------- 6) the lake never holds a rider ----------
+    {
+      // Arrive slowly and hold Brake from the shore to the line. Without the lake
+      // glide this rider stops on the ice a few metres short of the finish.
+      const iceSpeeds = [];
+      const braker = ({ pos, velocity, line: courseLine }) => {
+        if (D.onLakeIce(plan, pos.x, pos.z, terrain.getTerrainHeight(pos.x, pos.z))) {
+          iceSpeeds.push(-velocity.z);
+          return { left: false, right: false, up: false, down: true, jump: false };
+        }
+        const err = pos.x + 0.5 * velocity.x - D.descentLaneX(pos.z - 6, courseLine.laneX);
+        const slow = pos.z < plan.finishZ + 40;
+        return { left: err > 0.5, right: err < -0.5, up: -velocity.z < (slow ? 3 : 6), down: slow && -velocity.z > 4.5, jump: false };
+      };
+      const run = runTierDescent(1, tier, { steer: braker, descent: plan, withAvalanche: false });
+      // The first sample is the speed carried onto the ice; the glide acts from then on.
+      const onIce = iceSpeeds.slice(1);
+      check(`${tier}: a rider holding Brake from the shore still crosses the line`,
+        run.finished && run.z < plan.finishZ, `${run.outcome ?? 'stopped'} at z=${run.z.toFixed(1)} after ${iceSpeeds.length} steps on the ice`);
+      check(`${tier}: the brake takes him down to the glide and no lower`,
+        onIce.length > 60 && Math.min(...onIce) >= D.ICE_GLIDE_SPEED - 1e-9 && Math.min(...onIce) <= D.ICE_GLIDE_SPEED + 1e-9,
+        `slowest ${Math.min(...onIce).toFixed(3)} m/s over ${onIce.length} steps`);
     }
 
     // ---------- flag off again ----------

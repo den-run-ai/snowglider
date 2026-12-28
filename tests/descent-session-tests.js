@@ -16,6 +16,8 @@
  *  6. The course layout (gates, finish, length, progress) follows the plan and
  *     returns to the canonical layout when the plan is cleared.
  *  7. The result copy says the run is unranked.
+ *  8. The result sheet's course link opens the long run in place and returns to
+ *     the classic, ranked run, whatever the address held before.
  */
 const assert = require('node:assert/strict');
 
@@ -164,6 +166,22 @@ async function main() {
     assert.equal(context.challenge_entry, 'none');
   });
 
+  await runTest('run telemetry names the course the scene was built with', () => {
+    open('?descent=long');
+    D.setActiveDescent(D.createLongDescent({ level: 'black' }));
+    try {
+      assert.equal(runTelemetryContext('black', false).course, 'long');
+      assert.equal(runTelemetryContext('black', false).run_mode, 'practice');
+    } finally {
+      D.setActiveDescent(null);
+    }
+    // The label follows the built scene, not the address.
+    assert.equal(runTelemetryContext('black', false).course, 'classic');
+    open('');
+    assert.equal(runTelemetryContext('blue', false).course, 'classic');
+    assert.equal(runTelemetryContext('blue', false).run_mode, 'regular');
+  });
+
   // ---------- 5) sharing ----------
   await runTest('a share link from a preview drops the flag and carries no seed or target', () => {
     open('?descent=long');
@@ -260,6 +278,30 @@ async function main() {
       assert.match(hud(), /5 m to finish.*Hold ↑ or Tuck/);
       CourseModule.reset();
       assert.doesNotMatch(hud(), /Tuck/);
+      // The start note uses the split line above the rider, as plain text.
+      const flash = /** @type {HTMLElement} */ (document.getElementById('courseFlash'));
+      /** @type {any} */ const w = env.window;
+      w.innerWidth = 1280;
+      CourseModule.flashNote('Long run · 340 m to the lake · <b>not ranked</b>', 'Long run');
+      assert.equal(flash.textContent, 'Long run · 340 m to the lake · <b>not ranked</b>');
+      assert.equal(flash.children.length, 0, 'a note is never parsed as markup');
+      assert.equal(flash.style.opacity, '1');
+      assert.equal(flash.style.top, '64px', 'on a wide screen the note uses the split line as it is');
+      // A phone held upright: the short wording, on one line under the folded panels.
+      w.innerWidth = 390;
+      CourseModule.flashNote('Long run · 340 m to the lake · not ranked', 'Long run · 340 m · not ranked');
+      assert.equal(flash.textContent, 'Long run · 340 m · not ranked');
+      assert.equal(flash.style.whiteSpace, 'nowrap');
+      assert.equal(flash.style.top, '104px');
+      // The next split or landing puts the line back where it belongs.
+      CourseModule.flashClear('tree');
+      assert.equal(flash.style.top, '64px');
+      assert.equal(flash.style.left, '50%');
+      assert.equal(flash.style.whiteSpace, '');
+      assert.equal(flash.style.fontSize, '18px');
+      CourseModule.reset();
+      assert.equal(flash.style.opacity, '0', 'a reset puts the note away');
+      w.innerWidth = 1024;
       session.clearDailySession();
       CourseModule.reset();
       CourseModule.update({ x: 0, y: 0, z: -190 }, 20);
@@ -294,13 +336,60 @@ async function main() {
   });
 
   // ---------- 7) result copy ----------
-  await runTest('the result status says a preview run is unranked and unsaved', () => {
+  await runTest('the result status says a long run is not ranked and leaves the classic records alone', () => {
     const base = { ranked: true, online: true, firestoreAvailable: true, signedIn: true, anonymous: false };
     assert.equal(sync.resultSyncStatusCopy({ ...base, practiceWorld: true, descentPreview: true }), sync.RESULT_DESCENT_PREVIEW_COPY);
-    assert.match(sync.RESULT_DESCENT_PREVIEW_COPY, /unranked/);
-    assert.match(sync.RESULT_DESCENT_PREVIEW_COPY, /nothing was saved/);
+    assert.match(sync.RESULT_DESCENT_PREVIEW_COPY, /^Long run to the lake\./);
+    assert.match(sync.RESULT_DESCENT_PREVIEW_COPY, /Not ranked/);
+    assert.match(sync.RESULT_DESCENT_PREVIEW_COPY, /classic times and boards are unchanged/);
+    assert.doesNotMatch(sync.RESULT_DESCENT_PREVIEW_COPY, /preview/i);
     assert.equal(sync.resultSyncStatusCopy({ ...base, practiceWorld: true }), sync.RESULT_PRACTICE_WORLD_COPY);
     assert.notEqual(sync.resultSyncStatusCopy(base), sync.RESULT_DESCENT_PREVIEW_COPY);
+  });
+
+  // ---------- 8) the result sheet's course link ----------
+  const { courseUrl } = await import('../src/ui/long-run-offer.ts');
+  const searchOf = href => new URL(href).search;
+
+  await runTest('"Ski on to the lake" opens the long run in place, on the same world, unranked', () => {
+    const from = 'https://snowglider.ai/?eztrees=1';
+    assert.equal(open(searchOf(from)), null);
+    assert.deepEqual(RC.getRunStamp(), canonical);
+    const long = courseUrl(from, 'black', true);
+    assert.equal(open(searchOf(long)), 'long');
+    assert.deepEqual(RC.getRunStamp(), { ...canonical, practice: true }, 'the same world, as a practice run');
+    assert.equal(session.getDailyChallenge(), null);
+    assert.equal(new URL(long).searchParams.get('play'), 'black');
+  });
+
+  await runTest('"Back to the classic run" returns to the canonical, ranked course', () => {
+    const long = 'https://snowglider.ai/?play=expert&descent=long&eztrees=1';
+    assert.equal(open(searchOf(long)), 'long');
+    const classic = courseUrl(long, 'expert', false);
+    assert.equal(open(searchOf(classic)), null);
+    assert.deepEqual(RC.getRunStamp(), canonical);
+    assert.equal(new URL(classic).searchParams.has('descent'), false);
+    assert.equal(new URL(classic).searchParams.get('eztrees'), '1', 'unrelated settings survive both ways');
+  });
+
+  await runTest('the switch never carries a Daily, a friend target or a practice seed along', () => {
+    const challenge = daily.createDailyChallenge(daily.utcDayString(now.getTime()), 'blue');
+    const dailyUrl = daily.buildDailyChallengeUrl(challenge, 'https://snowglider.ai/', 26000);
+    session.configureDailySession(searchOf(dailyUrl), now);
+    assert.ok(session.getDailyChallenge(), 'a Daily address is a Daily session');
+    // Leaving a long run opened beside a Daily address lands on the plain classic course.
+    const classic = courseUrl(`${dailyUrl}&descent=long`, 'blue', false);
+    assert.equal(open(searchOf(classic)), null);
+    assert.equal(session.getDailyChallenge(), null);
+    assert.deepEqual(RC.getRunStamp(), canonical);
+    // A long run opened on a practice seed: the offer's own address has no seed.
+    const long = courseUrl('https://snowglider.ai/?seed=123&play=blue', 'blue', true);
+    assert.equal(open(searchOf(long)), 'long');
+    assert.deepEqual(RC.getRunStamp(), { ...canonical, practice: true });
+    const friend = buildSharedRunUrl('blue', 26000);
+    assert.ok(readSharedRun(searchOf(friend)), 'a friend link carries a target');
+    const fromFriend = courseUrl(friend, 'blue', true);
+    assert.equal(readSharedRun(searchOf(fromFriend)), null, 'no friend target follows onto the long run');
   });
 
   session.clearDailySession();

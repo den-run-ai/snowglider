@@ -1,10 +1,11 @@
-// Long-descent preview (?descent=long, docs/LONG_DESCENT.md) in a real browser.
+// The long run to the lake (?descent=long, docs/LONG_DESCENT.md) in a real browser.
 //
 // The Node suites prove the plan, the built world and the session rules. This
-// spec checks what a player meets: the longer course on the HUD, the old finish
-// line as a gate, a finish on the lake that records nothing, a share link
-// without the flag, and the ordinary address exactly as it was. It also measures
-// what the added ground costs to draw against the canonical run.
+// spec checks what a player meets: the offer on a finished run's result sheet and
+// the way back, the longer course on the HUD, the old finish line as a gate, a
+// finish on the lake that records nothing, a share link without the flag, and
+// the ordinary address exactly as it was. It also measures what the added ground
+// costs to draw against the canonical run.
 import { test, expect, type Page } from '@playwright/test';
 import { gotoGame, startGame } from './helpers';
 import type { SceneContext } from '../../src/game/scene-setup.js';
@@ -104,7 +105,7 @@ function records(page: Page) {
   }));
 }
 
-test.describe('long descent preview', () => {
+test.describe('long run to the lake', () => {
   test('?descent=long runs past the old finish to a finish on the lake', async ({ page }) => {
     // Three stretches are skied for real; a software-rendered browser on a busy
     // machine advances the simulation at a fraction of real time.
@@ -163,10 +164,12 @@ test.describe('long descent preview', () => {
     // Five gates and the finish: the three forest gates, the old finish line and the cabins.
     expect(end.text).toContain('CHECKPOINT 5');
     expect(end.text).not.toContain('CHECKPOINT 6');
-    expect(end.text).toContain('Preview run');
-    expect(end.text).toContain('unranked');
-    expect(end.text).toContain('Long descent preview. This run is unranked and nothing was saved.');
+    expect(end.text).toContain('Lake finish!');
+    expect(end.text).toContain('Long run to the lake. Not ranked: your classic times and boards are unchanged.');
     expect(end.text).toContain('This run was not saved as a personal best.');
+    expect(end.text).not.toMatch(/preview/i);
+    // The way back to the classic run sits above the level picker.
+    await expect(page.locator('#gameOverActions > #courseSwitch')).toContainText('Back to the classic run');
     expect(end.text).not.toMatch(/new (personal )?best|saved to/i);
     expect(end.keys, 'no best, ghost, split, queue or Daily record was written').toEqual([]);
 
@@ -241,9 +244,117 @@ test.describe('long descent preview', () => {
     const end = await records(page);
     expect(end.text).toContain('CHECKPOINT 3');
     expect(end.text).not.toContain('CHECKPOINT 4');
-    expect(end.text).not.toContain('Preview run');
-    expect(end.text).not.toContain('unranked');
-    expect(end.text).not.toContain('Long descent');
+    expect(end.text).not.toContain('Long run to the lake');
+    expect(end.text).not.toContain('Lake finish');
+    expect(end.text).not.toContain('classic times and boards are unchanged');
+    // A finished classic run is offered the long run, and nothing else changes.
+    await expect(page.locator('#gameOverActions > #courseSwitch')).toContainText('Ski on to the lake');
+    await expect(page.locator('#courseSwitch')).toContainText('not ranked');
+    expect(new URL(page.url()).searchParams.has('descent')).toBe(false);
+  });
+
+  test('a finisher is offered the long run on the result sheet and can return to the classic run', async ({ page }) => {
+    // Three scenes are built in this page under a software renderer.
+    test.setTimeout(300_000);
+    await prepare(page);
+    await gotoGame(page, '?intro=off');
+    await startGame(page);
+    expect((await world(page)).lower).toBe(false);
+
+    // A crash is not a finish: no offer.
+    await page.evaluate(() => (window as unknown as { showGameOver: (r: string) => void }).showGameOver('BANG!!! You hit a tree!'));
+    await expect(page.locator('#gameOverOverlay')).toBeVisible();
+    await expect(page.locator('#courseSwitch')).toHaveCount(0);
+    await page.click('#restartButton');
+    await page.waitForFunction(() => (window as unknown as RunWindow).gameActive === true);
+
+    // A classic Blue finish: the offer, above the level picker, with a real address.
+    await finishWithTime(page, 31);
+    const offer = page.locator('#gameOverActions > #courseSwitch');
+    await expect(offer).toBeVisible();
+    await expect(offer).toContainText('Ski on to the lake');
+    await expect(offer).toContainText('Bonus run \u00B7 340 m \u00B7 harder \u00B7 not ranked');
+    const offerUrl = new URL(await offer.evaluate(a => (a as HTMLAnchorElement).href));
+    expect(offerUrl.searchParams.get('descent')).toBe('long');
+    expect(offerUrl.searchParams.get('play')).toBe('blue');
+    const layout = await page.evaluate(() => {
+      const box = (id: string) => document.getElementById(id)!.getBoundingClientRect();
+      const link = box('courseSwitch'), picker = box('finishDifficultyPicker'), restart = box('restartButton');
+      return { linkBottom: link.bottom, linkHeight: link.height, pickerTop: picker.top,
+        restartBottom: restart.bottom, viewport: window.innerHeight };
+    });
+    expect(layout.linkHeight).toBeGreaterThanOrEqual(44);
+    expect(layout.linkBottom, 'the offer does not overlap the level picker').toBeLessThanOrEqual(layout.pickerTop + 0.5);
+    expect(layout.restartBottom, 'Restart stays fully on screen').toBeLessThanOrEqual(layout.viewport + 0.5);
+    // Whether the classic finish stored a device best depends on frame pacing.
+    // Whatever it stored, the long runs below must leave it exactly as it is.
+    const storedBefore = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)
+      .filter(([key]) => /best|ghost|split|pending|daily/i.test(key)).sort()));
+
+    // Take it: the page stays, the scene is rebuilt as the long run and the run starts.
+    await page.evaluate(() => { (window as Window & { __samePage?: boolean }).__samePage = true; });
+    await offer.click();
+    await expect(page.locator('#gameOverOverlay')).toBeHidden();
+    await page.waitForFunction(() => {
+      const w = window as unknown as RunWindow;
+      return w.gameActive === true && (w.terrainMesh?.parent?.children ?? []).some(c => c.name === 'terrain-lower');
+    }, undefined, { timeout: 120_000 });
+    expect(await page.evaluate(() => (window as Window & { __samePage?: boolean }).__samePage), 'no page load').toBe(true);
+    const long = await world(page);
+    expect(long.village).toBe(true);
+    expect(long.stamp).toMatchObject({ seed: CANONICAL_WORLD_SEED, practice: true });
+    expect(new URL(page.url()).searchParams.get('descent')).toBe('long');
+    const longHud = await hud(page);
+    expect(longHud.remaining).toBeGreaterThan(325);
+    expect(longHud.remaining).toBeLessThanOrEqual(340);
+
+    // A level change on the long run's sheet keeps the long run.
+    await finishWithTime(page, 58);
+    const back = page.locator('#gameOverActions > #courseSwitch');
+    await expect(back).toContainText('Back to the classic run');
+    await expect(back).toContainText('180 m \u00B7 ranked');
+    await page.click('#finishDifficultyPicker [data-difficulty="black"]');
+    await page.click('#restartButton');
+    await page.waitForFunction(() => {
+      const w = window as unknown as RunWindow;
+      return w.gameActive === true && document.getElementById('gameOverOverlay')?.style.display !== 'flex'
+        && (w.terrainMesh?.parent?.children ?? []).some(c => c.name === 'terrain-lower');
+    }, undefined, { timeout: 120_000 });
+    expect(new URL(page.url()).searchParams.get('descent')).toBe('long');
+    expect((await world(page)).stamp?.practice).toBe(true);
+    expect((await hud(page)).remaining).toBeGreaterThan(325);
+
+    // A crash on the long run keeps the way back, with the other run options.
+    await page.evaluate(() => (window as unknown as { showGameOver: (r: string) => void }).showGameOver('BANG!!! You hit a cabin!'));
+    await expect(page.locator('#gameOverOverlay')).toBeVisible();
+    await expect(page.locator('#courseSwitch')).toHaveCount(1);
+    await expect(page.locator('#gameOverActions #courseSwitch')).toHaveCount(0);
+    await page.click('#restartButton');
+    await page.waitForFunction(() => (window as unknown as RunWindow).gameActive === true);
+
+    // Finish and go back: the canonical, ranked course on the level now picked.
+    await finishWithTime(page, 52);
+    await expect(back).toContainText('Back to the classic run');
+    await back.click();
+    await page.waitForFunction(() => {
+      const w = window as unknown as RunWindow;
+      const names = (w.terrainMesh?.parent?.children ?? []).map(c => c.name);
+      return w.gameActive === true && names.length > 0 && !names.includes('terrain-lower');
+    }, undefined, { timeout: 120_000 });
+    expect(await page.evaluate(() => (window as Window & { __samePage?: boolean }).__samePage), 'no page load').toBe(true);
+    const classic = await world(page);
+    expect(classic.village).toBe(false);
+    expect(classic.cabins).toBe(0);
+    expect(classic.stamp).toMatchObject({ seed: CANONICAL_WORLD_SEED, practice: false });
+    const url = new URL(page.url());
+    expect(url.searchParams.has('descent')).toBe(false);
+    expect(url.searchParams.get('play')).toBe('black');
+    const classicHud = await hud(page);
+    expect(classicHud.remaining).toBeGreaterThan(165);
+    expect(classicHud.remaining).toBeLessThanOrEqual(180);
+    const storedAfter = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)
+      .filter(([key]) => /best|ghost|split|pending|daily/i.test(key)).sort()));
+    expect(storedAfter, 'the long runs wrote and changed no record').toBe(storedBefore);
   });
 
   test('a repeated flag is not the preview', async ({ page }) => {

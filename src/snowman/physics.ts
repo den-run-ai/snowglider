@@ -9,7 +9,7 @@ import { resetGroundPose } from './pose.js';
 
 import { BLUE_PHYSICS_TUNING, type SnowmanPhysicsTuning } from '../difficulty.js';
 import { gameplayRandom } from '../run-context.js';
-import { getActiveDescent, iceFrictionScale, onLakeIce } from '../descent.js';
+import { getActiveDescent, iceFrictionScale, iceGlideVelocityZ, onLakeIce } from '../descent.js';
 import type {
   CameraManagerLike,
   LandingQuality,
@@ -834,17 +834,19 @@ export function stepSnowmanPhysics(
     // A sliding edge loses most speed as it crosses neutral. Continuous
     // pressure reduces that loss, while chattering still pays the full tax.
     let totalFriction = friction * dragScale + skidScrub * (1 - 0.85 * Math.abs(edge));
-    // Long-descent preview only (src/descent.ts): the finish stands on lake ice, and
-    // a slow rider glides on ice instead of stalling on the flat short of the line.
-    // With no active descent this branch is never taken and the value above is
-    // used unchanged.
+    // Long run only (src/descent.ts): the finish stands on lake ice, and a slow
+    // rider glides on ice instead of stalling on the flat short of the line.
+    // With no active descent `onIce` is false, neither ice line runs and the
+    // values are used unchanged.
     const descent = getActiveDescent();
-    if (descent !== null && onLakeIce(descent, pos.x, pos.z, terrainHeightAtPosition)) {
-      totalFriction *= iceFrictionScale(currentSpeed);
-    }
+    const onIce = descent !== null && onLakeIce(descent, pos.x, pos.z, terrainHeightAtPosition);
+    if (onIce) totalFriction *= iceFrictionScale(currentSpeed);
     const totalDrag = dragFactor(totalFriction);
     velocity.x *= totalDrag;
     velocity.z *= totalDrag;
+    // The ice never holds a rider: after the brake and the drag above, the rider
+    // keeps at least a slow glide toward the line, so a held Brake cannot strand a run.
+    if (onIce) velocity.z = iceGlideVelocityZ(velocity.z);
     
     // Update y position to terrain height when not in air
     pos.y = terrainHeightAtPosition;

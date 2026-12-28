@@ -569,6 +569,9 @@ canvas { display: block; }
   #gameOverActions { width: min(100%, 680px); flex-direction: row; align-items: end; }
   #gameOverActions #restartButton { width: 150px; min-width: 150px; }
   #gameOverActions #finishDifficultyPicker { flex: 1; }
+  /* The course link takes a row of its own, on one line, above the picker. */
+  #gameOverActions.has-course-switch { flex-wrap: wrap; }
+  #gameOverActions > .course-switch { flex: 0 0 100%; flex-direction: row; gap: 10px; min-height: 44px; }
 }
 
 #restartButton {
@@ -678,6 +681,7 @@ body.result-active :is(#hudLeft, #hudRight, #courseHud, #resetBtn, #cameraToggle
 #moreRunOptions { border: 1px solid #52708a; color: #e4f1fd; font: 600 15px Arial, sans-serif; background: transparent; }
 #moreRunOptions:hover { background: #223e57; }
 #crashOptions #crashShare { margin-inline: auto; }
+#crashOptions .course-switch { width: min(100%, 320px); margin: 12px auto 4px; }
 @media (max-width: 365px) {
   .crash-result #finishDifficultyPicker .difficulty-name { font-size: 11px; }
   .crash-result .run-progress-summary { column-gap: 7px; font-size: 12px; }
@@ -829,6 +833,7 @@ body.result-active :is(#hudLeft, #hudRight, #courseHud, #resetBtn, #cameraToggle
 .arrival-result #finishDifficultyPicker .difficulty-name { color: #c3d1e1; }
 .arrival-result #finishDifficultyPicker .selected .difficulty-name { color: white; }
 .arrival-result #leaveDailyRun { grid-column: 1 / -1; color: #cfe6ff; text-align: center; }
+.arrival-result #gameOverActions > .course-switch { grid-column: 1 / -1; }
 .arrival-result #gameOverActions #restartButton {
   min-height: 50px;
   min-width: 0;
@@ -857,6 +862,8 @@ body.result-active :is(#hudLeft, #hudRight, #courseHud, #resetBtn, #cameraToggle
   .arrival-result #gameOverContent { padding-top: 10px; }
   .arrival-result #gameOverActions { padding-block: 8px 10px; gap: 8px; }
   .arrival-result #gameOverActions #restartButton, .arrival-result #moreRunOptions { min-height: 44px; font-size: 14px; }
+  /* The compact sheet is narrow here: keep the two lines stacked, on a tighter row. */
+  .arrival-result #gameOverActions > .course-switch { flex-direction: column; gap: 1px; min-height: 44px; padding-block: 3px; }
 }
 
 #startMenu {

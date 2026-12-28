@@ -37,6 +37,15 @@ function near(a, b, eps, msg) {
   const laneX = z => D.descentLaneX(z, () => 0);
   /** @type {Array<'swale' | 'dip' | 'gully'>} */
   const CREEKS = ['swale', 'dip', 'gully'];
+  /** @type {Array<'bunny' | 'blue' | 'black' | 'expert'>} */
+  const LEVELS = ['bunny', 'blue', 'black', 'expert'];
+  const laneOf = p => z => D.descentLaneX(z, () => 0, p);
+  /** Every ground the game can build: each creek shape on the default line, and each level's own plan. */
+  const GROUNDS = [
+    ...CREEKS.map(creek => ({ name: creek, p: D.createLongDescent({ creek }) })),
+    ...LEVELS.map(level => ({ name: level, p: D.createLongDescent({ level }) })),
+  ].map(entry => ({ ...entry, lane: laneOf(entry.p) }));
+  const rockRadius = size => Math.max(1.25, Math.min(3, size * 0.75 + 0.75));
 
   // --- Flag and ranking decision ---------------------------------------------
 
@@ -113,6 +122,16 @@ function near(a, b, eps, msg) {
       last = gate.z;
     }
     assert(plan.finish.z === plan.finishZ);
+    // The last gate before the lake stands where the meadows end, above the first
+    // cabin on every level, and its poles are clear of every cabin.
+    for (const level of LEVELS) {
+      const p = D.createLongDescent({ level });
+      const gate = p.checkpoints[p.checkpoints.length - 1];
+      assert(gate.z > Math.max(...p.cabins.map(c => c.z + c.depth)), `${level}: the gate stands above the cabins`);
+      for (const pole of [-gate.halfWidth, gate.halfWidth]) {
+        assert(p.colliders.every(c => Math.hypot(pole - c.x, gate.z - c.z) > c.radius + 0.5), `${level}: a pole stands in a cabin`);
+      }
+    }
   });
 
   runTest('the active descent defaults to none and falls back to the canonical finish', () => {
@@ -197,37 +216,34 @@ function near(a, b, eps, msg) {
   });
 
   runTest('the lane never runs uphill, on any creek: a slow rider is never trapped', () => {
-    for (const creek of CREEKS) {
-      const p = D.createLongDescent({ creek });
-      let prev = surface(p, laneX(D.SEAM_Z), D.SEAM_Z);
+    for (const { name, p, lane } of GROUNDS) {
+      let prev = surface(p, lane(D.SEAM_Z), D.SEAM_Z);
       for (let z = D.SEAM_Z - 0.25; z >= p.finishZ; z -= 0.25) {
-        const h = surface(p, laneX(z), z);
-        assert(h <= prev + 1e-9, `${creek}: the lane climbs ${(h - prev).toFixed(4)} m at z=${z}`);
+        const h = surface(p, lane(z), z);
+        assert(h <= prev + 1e-9, `${name}: the lane climbs ${(h - prev).toFixed(4)} m at z=${z}`);
         prev = h;
       }
     }
   });
 
   runTest('no creek bed runs uphill anywhere across the meadow', () => {
-    for (const creek of CREEKS) {
-      const p = D.createLongDescent({ creek });
+    for (const { name, p } of GROUNDS) {
       for (let x = -110; x <= 110; x += 5) {
         for (let z = -240; z >= -292; z -= 0.5) {
           const rise = ground(p, x, z - 0.5) - ground(p, x, z);
-          assert(rise < 0.03, `${creek}: ${rise.toFixed(3)} m of climb at (${x}, ${z})`);
+          assert(rise < 0.03, `${name}: ${rise.toFixed(3)} m of climb at (${x}, ${z})`);
         }
       }
     }
   });
 
   runTest('the meadows keep a real grade: no flat stretch above the shore', () => {
-    for (const creek of CREEKS) {
-      const p = D.createLongDescent({ creek });
+    for (const { name, p, lane } of GROUNDS) {
       for (let z = D.SEAM_Z - 45; z > -330; z -= 10) {
-        const drop = surface(p, laneX(z), z) - surface(p, laneX(z - 10), z - 10);
+        const drop = surface(p, lane(z), z) - surface(p, lane(z - 10), z - 10);
         // The creek bed is the one place that levels out; it still falls on balance.
         const least = Math.abs(z - 5 + 262) < 16 ? 0.2 : 0.55;
-        assert(drop > least, `${creek}: only ${drop.toFixed(2)} m of fall from z=${z} to ${z - 10}`);
+        assert(drop > least, `${name}: only ${drop.toFixed(2)} m of fall from z=${z} to ${z - 10}`);
       }
     }
   });
@@ -335,9 +351,33 @@ function near(a, b, eps, msg) {
     assert(!D.onLakeIce(plan, 0, -300, ground(plan, 0, -300)), 'snow in the run-out');
     assert(!D.onLakeIce(plan, 0, -300, plan.iceY), 'ice level outside the bay is not lake ice');
     assert(!D.onLakeIce(plan, 60, -350, ground(plan, 60, -350)), 'the snow arm beside the bay');
+    // The ice never holds a rider: it keeps a slow glide toward the line.
+    assert(D.ICE_GLIDE_SPEED > 0 && D.ICE_GLIDE_SPEED < 3, 'a slow glide, not a push');
+    assert(D.iceGlideVelocityZ(-8) === -8, 'a rider moving faster is left untouched');
+    assert(D.iceGlideVelocityZ(-D.ICE_GLIDE_SPEED) === -D.ICE_GLIDE_SPEED, 'the glide speed itself is kept');
+    assert(D.iceGlideVelocityZ(-0.2) === -D.ICE_GLIDE_SPEED, 'a braked rider keeps the glide');
+    assert(D.iceGlideVelocityZ(0) === -D.ICE_GLIDE_SPEED, 'a stopped rider is set gliding');
+    assert(D.iceGlideVelocityZ(2) === -D.ICE_GLIDE_SPEED, 'a rider sliding back up the course turns for the line');
   });
 
   // --- Cabins ----------------------------------------------------------------
+
+  runTest('the village street narrows by level and never reaches the line', () => {
+    let wider = Infinity;
+    for (const level of LEVELS) {
+      const p = D.createLongDescent({ level });
+      const room = Math.min(...p.colliders.map(c => Math.abs(c.x) - c.radius));
+      near(room, p.course.street, 1e-9, `${level}: the nearest cabin stands exactly the street's width from the line`);
+      assert(room < wider && room >= 4.5, `${level}: ${room.toFixed(1)} m of street`);
+      wider = room;
+      assert(p.cabins.length === 6 && p.colliders.length >= 12);
+      assert(p.cabins.every((c, i) => Math.sign(c.x) === Math.sign(plan.cabins[i].x) && c.z === plan.cabins[i].z),
+        `${level}: every cabin keeps its side and its depth`);
+      for (const cabin of p.cabins) {
+        assert(ground(p, cabin.x, cabin.z) > p.iceY + 0.3, `${level}: cabins stand on snow, not ice`);
+      }
+    }
+  });
 
   runTest('cabins flank the run-out and leave the lane and its gate clear', () => {
     assert(plan.cabins.length === 6);
@@ -354,7 +394,7 @@ function near(a, b, eps, msg) {
       return { lx: dx * cos - dz * sin, lz: dx * sin + dz * cos };
     };
     for (const collider of cabinColliders) {
-      assert(Math.abs(collider.x) - collider.radius >= 12, `collider at x=${collider.x.toFixed(1)} reaches the lane`);
+      assert(Math.abs(collider.x) - collider.radius >= plan.course.street - 1e-9, `collider at x=${collider.x.toFixed(1)} reaches the lane`);
       assert(collider.radius <= 3, 'the kernel caps a round collider at 3');
       // No circle stands further outside a wall than the eaves do.
       const outside = Math.min(...plan.cabins.map((cabin) => {
@@ -377,8 +417,6 @@ function near(a, b, eps, msg) {
         }
       }
     }
-    const gate = plan.checkpoints.find(g => g.stretch === 'runout');
-    assert(gate && gate.halfWidth <= 12, 'the run-out gate fits between the cabins');
   });
 
   runTest('no invisible lodge collision remains on the east arm', () => {
@@ -423,19 +461,23 @@ function near(a, b, eps, msg) {
     assert(JSON.stringify(a) !== JSON.stringify(c), 'another seed, another layout');
     // Few enough to stay inside the draw budget, enough to read as a thinning forest.
     assert(a.trees.length >= 22 && a.trees.length <= 45, `${a.trees.length} trees`);
-    assert(a.rocks.length >= 9 && a.rocks.length <= 15, `${a.rocks.length} rocks`);
+    // Blue's own course: two gardens of eight boulders and up to five strays.
+    const most = plan.course.gardens * plan.course.gardenRocks * 2 + plan.course.strays;
+    assert(a.rocks.length >= 16 && a.rocks.length <= most, `${a.rocks.length} rocks`);
   });
 
   runTest('obstacles keep the lane, the creek bed, the cabins and the bay clear on every level', () => {
     assert(Difficulty.DIFFICULTIES.length === 4);
     for (const config of Difficulty.DIFFICULTIES) {
       const tier = config.id;
+      const p = D.createLongDescent({ level: tier });
       const line = CourseLine.courseLineFor(config);
       const forestLane = z => line.laneX(z);
+      const lane = z => D.descentLaneX(z, forestLane, p);
       for (const seed of [0x531060d5, 1, 20261225, 0xffffffff]) {
-        const { trees, rocks } = D.descentObstacles(plan, seed, forestLane);
+        const { trees, rocks } = D.descentObstacles(p, seed, forestLane);
         for (const tree of trees) {
-          const off = Math.abs(tree.x - D.descentLaneX(tree.z, forestLane));
+          const off = Math.abs(tree.x - lane(tree.z));
           // No tree below the canonical forest's last chunk row: a new chunk costs draw calls.
           assert(tree.z <= -184 && tree.z > D.TREE_BOTTOM_Z && Math.abs(tree.x) <= D.TREE_HALF_WIDTH, `tree out of bounds at (${tree.x}, ${tree.z})`);
           // The kernel's tree collider is 2.5 wide: 5 keeps a 2.5 m margin on the line.
@@ -444,12 +486,87 @@ function near(a, b, eps, msg) {
           assert(tree.scale > 0.4 && tree.scale < 1.1, `scale ${tree.scale}`);
         }
         for (const rock of rocks) {
-          const radius = Math.max(1.25, Math.min(3, rock.size * 0.75 + 0.75));
-          const off = Math.abs(rock.x - D.descentLaneX(rock.z, forestLane));
-          assert(off - radius >= 8, `${tier}: rock reaches ${(off - radius).toFixed(1)} m from the lane`);
-          assert(rock.z < D.SEAM_Z - 15 && rock.z > -300, `rock at z=${rock.z.toFixed(0)} is in the meadows`);
+          const room = Math.abs(rock.x - lane(rock.z)) - rockRadius(rock.size);
+          assert(room >= p.course.room - 1e-9, `${tier}: a rock leaves ${room.toFixed(2)} m beside the lane`);
+          assert(rock.z < D.SEAM_Z - 5 && rock.z > -300, `rock at z=${rock.z.toFixed(0)} is in the meadows`);
+          assert(p.colliders.every(c => Math.hypot(rock.x - c.x, rock.z - c.z) >= c.radius + rockRadius(rock.size)), `${tier}: a rock stands against a cabin`);
+        }
+        // Where the rider hops or rolls through the creek, the slope is open on both
+        // banks, right across the meadow: from the approach to the end of the landing.
+        const near = { swale: 4, dip: 3, gully: 3 }[p.creek], far = { swale: 8, dip: 9, gully: 20 }[p.creek];
+        for (const rock of rocks) {
+          const past = (-262 + 5 * Math.sin(rock.x / 21 + 0.8)) - rock.z;
+          assert(past <= -(near + 6) || past >= far + 4, `${tier}: a rock stands in the creek's run at z=${rock.z.toFixed(0)}`);
         }
       }
+    }
+  });
+
+  runTest('the lower course tightens from Bunny to Expert', () => {
+    const courses = LEVELS.map(level => D.lowerCourseFor(level));
+    assert(courses.map(c => c.creek).join() === 'swale,dip,gully,gully', 'no hop is asked of a level without a jump');
+    for (let i = 1; i < courses.length; i++) {
+      const easier = courses[i - 1], harder = courses[i];
+      assert(harder.meander > easier.meander, 'the line swings further');
+      assert(harder.gardens * harder.gardenRocks > easier.gardens * easier.gardenRocks, 'more boulders to thread');
+      assert(harder.gardenGap < easier.gardenGap && harder.room < easier.room && harder.street < easier.street, 'less room');
+    }
+    // What the rider meets, measured on the built obstacle lists over several worlds.
+    const seeds = [0x531060d5, 1, 2, 3, 20261225, 0xffffffff];
+    const measured = LEVELS.map((level) => {
+      const p = D.createLongDescent({ level });
+      const lane = laneOf(p);
+      let tightest = Infinity, beside = 0, placed = 0, lineGap = Infinity;
+      for (const seed of seeds) {
+        const rocks = D.descentObstacles(p, seed).rocks;
+        const signed = rocks.map(rock => ({ off: rock.x - lane(rock.z), reach: rockRadius(rock.size) }));
+        for (const { off, reach } of signed) {
+          tightest = Math.min(tightest, Math.abs(off) - reach);
+          if (Math.abs(off) - reach < 12) beside++;
+          placed++;
+        }
+        const left = Math.min(...signed.filter(r => r.off < 0).map(r => -r.off - r.reach));
+        const right = Math.min(...signed.filter(r => r.off > 0).map(r => r.off - r.reach));
+        lineGap = Math.min(lineGap, left + right);
+      }
+      return { level, tightest, lineGap, beside: beside / seeds.length, placed: placed / seeds.length, course: p.course };
+    });
+    for (let i = 0; i < measured.length; i++) {
+      const m = measured[i];
+      near(m.tightest, m.course.room, 1.5, `${m.level}: the tightest spot is the level's room`);
+      // The gap on the line is open on both sides: at least twice the room.
+      assert(m.lineGap >= 2 * m.course.room - 1e-9, `${m.level}: ${m.lineGap.toFixed(1)} m gap on the line`);
+      // Almost every garden boulder is placed: few are lost to the creek or the cabins.
+      const planned = m.course.gardens * m.course.gardenRocks * 2;
+      assert(m.placed >= planned * 0.9, `${m.level}: ${m.placed.toFixed(1)} boulders placed, ${planned} planned in gardens`);
+      if (i === 0) continue;
+      const easier = measured[i - 1];
+      assert(m.tightest < easier.tightest, `${m.level}: tightest spot ${m.tightest.toFixed(2)} m, ${easier.level} ${easier.tightest.toFixed(2)} m`);
+      assert(m.beside > easier.beside && m.placed > easier.placed, `${m.level}: no more boulders than ${easier.level}`);
+    }
+    // Still gentler than the forest's own tightest spot (0.6 m): open ground is skied faster.
+    assert(measured.every(m => m.tightest >= 2.4), measured.map(m => m.tightest.toFixed(2)).join(' '));
+  });
+
+  runTest('the line swings by the level\'s reach and is centred where the street begins', () => {
+    for (const level of LEVELS) {
+      const p = D.createLongDescent({ level });
+      const lane = laneOf(p);
+      let reach = 0;
+      for (let z = -205; z >= -300; z -= 0.25) reach = Math.max(reach, Math.abs(lane(z)));
+      // sin(2*pi*t) * sin(pi*t) peaks at 0.77 of the reach.
+      near(reach, p.course.meander * 0.7698, 0.01, `${level}: reach`);
+      assert(lane(-205) === 0 && lane(-300) === 0 && lane(-320) === 0, `${level}: the line is centred at both ends`);
+    }
+    // With no plan given the line is the active descent's, or Blue's when none is active.
+    assert(D.getActiveDescent() === null);
+    near(D.descentLaneX(-240, () => 0), D.descentLaneX(-240, () => 0, D.createLongDescent({ level: 'blue' })), 0, 'default');
+    const expert = D.createLongDescent({ level: 'expert' });
+    D.setActiveDescent(expert);
+    try {
+      near(D.descentLaneX(-240, () => 0), D.descentLaneX(-240, () => 0, expert), 0, 'active');
+    } finally {
+      D.setActiveDescent(null);
     }
   });
 

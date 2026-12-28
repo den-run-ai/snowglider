@@ -192,6 +192,8 @@ declare global {
     sfxEnabled?: boolean;
     steerPromptEnabled?: boolean;
     arrivalEnabled?: boolean;
+    /** Show the long run's start note under automation (src/ui/long-run-offer.ts). */
+    longRunNoteEnabled?: boolean;
     isArrivalActive?(): boolean;
     /** Re-enable the avalanche release glance under automation (camera-avalanche.ts). */
     avalancheGlanceEnabled?: boolean;

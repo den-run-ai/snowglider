@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
       difficulty, physics_version: rc.PHYSICS_VERSION,
       practice: practice ? 'true' : 'false',
       timing_compromised: compromised ? 'true' : 'false',
-      run_mode: runMode, challenge_entry: entry,
+      run_mode: runMode, course: 'classic', challenge_entry: entry,
     }, 'context contains only bounded fields, never invitation identity or target');
     assert.deepEqual(rc.getRunStamp(), stamp, 'reading attribution must not change the run');
   }

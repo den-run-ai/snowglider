@@ -929,6 +929,144 @@ async function main() {
     check('restart/teardown cleanup restores account controls to their original parent', account.parentElement === document.body);
   }
 
+  // --- The long run's way in and way out (src/ui/long-run-offer.ts) ---
+  // A finished regular run is offered the long run above the level picker. A
+  // long run shows the way back. A crash, a Daily and a practice seed show neither.
+  {
+    const RC = await import('../src/run-context.ts');
+    const D = await import('../src/descent.ts');
+    const session = await import('../src/daily-session.ts');
+    const dailyChallenge = await import('../src/daily-challenge.ts');
+    let saved = null;
+    window.AuthModule = { recordScore: time => { saved = time; }, getCurrentUser: () => null };
+    delete window.ScoresModule;
+    // Earlier scenarios leave a throwing Analytics stub behind.
+    window.firebaseModules = { logEvent: (name, params) => analyticsEvents.push([name, params]) };
+    RC.setRunSeed(null);
+    session.clearDailySession();
+    D.setActiveDescent(null);
+    local.clear();
+    const link = () => /** @type {HTMLAnchorElement | null} */ (document.getElementById('courseSwitch'));
+    const withPicker = (/** @type {ReturnType<typeof makeDeps>} */ deps) => {
+      const picker = document.createElement('div');
+      picker.id = 'finishDifficultyPicker';
+      deps.gameOverOverlay.insertBefore(picker, deps.restartButton);
+      return { ...deps, finishDifficultyPicker: picker };
+    };
+
+    // 1) A classic finish.
+    /** @type {{ url: string, tier: string }[]} */
+    const switches = [];
+    let replayTier = null;
+    /** @type {ReturnType<typeof makeDeps> & { finishDifficultyPicker?: HTMLElement }} */
+    let deps = withPicker(makeDeps({ bestTime: Infinity }));
+    let show = createShowGameOver({
+      ...deps,
+      onSwitchCourse: (url, tier) => { switches.push({ url, tier }); },
+      onReplayDifficultyChange: tier => { replayTier = tier; },
+    });
+    show(FINISH);
+    const actions = document.getElementById('gameOverActions');
+    check('a finished regular run is offered the long run',
+      link()?.querySelector('strong')?.textContent === 'Ski on to the lake'
+      && /not ranked/.test(link()?.textContent ?? ''));
+    check('the offer is the first row of the pinned actions, above the level picker and Restart',
+      actions.classList.contains('has-course-switch') && actions.firstElementChild === link() && link()?.nextElementSibling === deps.finishDifficultyPicker
+      && deps.finishDifficultyPicker.nextElementSibling === deps.restartButton);
+    check('the offer is a real link to the long run on the level played',
+      new URL(link()?.href ?? 'https://x/').searchParams.get('descent') === 'long'
+      && new URL(link()?.href ?? 'https://x/').searchParams.get('play') === 'blue');
+    check('the classic finish itself was recorded as usual', typeof saved === 'number');
+    /** @type {HTMLElement} */ (deps.finishDifficultyPicker.querySelector('[data-difficulty="expert"]')).click();
+    check('the offer follows the level picked for the next run',
+      replayTier === 'expert' && new URL(link()?.href ?? 'https://x/').searchParams.get('play') === 'expert');
+    const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
+    link()?.dispatchEvent(click);
+    check('a click switches the scene in place with that level',
+      click.defaultPrevented && switches.length === 1 && switches[0].tier === 'expert'
+      && /play=expert/.test(switches[0].url) && /descent=long/.test(switches[0].url));
+
+    // 2) A re-shown result never keeps a stale link: a crash offers nothing.
+    deps.state.gameActive = true;
+    show('BANG!!! You hit a tree!');
+    check('a crash on the classic run is offered nothing',
+      link() === null && !actions.classList.contains('has-course-switch'));
+    deps.state.gameActive = true;
+    show(FINISH);
+    check('a later finish shows exactly one offer', document.querySelectorAll('#courseSwitch').length === 1);
+    closeResultFocus(deps.gameOverOverlay, false);
+    check('closing the result (Restart, a level change, teardown) removes the offer',
+      link() === null && !actions.classList.contains('has-course-switch'));
+
+    // 3) An unrecordable finish time is no finish to reward.
+    deps = makeDeps({ bestTime: Infinity, simElapsed: 1 });
+    createShowGameOver(deps)(FINISH);
+    check('a finish with an implausible time is offered nothing', link() === null);
+
+    // 4) A practice seed and a Daily keep their own sheet.
+    RC.setWorldContext(424242, true);
+    deps = makeDeps({ bestTime: Infinity });
+    createShowGameOver(deps)(FINISH);
+    check('a ?seed= practice finish is offered nothing', link() === null);
+    RC.setRunSeed(null);
+    const challenge = dailyChallenge.createDailyChallenge(dailyChallenge.utcDayString(Date.now()), 'blue');
+    session.configureDailySession(new URL(dailyChallenge.buildDailyChallengeUrl(challenge, window.location.href)).search, new Date());
+    deps = makeDeps({ bestTime: Infinity });
+    createShowGameOver(deps)(FINISH);
+    check('a Daily Mountain finish is offered nothing',
+      link() === null && document.getElementById('leaveDailyRun') !== null);
+    closeResultFocus(deps.gameOverOverlay, false);
+    session.clearDailySession();
+
+    // 5) A long run: the way back, after a finish and after a crash.
+    session.configureDailySession('?descent=long', new Date());
+    D.setActiveDescent(D.createLongDescent({ level: 'blue' }));
+    local.clear();
+    saved = null;
+    analyticsEvents.length = 0;
+    switches.length = 0;
+    deps = withPicker(makeDeps({ bestTime: Infinity, simElapsed: 44 }));
+    show = createShowGameOver({ ...deps, onSwitchCourse: (url, tier) => { switches.push({ url, tier }); } });
+    show(FINISH);
+    check('a long-run finish shows the way back to the classic run',
+      link()?.querySelector('strong')?.textContent === 'Back to the classic run'
+      && /180 m · ranked/.test(link()?.textContent ?? ''));
+    check('the way back sits in the pinned actions, above the level picker',
+      document.getElementById('gameOverActions').firstElementChild === link());
+    check('the way back is a real link without the long-run flag',
+      !new URL(link()?.href ?? 'https://x/?descent=long').searchParams.has('descent'));
+    check('a long-run finish says it is not ranked and the classic records are unchanged',
+      /Long run to the lake\. Not ranked: your classic times and boards are unchanged\./
+        .test(document.getElementById('syncStatus')?.textContent ?? ''));
+    check('a long-run finish saves no best, submits no score and is reported as the long course',
+      local.getItem(BTK('blue')) === null && saved === null
+      && analyticsEvents.some(e => e[0] === 'complete_run' && e[1].course === 'long'
+        && e[1].practice === 'true' && e[1].score_eligible === 'false'));
+    link()?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    check('a click on the way back switches the scene to the classic run',
+      switches.length === 1 && switches[0].tier === 'blue' && !/descent/.test(switches[0].url));
+    deps.state.gameActive = true;
+    show('BANG!!! You hit a cabin!');
+    const crashOptions = document.getElementById('crashOptions') ?? document.getElementById('gameOverContent');
+    check('a long-run crash keeps the way back, with the other run options',
+      link()?.querySelector('strong')?.textContent === 'Back to the classic run'
+      && !document.getElementById('gameOverActions').contains(link()) && !!crashOptions?.contains(link()));
+    check('there is never more than one course link', document.querySelectorAll('#courseSwitch').length === 1);
+    closeResultFocus(deps.gameOverOverlay, false);
+    check('closing a long-run result removes the way back', link() === null);
+
+    // 6) An in-page ?test= suite always has the classic course and no link.
+    D.setActiveDescent(null);
+    session.clearDailySession();
+    RC.setRunSeed(null);
+    window.history.replaceState(null, '', '/?test=true');
+    deps = makeDeps({ bestTime: Infinity });
+    createShowGameOver(deps)(FINISH);
+    check('an in-page test suite sees no course link', link() === null);
+    closeResultFocus(deps.gameOverOverlay, false);
+    window.history.replaceState(null, '', '/');
+  }
+
   console.log(`\nRESULT-OVERLAY TEST TOTAL: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }

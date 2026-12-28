@@ -31,8 +31,7 @@ try { Object.defineProperty(global, 'navigator', { value: { webdriver: false }, 
     console.log('  tier    policy  finish   min/median/p95/max (seconds)       top speed   canonical median');
     let lost = 0;
     for (const config of DIFFICULTIES) {
-      const creek = !config.ski.manualJump ? 'swale' : config.line.curviness > 0 ? 'gully' : 'dip';
-      const plan = createLongDescent({ creek });
+      const plan = createLongDescent({ level: config.id });
       // A rider who steers but never tucks: the slowest honest way down.
       const coast = ({ pos, line }) => {
         const err = pos.x - descentLaneX(pos.z - 10, line.laneX);
@@ -58,7 +57,7 @@ try { Object.defineProperty(global, 'navigator', { value: { webdriver: false }, 
         if (policy.mustFinish && times.count !== seeds.length) lost++;
         if (!runs.every(r => Number.isFinite(r.maxSpeed) && Number.isFinite(r.z))) lost++;
       }
-      console.log(`    ${config.id}: course ${plan.courseLength} m, creek ${creek}`);
+      console.log(`    ${config.id}: course ${plan.courseLength} m, creek ${plan.creek}, line swings ${plan.course.meander} m, ${plan.course.gardens} boulder garden(s), street ${plan.course.street} m`);
     }
     console.log('\nLimits: one lane-following controller per policy; hazards cleared (tests/descent-world-tests.js runs the real hazards).');
     console.log('Jump policies may be buried by the slide on Black and Expert, as they are on the canonical course.');
