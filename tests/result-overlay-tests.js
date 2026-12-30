@@ -623,6 +623,31 @@ async function main() {
     check('crash logs a game_over analytics event', analyticsEvents.some(e => e[0] === 'game_over'));
   }
 
+  // A collision can call showGameOver inside the very step that crosses gate one.
+  {
+    const { CourseModule } = await import('../src/course.js');
+    const { markRunStep } = await import('../src/run-telemetry.ts');
+    const gate = CourseModule.firstCheckpointZ;
+    const crashAt = (/** @type {number} */ z, alreadyCrossed = false) => {
+      analyticsEvents.length = 0;
+      const deps = makeDeps({ simElapsed: 7.88, getDifficulty: () => 'bunny' });
+      if (alreadyCrossed) markRunStep(deps.state, 'run_first_checkpoint', 4);
+      createShowGameOver({ ...deps, getRunZ: () => z })('BANG!!! You hit a tree!');
+      return analyticsEvents.filter(([name]) => name === 'run_first_checkpoint' || name === 'game_over');
+    };
+    const impact = crashAt(gate - 0.08);
+    check('a same-step collision reports the recap checkpoint before game_over',
+      impact.map(([name]) => name).join() === 'run_first_checkpoint,game_over'
+      && impact[0][1].sim_bucket === '5_to_20'
+      && /1\/3 checkpoints/.test(document.getElementById('runProgress')?.textContent ?? ''));
+    check('touching the gate plane counts', crashAt(gate)[0][0] === 'run_first_checkpoint');
+    const later = crashAt(gate - 2, true);
+    check('a later crash preserves the first crossing and its original time bucket',
+      later.length === 2 && later[0][0] === 'run_first_checkpoint' && later[0][1].sim_bucket === 'under_5');
+    check('a crash before the gate or with an invalid position cannot add a checkpoint',
+      [gate + 0.01, -Infinity, NaN].every(z => crashAt(z).map(([name]) => name).join() === 'game_over'));
+  }
+
   // Both the animation and result share the dialog's lifetime. Closing it must
   // cancel an unfinished preview even when the effect never resolves.
   {

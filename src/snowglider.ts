@@ -29,7 +29,7 @@ import { rockCollisionRadius, ROCK_COLLISION_MIN_SIZE } from './mountains.js';
 import { AudioModule } from './audio.js';
 import { Sfx } from './sfx.js';
 import { Diag } from './diagnostics.js';
-import { flushRunTelemetry, logPageStep, markRunStep, requestReplay } from './run-telemetry.js';
+import { flushRunTelemetry, logPageStep, logSceneRebuildFailure, markRunStep, requestRunHandoff, type RunHandoff } from './run-telemetry.js';
 import { noop } from './noop.js';
 import { CourseModule } from './course.js';
 import { getActiveDescent } from './descent.js';
@@ -59,7 +59,7 @@ import { createLifecycle } from './game/lifecycle.js';
 import { disposeGame } from './game/teardown.js';
 import { watchContextLoss } from './game/context-loss.js';
 import { showFatalErrorOverlay, resetFatalErrorOverlay } from './ui/fatal-error-overlay.js';
-import { setStartupStatus } from './boot/startup-status.js';
+import { setStartupStatus, startupFailureCause } from './boot/startup-status.js';
 import { scheduleShaderWarmup, warmupStartupScene } from './boot/startup-warmup.js';
 
 // Only the mounted instance owns game listeners, the renderer and the loop.
@@ -75,9 +75,18 @@ if (import.meta.hot) {
   import.meta.hot.dispose(() => window.disposeGame?.());
 }
 
+// A level or course change can fail during construction or async preparation.
+// Context loss has its own handler and disposes the scene before the catch.
+function showSceneRebuildFailure(tier: Difficulty, error: unknown): void {
+  const cause = startupFailureCause({ stage: 'error', error });
+  if (cause) logSceneRebuildFailure(tier, cause);
+  setStartupStatus('error', error);
+  showFatalErrorOverlay(error);
+}
+
 /** A new level needs fresh geometry. Keep the document, audio and the user's
  * original activation while replacing the entire disposable scene. */
-function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?: RenderQualityName): void {
+function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null, previousAutoTier?: RenderQualityName): void {
   // One AbortController owns every game-lifetime DOM listener — the keyboard/touch/resize
   // handlers in Controls, plus those wired below and inside scene-setup/lifecycle (the §4
   // listener-hygiene fix). Threading its `signal` into each addEventListener collapses the
@@ -254,12 +263,12 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
     getDifficulty: () => state.difficulty,
     getRunZ: () => pos.z,
     onPlayDaily: (url, tier) => {
-      replaceScene(tier, url, requestReplay(state));
+      replaceScene(tier, url, requestRunHandoff(state, 'replay'));
     },
     // "Ski on to the lake" after a finish, and "Back to the classic run" after a
     // long run: the same in-place scene swap as the Daily card's.
     onSwitchCourse: (url, tier) => {
-      replaceScene(tier, url, requestReplay(state));
+      replaceScene(tier, url, requestRunHandoff(state, 'course_switch'));
     },
     // Keep the finish-screen tier picker directly above RESTART and reflecting the tier
     // just played, each time the overlay is shown.
@@ -382,7 +391,7 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
     }
   );
 
-  function replaceScene(tier: Difficulty, href: string | undefined, fromReplay: boolean): void {
+  function replaceScene(tier: Difficulty, href: string | undefined, next: RunHandoff | null): void {
     if (disposed) return;
     // The restart and daily buttons are real gestures too. Unlock before the
     // potentially slow terrain build, never from the warmup promise.
@@ -395,16 +404,15 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
       const previousAutoTier = renderQuality.autoTier();
       disposeSnowGlider(true);
       AudioModule.showMessage('Preparing your run…', 6000);
-      mountGame(tier, fromReplay, previousAutoTier);
+      mountGame(tier, next, previousAutoTier);
     } catch (error) {
       window.disposeGame?.();
       AudioModule.clearMessages();
-      setStartupStatus('error', error);
-      showFatalErrorOverlay(error);
+      showSceneRebuildFailure(tier, error);
     }
   }
 
-  function maybeRebuildForRunTier(fromReplay = false): boolean {
+  function maybeRebuildForRunTier(next: RunHandoff | null = null): boolean {
     const tier = state.difficulty;
     if (!runTierNeedsRebuild(tier, state.builtDifficulty, Boolean(window.isTestMode))) return false;
     storeDifficulty(tier);
@@ -414,7 +422,7 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
     const selection = getDailySelection();
     const updateUrl = selection.kind === 'daily' ||
       (selection.kind === 'none' && readRunLaunch(location.search) !== null);
-    replaceScene(tier, updateUrl ? runLaunchUrl(location.href, tier, selection) : undefined, fromReplay);
+    replaceScene(tier, updateUrl ? runLaunchUrl(location.href, tier, selection) : undefined, next);
     return true;
   }
 
@@ -584,7 +592,7 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
     state.bestTime = readStoredBestTime(state.difficulty);
 
     // Reset the snowman to starting position
-    resetSnowman(replay);
+    resetSnowman(handoff);
 
     // Make sure test hooks are available
     Snowman.addTestHooks(pos, showGameOver, Snow.getTerrainHeight);
@@ -918,8 +926,7 @@ function mountGame(requestedTier?: Difficulty, replay = false, previousAutoTier?
     }).catch((error: unknown) => {
       if (disposed) return;
       disposeSnowGlider();
-      setStartupStatus('error', error);
-      showFatalErrorOverlay(error);
+      showSceneRebuildFailure(requestedTier, error);
     });
   }
 }

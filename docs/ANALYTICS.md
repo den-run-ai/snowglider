@@ -102,11 +102,11 @@ event sends a parameter the list lacks.
 | `difficulty` | Run events and page markers | `bunny`, `blue`, `black`, `expert` |
 | `run_attempt`, `run_mode`, `course`, `challenge_entry`, `funnel_version` | Run events | See the funnel below |
 | `sim_bucket` | Run markers | `under_5`, `5_to_20`, `20_plus` |
-| `reason` | `game_over` | The fixed message for what ended the run |
+| `reason` | `game_over`, `scene_rebuild_failed` | Fixed crash message or startup failure category |
 | `score_eligible`, `timing_compromised`, `practice`, `physics_version` | Run events | Ranking context |
 | `level` | `session_health`, `physics_anomaly` | Frame-rate verdict |
 | `error_type`, `error_code`, `error_source` | `client_error`, `unhandled_rejection` | Allowlisted values |
-| `stage` | `share_result` | `intent`, `clipboard`, `handoff` |
+| `stage` | `share_result`, `startup_failed` | Share action (`intent`, `clipboard`, `handoff`) or startup phase (`preload`, `after_play`) |
 | `category` | `feedback_submitted`, `diag_note` | Form or note category |
 
 The custom metrics are `time` (seconds at the result) and `fps` (average frame rate
@@ -166,12 +166,11 @@ These fields emit no challenge date, seed, identifier, nonce or shared target.
 fixed at the playable start, like `run_mode`. `long` is the unranked long run to the
 lake that a finished run is offered on its result sheet (see
 [LONG_DESCENT.md](LONG_DESCENT.md)); such a run always has `practice = true` and
-`score_eligible = false`. Compare `game_start` with `course = long` against
-`complete_run` with `course = classic` to see how many finishers take the offer, and
-split `game_over` and `complete_run` by `course` to keep long runs out of the classic
-completion rate. `course` needs one more event-scoped custom dimension on the property:
-run `npm run analytics:definitions -- --apply` (or add it by hand) after this client is
-deployed. Events sent before the registration cannot be split by it.
+`score_eligible = false`. Count `course_switch_requested` with `course = classic`
+to identify players who took the offer. Direct links can also start a long run.
+Split `game_start`, `game_over` and `complete_run` by `course` to measure each
+course separately. Only events after registration of the event-scoped `course`
+dimension can be split this way in GA4 reports.
 
 `challenge_entry=friend` indicates a run opened from a shared link. A daily link
 qualifies with a valid `beat` target or a single `via=share` marker. Regular and
@@ -191,11 +190,13 @@ in the browser and system groups. New or returning separates first visits from
 players who already knew the game. Five closed GA4 funnels start at `game_start`
 and count active users who reach the first checkpoint, exceed the timing limit,
 crash or finish, crash or finish within 20 seconds, or start again within 10 minutes. A second start can
-follow Reset. A fast crash can increase the 20-second rate.
+follow Reset or a course switch. A fast crash can increase the 20-second rate.
 
 A sixth funnel starts at `replay_requested` and checks for `replay_first_frame`
-within two minutes. Its denominator counts requesters. Older clients can report
-requests without this confirmation. Compare complete days after deployment.
+within two minutes. A seventh applies the same window to `course_switch_requested`
+and `course_switch_first_frame`. Each counts its own requesters. Older clients
+can include course changes in replays or lack frame confirmation. Compare complete
+days after deployment.
 GA4 can match across attempts or sessions, so these are user counts. A later
 successful retry can mask a failed request by the same person.
 Use the first step of each funnel as its denominator. This is not a day-one cohort.
@@ -203,9 +204,11 @@ The separate event table uses distinct total users per event. Users can appear i
 multiple groups. Do not subtract these rows to infer a sequence or an exit count.
 A failed funnel query is marked unavailable. The other reports stay usable.
 
-Seven tables break down crashes by `reason`, starts by `run_attempt` and `app_build`,
-first steering and interruptions by `sim_bucket`, and `run_slow` by `sim_bucket`
-and `app_build`. Each is marked unavailable until its parameter is registered.
+The tables break down starts, finishes, crashes and switches by course, startup
+failures by stage, and crashes and failed scene changes by reason. They also show
+starts by `run_attempt` and `app_build`, first steering and interruptions by
+`sim_bucket`, and `run_slow` by `sim_bucket` and `app_build`. Each is marked
+unavailable until its parameter is registered.
 Check the build label on the client when evaluating a deployment. Cached clients
 can keep running older code. A missing marker on a build from before its introduction
 cannot establish that the corresponding action failed.
@@ -216,9 +219,13 @@ the scene. Menu readiness and loading can occur in either order relative to inpu
 | Page marker | Observation |
 |---|---|
 | `menu_ready`, `play_requested` | A playable start menu was built, then the menu accepted a play request. |
-| `mountain_ready`, `startup_failed` | The startup status reported ready or failed with the menu still open. Very early script failures can precede telemetry. |
+| `mountain_ready`, `startup_failed` | The startup status reported ready or failed with the menu still open. The failure stage is `preload` before a play request or `after_play` after one. Very early script failures can precede telemetry. |
 | `startup_no_graphics`, `startup_load_failed`, `startup_error` | Why the startup counted by `startup_failed` failed, at most one per document. The browser could not create a WebGL context, a script or module did not load, or the game raised another error. A lost context reports `graphics_lost` instead. |
 | `graphics_lost` | A WebGL context loss reached the scene handler. This can happen outside a run. |
+
+After the menu closes, a failed level or course rebuild sends `scene_rebuild_failed`
+with the destination difficulty and one of the three startup causes as its reason.
+It creates no playable attempt. A lost context still has its own marker.
 
 Each run marker fires at most once per playable attempt. Some carry a `sim_bucket`
 of `under_5`, `5_to_20` or `20_plus` based on simulated seconds, with cutoffs at
@@ -234,8 +241,8 @@ do not contain raw input, precise positions, a persistent ID or an input timelin
 | `run_first_steer`, `run_first_tuck` | First sampled single steering direction and first sampled acceleration, independently. |
 | `run_held_steer` | A continuous half second in one steering direction, measured over 30 fixed steps. |
 | `run_input_skew` | A control event was stamped more than 100 ms ahead of the frame clock, so it was applied on arrival. Compare its users with `run_first_steer` by browser. It does not measure the size of the gap. |
-| `run_5s`, `run_first_checkpoint` | Five simulated seconds and crossing the first checkpoint plane, independently. |
-| `run_slow` | More than 250 ms of simulation time was dropped over the attempt. A single long frame can cause this. |
+| `run_5s`, `run_first_checkpoint` | Five simulated seconds and reaching the first checkpoint plane, independently. A collision on the crossing step still counts once. |
+| `run_slow` | More than 250 ms of simulation time was dropped over the attempt. Timing excludes the initial synchronous draw at spawn. A stall between that draw and the first advancing frame still counts. |
 | `run_slow_opening`, `run_slow_spike`, `run_slow_cumulative` | One category per threshold crossing. Opening means the first advancing render had yet to complete. After that, a spike dropped more than 250 ms in one interval, while cumulative loss needed multiple intervals. |
 | `finish_timing_blocked` | A plausible finish on a ranked world lost eligibility due to dropped time. Excludes crashes, practice and invalid finish times. This measures eligibility before any account save. |
 | `run_hidden`, `run_resumed` | A running page went into the background or received pagehide, then became visible again if it resumed. A hidden tab can return. |
@@ -243,6 +250,7 @@ do not contain raw input, precise positions, a persistent ID or an input timelin
 | `result_shown` | The recap was revealed while visible, after any crash or finish preview. |
 | `replay_requested` | Restart or the daily action followed a visible recap. Earlier clients could also report restarts before the recap appeared. This event uses the previous level. |
 | `replay_first_frame` | The destination run rendered after advancing physics following a visible recap and a replay request. Includes same-level retries, level changes and the daily action. Excludes in-game Reset and menu starts. Uses the destination level. |
+| `course_switch_requested`, `course_switch_first_frame` | A player switched between Classic and Long from a visible recap. The request carries the source course. The first frame after advancing physics carries the destination course. These switches are excluded from the replay pair. |
 
 A first desktop run shows the steering keys until the player steers
 ([`steer-prompt.ts`](../src/ui/steer-prompt.ts)). It sends no event of its own.

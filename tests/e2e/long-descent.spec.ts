@@ -14,6 +14,7 @@ const FINISH_REASON = 'You reached the end of the slope!';
 const CANONICAL_WORLD_SEED = 0x531060d5;
 
 type RunWindow = Window & {
+  transitionEvents?: string[];
   pos: { x: number; y: number; z: number };
   velocity: { x: number; z: number };
   gameActive: boolean;
@@ -257,6 +258,14 @@ test.describe('long run to the lake', () => {
     // Three scenes are built in this page under a software renderer.
     test.setTimeout(300_000);
     await prepare(page);
+    await page.addInitScript(() => {
+      const events: string[] = [];
+      (window as unknown as RunWindow).transitionEvents = events;
+      window.firebaseModules = { logEvent(name, params) {
+        if (/^(course_switch|replay)_/.test(name)) events.push(name + '/' + String(params?.course));
+      } };
+    });
+    const transitionEvents = () => page.evaluate(() => (window as unknown as RunWindow).transitionEvents);
     await gotoGame(page, '?intro=off');
     await startGame(page);
     expect((await world(page)).lower).toBe(false);
@@ -292,7 +301,10 @@ test.describe('long run to the lake', () => {
       .filter(([key]) => /best|ghost|split|pending|daily/i.test(key)).sort()));
 
     // Take it: the page stays, the scene is rebuilt as the long run and the run starts.
-    await page.evaluate(() => { (window as Window & { __samePage?: boolean }).__samePage = true; });
+    await page.evaluate(() => {
+      (window as Window & { __samePage?: boolean }).__samePage = true;
+      (window as unknown as RunWindow).transitionEvents!.length = 0;
+    });
     await offer.click();
     await expect(page.locator('#gameOverOverlay')).toBeHidden();
     await page.waitForFunction(() => {
@@ -307,6 +319,7 @@ test.describe('long run to the lake', () => {
     const longHud = await hud(page);
     expect(longHud.remaining).toBeGreaterThan(325);
     expect(longHud.remaining).toBeLessThanOrEqual(340);
+    await expect.poll(transitionEvents).toEqual(['course_switch_requested/classic', 'course_switch_first_frame/long']);
 
     // A level change on the long run's sheet keeps the long run.
     await finishWithTime(page, 58);
@@ -335,6 +348,7 @@ test.describe('long run to the lake', () => {
     // Finish and go back: the canonical, ranked course on the level now picked.
     await finishWithTime(page, 52);
     await expect(back).toContainText('Back to the classic run');
+    await page.evaluate(() => { (window as unknown as RunWindow).transitionEvents!.length = 0; });
     await back.click();
     await page.waitForFunction(() => {
       const w = window as unknown as RunWindow;
@@ -352,6 +366,7 @@ test.describe('long run to the lake', () => {
     const classicHud = await hud(page);
     expect(classicHud.remaining).toBeGreaterThan(165);
     expect(classicHud.remaining).toBeLessThanOrEqual(180);
+    await expect.poll(transitionEvents).toEqual(['course_switch_requested/long', 'course_switch_first_frame/classic']);
     const storedAfter = await page.evaluate(() => JSON.stringify(Object.entries(localStorage)
       .filter(([key]) => /best|ghost|split|pending|daily/i.test(key)).sort()));
     expect(storedAfter, 'the long runs wrote and changed no record').toBe(storedBefore);

@@ -1,7 +1,7 @@
 // @ts-check
 const assert = require('node:assert/strict');
 (async () => {
-  const { logPageStep, markRunStep, requestReplay, runTelemetryContext, prepareRunTelemetry, startRunTelemetry, endRunTelemetry, flushRunTelemetry } = await import('../src/run-telemetry.js');
+  const { logPageStep, logSceneRebuildFailure, markRunStep, requestRunHandoff, runTelemetryContext, prepareRunTelemetry, startRunTelemetry, endRunTelemetry, flushRunTelemetry } = await import('../src/run-telemetry.js');
   const { setWorldContext, setRunSeed, PHYSICS_VERSION } = await import('../src/run-context.js');
   setWorldContext(1234, true);
   assert.deepEqual(runTelemetryContext('expert', true), {
@@ -154,12 +154,13 @@ const assert = require('node:assert/strict');
   markRunStep(progress, 'run_slow', 21);
   endRunTelemetry(progress, { outcome: 'crash', time: 24, timingCompromised: true });
   markRunStep(progress, 'run_first_checkpoint');
-  assert.equal(requestReplay(progress), false, 'a programmatic restart before the recap is not a replay');
+  assert.equal(requestRunHandoff(progress, 'replay'), null, 'a programmatic restart before the recap is not a replay');
   markRunStep(progress, 'result_shown');
   markRunStep(progress, 'result_shown');
-  const replay = requestReplay(progress);
-  assert.equal(replay, true);
-  assert.equal(requestReplay(progress), false, 'duplicate requests do not arm a second replay');
+  const replay = requestRunHandoff(progress, 'replay');
+  assert.equal(replay, 'replay');
+  assert.equal(requestRunHandoff(progress, 'replay'), null, 'duplicate requests do not arm a second replay');
+  assert.equal(requestRunHandoff(progress, 'course_switch'), null);
   window.firebaseModules = { logEvent: record };
   flushRunTelemetry();
   assert.deepEqual(events.map(e => e.name), [
@@ -183,7 +184,7 @@ const assert = require('node:assert/strict');
   startRunTelemetry(destination, 'black');
   markRunStep(destination, 'run_first_frame');
   const failed = {};
-  prepareRunTelemetry(failed, false, true);
+  prepareRunTelemetry(failed, false, 'replay');
   startRunTelemetry(failed, 'blue');
   endRunTelemetry(failed, { outcome: 'crash', time: 0, reason: 'runtime_error' });
   markRunStep(failed, 'run_first_frame');
@@ -192,6 +193,40 @@ const assert = require('node:assert/strict');
   markRunStep(unrelated, 'run_first_frame');
   assert.equal(events.filter(e => e.name === 'replay_first_frame').length, 1,
     'Reset, failed replay and later menu start cannot manufacture a confirmation');
+  events.length = 0;
+  const { createLongDescent, setActiveDescent } = await import('../src/descent.js');
+  const { configureDailySession } = await import('../src/daily-session.js');
+  let source = unrelated;
+  for (const toLong of [true, false]) {
+    endRunTelemetry(source, { outcome: 'finish', time: 65 });
+    assert.equal(requestRunHandoff(source, 'course_switch'), null, 'wait for a visible recap');
+    markRunStep(source, 'result_shown');
+    const next = requestRunHandoff(source, 'course_switch');
+    assert.equal(next, 'course_switch');
+    assert.equal(requestRunHandoff(source, 'replay'), null);
+    assert.equal(requestRunHandoff(source, 'course_switch'), null);
+    configureDailySession(toLong ? '?descent=long' : '');
+    setActiveDescent(toLong ? createLongDescent({ level: 'bunny' }) : null);
+    source = {};
+    prepareRunTelemetry(source, false, next);
+    prepareRunTelemetry(source);
+    startRunTelemetry(source, 'bunny');
+    markRunStep(source, 'run_first_frame', 0.02);
+    markRunStep(source, 'run_first_frame', 0.04);
+  }
+  assert.deepEqual(events.filter(e => /^(course_switch|replay)_/.test(e.name)).map(e => [e.name, e.params.course]), [
+    ['course_switch_requested', 'classic'], ['course_switch_first_frame', 'long'],
+    ['course_switch_requested', 'long'], ['course_switch_first_frame', 'classic'],
+  ]);
+  events.length = 0;
+  delete window.firebaseModules;
+  logPageStep('startup_failed', 'blue');
+  logSceneRebuildFailure('expert', 'startup_no_graphics');
+  window.firebaseModules = { logEvent: record };
+  flushRunTelemetry();
+  assert.deepEqual(events.map(e => e.name), ['startup_failed', 'scene_rebuild_failed']);
+  assert.equal(events[0].params.stage, 'after_play');
+  assert.deepEqual(events[1].params, { difficulty: 'expert', reason: 'startup_no_graphics', funnel_version: 2 });
   events.length = 0;
   const early = {};
   prepareRunTelemetry(early);
@@ -225,7 +260,7 @@ const assert = require('node:assert/strict');
   markRunStep(touch, 'run_hidden');
   markRunStep(touch, 'result_hidden');
   markRunStep(touch, 'result_hidden');
-  assert.equal(requestReplay(touch), false);
+  assert.equal(requestRunHandoff(touch, 'replay'), null);
   markRunStep(touch, 'result_shown');
   prepareRunTelemetry(touch);
   startRunTelemetry(touch, 'blue');

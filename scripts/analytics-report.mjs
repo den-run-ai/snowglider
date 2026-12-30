@@ -422,6 +422,13 @@ async function fetchDefinitions(property, token) {
 // parameter has nothing to read, even for events that carried it.
 const PARAMETER_VIEWS = [
   { title: 'Crashes by reason', event: 'game_over', parameter: 'reason' },
+  { title: 'Startup failures by stage', event: 'startup_failed', parameter: 'stage' },
+  { title: 'Scene rebuild failures by reason', event: 'scene_rebuild_failed', parameter: 'reason' },
+  { title: 'Starts by course', event: 'game_start', parameter: 'course' },
+  { title: 'Finishes by course', event: 'complete_run', parameter: 'course' },
+  { title: 'Crashes by course', event: 'game_over', parameter: 'course' },
+  { title: 'Course switches by source', event: 'course_switch_requested', parameter: 'course' },
+  { title: 'Rendered course switches by destination', event: 'course_switch_first_frame', parameter: 'course' },
   { title: 'Starts by run attempt in the tab', event: 'game_start', parameter: 'run_attempt' },
   { title: 'First steering input by run time', event: 'run_first_steer', parameter: 'sim_bucket' },
   { title: 'Interruptions by run time', event: 'run_hidden', parameter: 'sim_bucket' },
@@ -432,14 +439,15 @@ const PARAMETER_VIEWS = [
 
 const GAMEPLAY_EVENTS = [
   'menu_ready', 'play_requested', 'mountain_ready', 'startup_failed',
-  'startup_no_graphics', 'startup_load_failed', 'startup_error', 'game_start',
+  'startup_no_graphics', 'startup_load_failed', 'startup_error', 'scene_rebuild_failed', 'game_start',
   'run_bunny', 'run_blue', 'run_black', 'run_expert',
   'run_first_frame', 'run_touch', 'run_touch_steer', 'run_first_steer', 'run_held_steer', 'run_first_tuck', 'run_input_skew',
   'run_5s', 'run_first_checkpoint', 'run_hidden', 'run_resumed',
   'run_slow', 'run_slow_opening', 'run_slow_spike', 'run_slow_cumulative',
   'run_automated', 'graphics_lost', 'session_health', 'game_over',
   'complete_run', 'finish_timing_blocked', 'result_hidden', 'result_shown',
-  'replay_requested', 'replay_first_frame', 'game_reset', 'client_error', 'unhandled_rejection',
+  'replay_requested', 'replay_first_frame', 'course_switch_requested', 'course_switch_first_frame',
+  'game_reset', 'client_error', 'unhandled_rejection',
 ];
 
 // A crash and a finish may belong to the same player. Ask GA4 for the ordered
@@ -488,7 +496,7 @@ async function fetchGameplay(runReport, definitions) {
         });
       });
     }
-    const [events, outcomes, earlyOutcomes, replay, checkpoint, handoff, slow] = await Promise.all([
+    const [events, outcomes, earlyOutcomes, replay, checkpoint, handoff, slow, courseSwitch] = await Promise.all([
       milestones,
       funnel({ name: 'result', filterExpression: result }),
       funnel({ name: 'early_result', filterExpression: result, withinDurationFromPriorStep: '20s' }),
@@ -497,8 +505,10 @@ async function fetchGameplay(runReport, definitions) {
       funnel({ name: 'handoff', filterExpression: event('replay_first_frame'),
         withinDurationFromPriorStep: '120s' }, 'replay_requested'),
       funnel({ name: 'slow', filterExpression: event('run_slow') }),
+      funnel({ name: 'switch_frame', filterExpression: event('course_switch_first_frame'),
+        withinDurationFromPriorStep: '120s' }, 'course_switch_requested'),
     ]);
-    return { events, outcomes, earlyOutcomes, replay, checkpoint, handoff, slow };
+    return { events, outcomes, earlyOutcomes, replay, checkpoint, handoff, slow, courseSwitch };
   }
   async function parameterView({ title, event: name, parameter }) {
     if (!definitions.available) return { title, available: false, reason: 'Custom definition check unavailable.' };
@@ -1005,8 +1015,9 @@ export function gameplayHtml(gameplay) {
       ['Result within 20s', data.earlyOutcomes, 'reached'],
       ['Second start within 10m', data.replay, 'reached'],
       ['Replay frame within 2m / requesters', data.handoff, 'reached'],
+      ['Course switch frame within 2m / requesters', data.courseSwitch, 'reached'],
     ].filter(([, report]) => report); // Saved reports can predate individual funnels.
-    const reports = [data.outcomes, data.earlyOutcomes, data.replay, data.checkpoint, data.handoff, data.slow, data.events].filter(Boolean);
+    const reports = [data.outcomes, data.earlyOutcomes, data.replay, data.checkpoint, data.handoff, data.courseSwitch, data.slow, data.events].filter(Boolean);
     const groups = [...new Set(reports.flatMap(report => (report.rows || []).map(r => r.group)))];
     if (!groups.length) {
       const reasons = [...new Set(reports.filter(r => !r.available).map(r => r.reason))];
@@ -1029,7 +1040,7 @@ export function gameplayHtml(gameplay) {
       </tbody></table></div></details>`;
   }
   return `<h3>Gameplay · last 7 complete days</h3>
-    <p class="muted">Counts show active users out of starters, except the replay frame row, which counts users who requested a replay. Second starts include Reset. Only new builds confirm replay frames. Mixed rollout dates can undercount them. The first start in the window can belong to a returning player. Later steps can cross runs and sessions. Timed steps use GA4 event times. Delayed delivery may compress intervals. Missing results can reflect lost events or the end of the window.</p>
+    <p class="muted">Counts show active users out of starters. Replay and course switch rows each use their own requesters. Second starts include Reset and course switches. Earlier builds can count course switches as replays or lack frame markers. Later steps can cross runs and sessions. Timed steps use GA4 event times. Delayed delivery may compress intervals. Missing results can reflect lost events or the end of the window.</p>
     <p class="muted">Each event below counts users separately. Groups can overlap. A dash means no reported row. Overall comes from GA4 funnels only. Each funnel lists up to 15 groups. New milestones increase total event counts even at constant traffic. Compare users and starts across releases.</p>
     ${breakdown('By device', gameplay.device)}
     ${breakdown('By first acquisition channel', gameplay.firstChannel)}

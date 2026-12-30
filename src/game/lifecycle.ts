@@ -6,7 +6,7 @@
 
 import { Controls } from '../controls.js';
 import { getDifficultyConfig } from '../difficulty.js';
-import { prepareRunTelemetry, requestReplay } from '../run-telemetry.js';
+import { prepareRunTelemetry, requestRunHandoff, type RunHandoff } from '../run-telemetry.js';
 import { Snow } from '../snow.js';
 import { Flex } from '../snowman-flex.js';
 import { Expression } from '../snowman-expression.js';
@@ -45,7 +45,7 @@ export interface LifecycleDeps extends
   resetLoopState: () => void;
   resizeScene?: () => void;
   // A level change hands off to another scene instead of resetting this one.
-  maybeRebuildForRunTier?: (replay: boolean) => boolean;
+  maybeRebuildForRunTier?: (handoff: RunHandoff | null) => boolean;
   // Optional AbortSignal tying the game-lifetime DOM listeners wired in initLifecycleUI
   // (reset / camera-toggle / restart buttons) to disposeGame's teardown. Omitted by the
   // lifecycle unit test, which never tears down.
@@ -61,9 +61,9 @@ export function createLifecycle(deps: LifecycleDeps) {
   const touchOpts: AddEventListenerOptions = signal ? { passive: false, signal } : { passive: false };
   signal?.addEventListener('abort', () => closeOverlayFocus(gameOverOverlay, false), { once: true });
 
-  function resetSnowman(replay = false) {
+  function resetSnowman(handoff: RunHandoff | null = null) {
     if (signal?.aborted) return;
-    prepareRunTelemetry(state, state.timingCompromised, replay);
+    prepareRunTelemetry(state, state.timingCompromised, handoff);
     // Rewind the run's RNG streams for the new run (#400/#403 review). WORLD
     // streams (hazards/course) replay from the world seed. The RUN-scoped
     // streams (physics auto-turns, avalanche boulders) re-derive from
@@ -176,8 +176,8 @@ export function createLifecycle(deps: LifecycleDeps) {
 
   function restartGame() {
     if (signal?.aborted) return;
-    const replay = requestReplay(state);
-    if (maybeRebuildForRunTier?.(replay)) return;
+    const handoff = requestRunHandoff(state, 'replay');
+    if (maybeRebuildForRunTier?.(handoff)) return;
     gameOverOverlay.style.display = 'none';
     closeOverlayFocus(gameOverOverlay, false);
     focusGameCanvas();
@@ -204,7 +204,7 @@ export function createLifecycle(deps: LifecycleDeps) {
       }
     }
 
-    resetSnowman(replay);
+    resetSnowman(handoff);
 
     // Resume the background music for the new run (audio is ENABLED — see audio.ts;
     // this is a no-op only if AUDIO_ENABLED is ever set false there).

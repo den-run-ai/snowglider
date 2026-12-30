@@ -169,7 +169,7 @@ const { join } = require('node:path');
       const views = [];
       let timingViews = false;
       globalThis.fetch = async (url, options) => {
-        if (isMetadata(url)) return timingViews ? definitions('is_bot', 'app_build', 'sim_bucket') : definitions('is_bot', 'reason');
+        if (isMetadata(url)) return timingViews ? definitions('is_bot', 'app_build', 'sim_bucket', 'course', 'stage') : definitions('is_bot', 'reason');
         const body = JSON.parse(String(options.body));
         const dimension = body.dimensions?.[0]?.name;
         if (!dimension?.startsWith('customEvent:')) {
@@ -181,7 +181,8 @@ const { join } = require('node:path');
         return Response.json({ rows: [{ dimensionValues: [{ value }], metricValues: [{ value: '4' }, { value: '9' }] }] });
       };
       const viewed = await fetchGa4({}, { ...queryOptions, traffic: 'human', hostname: 'snowglider.ai' });
-      assert.equal(views.length, 1);
+      assert.equal(views.length, 2);
+      assert.equal(views[1].dimensionFilter.andGroup.expressions[2].filter.stringFilter.value, 'scene_rebuild_failed');
       assert.deepEqual(views[0].dimensionFilter.andGroup.expressions.map(e => e.filter.fieldName),
         ['customEvent:is_bot', 'hostName', 'eventName'], 'the event filter narrows the traffic and hostname filters');
       assert.equal(views[0].dimensionFilter.andGroup.expressions[2].filter.stringFilter.value, 'game_over');
@@ -205,6 +206,11 @@ const { join } = require('node:path');
           ['customEvent:is_bot', 'hostName', 'eventName']);
       }
       const timedHtml = gameplayHtml(timed.gameplay);
+      const eventsBy = dimension => views.filter(v => v.dimensions[0].name === dimension)
+        .map(v => v.dimensionFilter.andGroup.expressions[2].filter.stringFilter.value);
+      assert.deepEqual(eventsBy('customEvent:course'), ['game_start', 'complete_run', 'game_over',
+        'course_switch_requested', 'course_switch_first_frame']);
+      assert.deepEqual(eventsBy('customEvent:stage'), ['startup_failed']);
       assert(timedHtml.includes('Starts by app build') && timedHtml.includes('Runs over the timing limit by app build'));
       assert(timedHtml.includes('Runs over the timing limit by run time') && timedHtml.includes('under_5'));
       globalThis.fetch = registeredFetch;
@@ -237,7 +243,7 @@ const { join } = require('node:path');
     };
     const emptyTruncated = await fetchGa4({}, syntheticOptions);
     assert(emptyTruncated.available);
-    assert.equal(reportIndex, 40);
+    assert.equal(reportIndex, 45);
     // Distinct reasons are bounded at 20 across the whole export.
     for (let index = 1; index <= 20; index++) {
       assert(emptyTruncated.warnings.some(w => w.includes('DATA_TRUNCATION_TYPE_PROPERTY') &&
@@ -273,6 +279,7 @@ const { join } = require('node:path');
     // The ordered union comes from GA4. An individual can both crash and win.
     const funnelRequests = [];
     const milestones = ['game_start', 'run_first_checkpoint', 'replay_requested', 'run_touch', 'run_touch_steer',
+      'scene_rebuild_failed', 'course_switch_requested', 'course_switch_first_frame',
       'result_hidden', 'run_slow_opening', 'run_slow_spike', 'run_slow_cumulative', 'finish_timing_blocked', 'run_slow'];
     globalThis.fetch = async (url, options) => {
       if (isMetadata(url)) return definitions();
@@ -302,13 +309,16 @@ const { join } = require('node:path');
     };
     const weekly = await fetchGa4({}, queryOptions);
     assert(weekly.available && weekly.warnings.some(w => w.includes('sampled')));
-    assert.equal(funnelRequests.length, 30);
+    assert.equal(funnelRequests.length, 35);
     assert.deepEqual([...new Set(funnelRequests.map(r => r.body.funnelBreakdown.breakdownDimension.name))],
       ['deviceCategory', 'firstUserDefaultChannelGroup', 'browser', 'operatingSystem', 'newVsReturning']);
     assert(funnelRequests.every(({ url, body }) => url.endsWith('/v1alpha/properties/123:runFunnelReport') &&
       body.funnel.isOpenFunnel === false && body.funnel.steps[0].filterExpression.funnelEventFilter.eventName ===
-        (body.funnel.steps[1].name === 'handoff' ? 'replay_requested' : 'game_start')));
-    const steps = funnelRequests.slice(0, 6).map(r => r.body.funnel.steps[1]);
+        (body.funnel.steps[1].name === 'handoff' ? 'replay_requested' :
+          body.funnel.steps[1].name === 'switch_frame' ? 'course_switch_requested' : 'game_start')));
+    const steps = funnelRequests.slice(0, 7).map(r => r.body.funnel.steps[1]);
+    assert.equal(steps[6].filterExpression.funnelEventFilter.eventName, 'course_switch_first_frame');
+    assert.equal(steps[6].withinDurationFromPriorStep, '120s');
     assert.deepEqual(steps[0].filterExpression.orGroup.expressions.map(e => e.funnelEventFilter.eventName),
       ['complete_run', 'game_over']);
     assert.equal(steps[1].withinDurationFromPriorStep, '20s');
@@ -337,6 +347,7 @@ const { join } = require('node:path');
     assert(table.includes('3 / 7') && table.includes('0 / 7') && table.includes('unsupported &lt;channel&gt;'));
     for (const title of ['By browser', 'By operating system', 'By new or returning']) assert(table.includes(title));
     assert(table.includes('First checkpoint') && table.includes('Replay frame within 2m / requesters') && table.includes('6 / 7'));
+    assert(table.includes('Course switch frame within 2m / requesters'));
     assert(table.includes('Exceeded the timing limit after starting') && table.includes('2 / 7'));
     for (const event of milestones) assert(table.includes(`<td>${event}</td>`));
     const old = { ...device, checkpoint: undefined, handoff: undefined, slow: undefined };
