@@ -21,6 +21,7 @@ function check(name, condition) {
 }
 
 async function main() {
+  const { mock } = require('node:test');
   const { setupDom } = await import('./mocks/dom.mjs');
   const env = setupDom();
 
@@ -257,6 +258,52 @@ async function main() {
     }
   }
 
+  // The first render can block on shader and scene setup. Separate that
+  // synchronous cost from time lost after the draw, even on a hidden start.
+  for (const hidden of [false, true]) {
+    const { Controls } = await import('../src/controls.ts');
+    let now = 1000, paused = hidden, resumed = false, draws = 0;
+    const events = [];
+    window.firebaseModules = { logEvent: name => events.push(name) };
+    const h = makeLoop({
+      state: { difficulty: 'expert', builtDifficulty: 'expert' },
+      avalanche: { active: false, enabled: false },
+      runClockGuard: {
+        isPaused: () => paused,
+        consumeResumed() { const value = resumed; resumed = false; return value; },
+      },
+      renderer: { render() { if (++draws === 1) now += 500; } },
+    });
+    try {
+      mock.method(performance, 'now', () => now);
+      Controls.getControls().right = true;
+      h.loop.startLoop();
+      if (hidden) {
+        check('no spawn draw while hidden', draws === 0 && events.length === 0);
+        paused = false;
+        resumed = true;
+        now += 5000;
+        h.loop.animate(now);
+      }
+      check('the cold draw leaves the player at spawn', draws === 1 && h.state.simElapsed === 0);
+      h.loop.animate(now - 100); // a queued timestamp can predate the completed draw
+      now += STEP_MS;
+      h.loop.animate(now);
+      check('only active time advances physics and held steering survives the cold draw',
+        h.state.simElapsed === 1 / 60 && !h.state.timingCompromised
+        && events.includes('run_first_steer') && events.includes('run_first_frame')
+        && !events.includes('run_slow'));
+      now += 500;
+      h.loop.animate(now);
+      check('the next slow frame still disqualifies the run',
+        h.state.timingCompromised && events.includes('run_slow_spike'));
+    } finally {
+      mock.restoreAll();
+      Controls.resetControls();
+      delete window.firebaseModules;
+    }
+  }
+
   // The same timing guard can trip before any advancing frame, on one
   // later hitch, or across several smaller hitches. Do not count twice.
   for (const [kind, times] of Object.entries({
@@ -365,7 +412,6 @@ async function main() {
   // The ended run can still own a queued rAF when Replay is pressed. Hold it
   // through 500 ms of results, then deliver it one tick into the next run.
   {
-    const { mock } = require('node:test');
     let now = 1000;
     const h = makeLoop();
     const lifecycle = createLifecycle(/** @type {any} */ ({

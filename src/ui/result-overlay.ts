@@ -308,6 +308,13 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     // legitimately fast Black finish (below Blue's floor) would be treated as invalid and
     // lose its local best/ghost/result panel. Blue's floor == the global floor, unchanged.
     const hasValidFinishTime = isPlausibleForTier(finishTime, tier);
+    // A collision can end the run inside the step that crosses the first gate,
+    // before the loop records it. Use the recap's position while the attempt
+    // is still open. markRunStep ignores gates already reported by the loop.
+    const runZ = deps.getRunZ?.();
+    if (runZ !== undefined && Number.isFinite(runZ) && runZ <= CourseModule.firstCheckpointZ) {
+      markRunStep(state, 'run_first_checkpoint', finishTime);
+    }
     endRunTelemetry(state, {
       outcome: reason === FINISH_REASON ? 'finish' : 'crash',
       time: finishTime,
@@ -491,7 +498,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     }
     content.querySelector('#runProgress')?.remove();
     const progress = buildRunProgress(tier, reason, finished,
-      state.timingCompromised === true || (finished && !hasValidFinishTime), deps.getRunZ?.());
+      state.timingCompromised === true || (finished && !hasValidFinishTime), runZ);
     if (progress) gameOverDetail.after(progress);
     // On a first crash, let the distance and next move speak for themselves.
     bestTimeDisplay.hidden = !finished && (daily ? previousDailyBest === null

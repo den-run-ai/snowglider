@@ -37,7 +37,7 @@ export const CUSTOM_DIMENSIONS = [
   { parameterName: 'sim_bucket', displayName: 'Run time bucket',
     description: 'Simulated seconds at a run marker: under_5, 5_to_20 or 20_plus.', events: 'run markers' },
   { parameterName: 'reason', displayName: 'Crash reason',
-    description: 'Fixed message for what ended a run.', events: 'game_over' },
+    description: 'Fixed crash message or scene rebuild failure category.', events: 'game_over, scene_rebuild_failed' },
   { parameterName: 'score_eligible', displayName: 'Score eligible',
     description: 'true when a finish could count on a ranked board.', events: 'complete_run' },
   { parameterName: 'timing_compromised', displayName: 'Timing compromised',
@@ -55,7 +55,7 @@ export const CUSTOM_DIMENSIONS = [
   { parameterName: 'error_source', displayName: 'Error source',
     description: 'Where the error was caught.', events: 'client_error, unhandled_rejection' },
   { parameterName: 'stage', displayName: 'Share stage',
-    description: 'intent, clipboard or handoff.', events: 'share_result' },
+    description: 'Share action or startup phase (preload or after_play).', events: 'share_result, startup_failed' },
   { parameterName: 'category', displayName: 'Report category',
     description: 'Feedback form category or diagnostic note category.', events: 'feedback_submitted, diag_note' },
 ];

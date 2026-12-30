@@ -401,8 +401,10 @@ line.
   rider at the moment the run starts. The note is skipped under automation
   unless a test sets `window.testHooks.longRunNoteEnabled`.
 - **Analytics.** A long run stays a practice run (`run_mode: practice`). The
-  `course` label tells it from a `?seed=` practice run. Taking the offer sends
-  no event of its own: the next `game_start` carries `course: long`.
+  `course` label tells it from a `?seed=` practice run. The offer and return
+  link send `course_switch_requested` on the source course, followed by
+  `course_switch_first_frame` on the destination once physics advances and the
+  frame renders. Both directions are tracked separately from replays.
 
 ## Known gaps
 

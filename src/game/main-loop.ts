@@ -653,6 +653,7 @@ export function createMainLoop(deps: MainLoopDeps) {
 
   // --- Animation Loop (fixed-timestep accumulator) ---
   let lastTime = 0;
+  let awaitingSpawnDraw = false;
   let accumulator = 0;
   // Wall-clock seconds of THIS RUN's physics time discarded by the stall guards
   // (the frame-delta ceiling + the spiral-guard accumulator drop). Dropping time
@@ -976,6 +977,13 @@ export function createMainLoop(deps: MainLoopDeps) {
       // A quality change can resize the shadow map on this very frame.
       shadowTracker.update(sunDirScratch);
       renderer.render(scene, camera);
+      if (awaitingSpawnDraw) {
+        // The zero-step spawn draw can synchronously compile shaders and upload
+        // the rebuilt mountain. Start timing when it returns, even if the page
+        // was hidden at launch. A stall before the next rAF still counts.
+        awaitingSpawnDraw = false;
+        lastTime = Math.max(lastTime, performance.now());
+      }
       if (!renderedProgress && substeps > 0) {
         renderedProgress = true;
         markRunStep(state, 'run_first_frame', simTime);
@@ -1013,6 +1021,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     // An early Replay or in-game Reset reuses the pending animation frame.
     // Count only time since this reset, including any genuine stall after it.
     lastTime = frameOrigin;
+    awaitingSpawnDraw = false;
     steerTicks = 0;
     steerSeen = false;
     steerPromptUp = false;
@@ -1053,6 +1062,7 @@ export function createMainLoop(deps: MainLoopDeps) {
   // Only a stopped loop needs a new frame chain. Render at zero delta first.
   function startLoop(keepWeather = false) {
     resetLoopState(keepWeather);
+    awaitingSpawnDraw = true;
     animate(lastTime);
   }
 

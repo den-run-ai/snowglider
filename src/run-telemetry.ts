@@ -1,4 +1,5 @@
 import { isAutomatedClient } from './analytics-env.js';
+import type { StartupFailureCause } from './boot/startup-status.js';
 import type { Difficulty } from './difficulty.js';
 import { getDailySelection, getSharedRun, isSharedDaily } from './daily-session.js';
 import { getActiveDescent } from './descent.js';
@@ -33,6 +34,7 @@ export function runTelemetryContext(
 }
 
 type RunAttempt = 'first' | 'second' | 'later';
+export type RunHandoff = 'replay' | 'course_switch';
 type RunEventName = 'game_start' | 'game_reset' | 'complete_run' | 'game_over';
 type PageStep = 'menu_ready' | 'play_requested' | 'mountain_ready' | 'startup_failed'
   | 'startup_no_graphics' | 'startup_load_failed' | 'startup_error' | 'graphics_lost';
@@ -41,9 +43,10 @@ type RunStep = 'run_automated' | 'run_bunny' | 'run_blue' | 'run_black' | 'run_e
   | 'run_touch' | 'run_touch_steer' | 'result_hidden'
   | 'run_slow_opening' | 'run_slow_spike' | 'run_slow_cumulative'
   | 'run_first_steer' | 'run_input_skew' | 'run_5s' | 'run_first_checkpoint' | 'run_slow'
-  | 'run_hidden' | 'run_resumed' | 'result_shown' | 'replay_requested' | 'replay_first_frame';
+  | 'run_hidden' | 'run_resumed' | 'result_shown' | 'replay_requested' | 'replay_first_frame'
+  | 'course_switch_requested' | 'course_switch_first_frame';
 interface PendingEvent {
-  name: RunEventName | RunStep | PageStep | 'finish_timing_blocked';
+  name: RunEventName | RunStep | PageStep | 'finish_timing_blocked' | 'scene_rebuild_failed';
   params: Record<string, string | number>;
 }
 interface Batch {
@@ -53,7 +56,7 @@ interface Batch {
 interface TrackedRun extends Batch {
   steps: Set<RunStep>;
   started: boolean;
-  replay: boolean;
+  handoff: RunHandoff | null;
   ended: boolean;
   context: Record<string, string | number>;
 }
@@ -130,8 +133,17 @@ const pageSteps = new Set<PageStep>();
 export function logPageStep(name: PageStep, difficulty: Difficulty): boolean {
   if (pageSteps.has(name)) return false;
   pageSteps.add(name);
-  logRunEvent({ queued: [], discarded: false }, name, { difficulty, funnel_version: 2 });
+  const params: PendingEvent['params'] = { difficulty, funnel_version: 2 };
+  if (name === 'startup_failed') params.stage = pageSteps.has('play_requested') ? 'after_play' : 'preload';
+  logRunEvent({ queued: [], discarded: false }, name, params);
   return true;
+}
+
+/** The menu is already closed and there is no playable destination attempt.
+ * Keep the diagnostic independent of the disposed scene and any prior run. */
+export function logSceneRebuildFailure(difficulty: Difficulty, reason: StartupFailureCause): void {
+  const batch: Batch = { queued: [], discarded: false };
+  logRunEvent(batch, 'scene_rebuild_failed', { difficulty, reason, funnel_version: 2 });
 }
 
 /** One observation of each boundary per playable attempt. The outcome and
@@ -145,7 +157,8 @@ export function markRunStep(state: object, name: RunStep, seconds?: number): voi
     if (name === 'run_touch' || name === 'run_touch_steer') run.steps.add(name);
     return;
   }
-  const postRun = name === 'result_shown' || name === 'replay_requested' || name === 'result_hidden';
+  const postRun = name === 'result_shown' || name === 'replay_requested' ||
+    name === 'course_switch_requested' || name === 'result_hidden';
   if (run.ended !== postRun) return;
   if (name === 'result_hidden' && run.steps.has('result_shown')) return;
   if (name === 'run_resumed' && !run.steps.has('run_hidden')) return;
@@ -156,32 +169,37 @@ export function markRunStep(state: object, name: RunStep, seconds?: number): voi
   }
   if (name === 'run_slow') run.context.timing_compromised = params.timing_compromised = 'true';
   logRunEvent(run, name, params);
-  if (name === 'run_first_frame' && run.replay) markRunStep(state, 'replay_first_frame', seconds);
+  if (name === 'run_first_frame') {
+    if (run.handoff === 'replay') markRunStep(state, 'replay_first_frame', seconds);
+    if (run.handoff === 'course_switch') markRunStep(state, 'course_switch_first_frame', seconds);
+  }
 }
 
 /** Carry only this decision into the destination attempt. A failed remount
  * cannot arm an unrelated start, and no previous scene is retained. */
-export function requestReplay(state: object): boolean {
+export function requestRunHandoff(state: object, kind: RunHandoff): RunHandoff | null {
   const run = runs.get(state);
-  if (!run?.ended || !run.steps.has('result_shown') || run.steps.has('replay_requested')) return false;
-  markRunStep(state, 'replay_requested');
-  return run.steps.has('replay_requested');
+  if (!run?.ended || !run.steps.has('result_shown') ||
+      run.steps.has('replay_requested') || run.steps.has('course_switch_requested')) return null;
+  if (kind === 'replay') markRunStep(state, 'replay_requested');
+  else markRunStep(state, 'course_switch_requested');
+  return run.steps.has(kind === 'replay' ? 'replay_requested' : 'course_switch_requested') ? kind : null;
 }
 
 /** Prepare an attempt without claiming that the intro/assets have handed off.
  * Only replacing a previously playable attempt counts as the legacy reset event. */
-export function prepareRunTelemetry(state: object, timingCompromised = false, replay = false): void {
+export function prepareRunTelemetry(state: object, timingCompromised = false, handoff: RunHandoff | null = null): void {
   const previous = runs.get(state);
   // A repeated activation or a reset during the intro still prepares the same
   // handoff. Once play starts, a later Reset belongs to a separate attempt.
-  if (previous?.replay && !previous.started) replay = true;
+  if (previous?.handoff && !previous.started) handoff = previous.handoff;
   if (previous?.started) {
     logRunEvent(previous, 'game_reset', {
       ...previous.context,
       timing_compromised: timingCompromised ? 'true' : 'false',
     });
   }
-  runs.set(state, { replay, started: false, ended: false, steps: new Set(), context: {}, queued: [], discarded: false });
+  runs.set(state, { handoff, started: false, ended: false, steps: new Set(), context: {}, queued: [], discarded: false });
 }
 
 /** Called from the first active, visible loop frame, including Reset/Restart.
@@ -191,7 +209,7 @@ export function startRunTelemetry(state: object, difficulty: Difficulty): void {
   const current = runs.get(state);
   if (current?.started || current?.ended) return;
   const context = { ...runTelemetryContext(difficulty), run_attempt: nextRunAttempt(), funnel_version: 2 };
-  const run: TrackedRun = { replay: current?.replay ?? false, started: true, ended: false, steps: new Set(), context, queued: [], discarded: false };
+  const run: TrackedRun = { handoff: current?.handoff ?? null, started: true, ended: false, steps: new Set(), context, queued: [], discarded: false };
   runs.set(state, run);
   logRunEvent(run, 'game_start', { ...context });
   // The fixed event names are queryable even before GA4 custom dimensions
