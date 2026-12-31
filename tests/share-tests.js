@@ -78,11 +78,11 @@ async function main() {
   check('ambiguous, stale, unversioned, non-integer or implausible times are ignored',
     [query + '&target=24500', query + '&play=bunny', query + '&via=share', query + '&seed=123',
       query + '&runv=2', query.replace('runv=', 'v='), query.replace(/runv=.*/, 'runv=0'),
-      ...['14999', '600001', '24500.0', '2e4', 'Infinity', '-1', ''].map(t => query.replace('24500', t))]
+      ...['10999', '600001', '24500.0', '2e4', 'Infinity', '-1', ''].map(t => query.replace('24500', t))]
       .every(input => readSharedRun(input)?.targetMs == null));
   const noTarget = 'https://snowglider.ai/?play=blue&via=share';
   check('compromised runs, bad clocks and wipeouts never issue targets or records',
-    [{ practice: true }, { crashed: true }, { time: 14.9 }, { time: Infinity }].every(opts => {
+    [{ practice: true }, { crashed: true }, { time: 10.9 }, { time: Infinity }].every(opts => {
       const result = buildResultShareData(opts.time ?? 24.5, true, dirty, { ...opts, difficulty: 'blue' });
       return result.url === noTarget && !/personal best|beat my run|I finished/.test(result.text);
     }));

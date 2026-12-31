@@ -100,6 +100,12 @@ try { Object.defineProperty(global, 'navigator', { value: { webdriver: false }, 
     console.log(`    configured floor ${config.minScoreTime}s (${config.ranked ? 'ranked' : 'practice'}); tier client/server floor ${floor}s would reject ${rejected}/${finishes.length} measured finishes`);
     // A currently ranked floor must at least accept every honest sampled finish.
     if (config.ranked && finishes.some(r => r.time < config.minScoreTime || r.time < floor)) failed++;
+    // It must also leave the review margin under the observed peak speed. Physics v8
+    // shipped faster runs on the v4 floors, which left Blue's floor above this bound.
+    if (config.ranked && Math.max(config.minScoreTime, floor) > candidate) {
+      console.log(`    FAIL: ${config.id} floor ${Math.max(config.minScoreTime, floor)}s is above the ${candidate}s review candidate`);
+      failed++;
+    }
   }
   console.log('\nLimits: fixed canonical tier terrain, 60 gameplay seeds, one corridor-following controller, three jump policies; hazards cleared.');
   console.log('A sampled maximum speed is NOT a proven speed cap. Faster untested lines are not evidence of forgery.');

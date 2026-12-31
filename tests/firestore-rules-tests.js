@@ -452,8 +452,9 @@ async function main() {
 
   await runTest('historical score fields do not block profile-only updates', async () => {
     const alice = dbFor('alice');
+    // Each tier's own floor: on v8 Bunny's floor is above Blue's.
     const historicalFields = Object.fromEntries(REMOTE_SCORE_SCHEMAS.flatMap(schema =>
-      schema.tiers.map(({ field }) => [field, schema.minTime + 1])));
+      schema.tiers.map(({ field, minTime }) => [field, minTime + 1])));
     // Admin seed models an account created by every earlier deployed client.
     await seed(async admin => {
       await setDoc(doc(admin, 'users', 'alice'), { ...profile(), ...historicalFields });
@@ -490,17 +491,17 @@ async function main() {
     const alice = dbFor('alice');
     const ref = doc(alice, 'users', 'alice');
     const allFields = Object.fromEntries(REMOTE_SCORE_SCHEMAS.flatMap(schema =>
-      schema.tiers.map(({ field }) => [field, schema.minTime + 2])));
+      schema.tiers.map(({ field, minTime }) => [field, minTime + 2])));
     await assertSucceeds(setDoc(ref, { ...profile(), ...allFields }));
     for (const schema of REMOTE_SCORE_SCHEMAS.slice(0, -1)) {
-      const olderImprovement = Object.fromEntries(schema.tiers.map(({ field }) => [field, schema.minTime + 1]));
+      const olderImprovement = Object.fromEntries(schema.tiers.map(({ field, minTime }) => [field, minTime + 1]));
       await assertSucceeds(setDoc(ref, olderImprovement, { merge: true }));
     }
     const snapshot = await assertSucceeds(getDoc(ref));
     for (const [index, schema] of REMOTE_SCORE_SCHEMAS.entries()) {
-      const expected = schema.minTime + (index === REMOTE_SCORE_SCHEMAS.length - 1 ? 2 : 1);
-      for (const { field } of schema.tiers) {
-        if (snapshot.data()[field] !== expected) throw new Error(`Cached-client update changed ${field}`);
+      const improved = index === REMOTE_SCORE_SCHEMAS.length - 1 ? 2 : 1;
+      for (const { field, minTime } of schema.tiers) {
+        if (snapshot.data()[field] !== minTime + improved) throw new Error(`Cached-client update changed ${field}`);
       }
     }
   });

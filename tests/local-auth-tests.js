@@ -109,8 +109,8 @@ async function main() {
   check('ScoresModule.isValidScoreTime exposes the validator',
     Scores.isValidScoreTime(42) === true && Scores.isValidScoreTime(0) === false);
   check('local validation accepts the steep-course floor and rejects unknown levels',
-    Scores.isValidScoreTime(12, 'black') && Scores.isValidScoreTime(12, 'expert')
-    && !Scores.isValidScoreTime(12, 'blue') && !Scores.isValidScoreTime(40, 'bogus'));
+    Scores.isValidScoreTime(9, 'black') && Scores.isValidScoreTime(9, 'expert')
+    && !Scores.isValidScoreTime(9, 'blue') && !Scores.isValidScoreTime(40, 'bogus'));
 
   // --- ScoresModule.recordScore branches ---
   Scores.recordScore('not-a-number'); // invalid -> early return, no write

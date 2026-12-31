@@ -138,10 +138,13 @@ jobs:
 
   # Group by measured work, not file count. WebKit runs more cases but does
   # not record V8 coverage. Two workers per runner matches the original suite.
+  # The desktop group takes 15 to 25 minutes depending on the runner. At a
+  # 25-minute limit it was cancelled three times with every test passed, while
+  # it was still saving its report and coverage.
   ui:
     name: Playwright UI (${{ matrix.group }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     container: &playwright
       image: mcr.microsoft.com/playwright:v1.61.0-noble
     strategy:

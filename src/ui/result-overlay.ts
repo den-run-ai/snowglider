@@ -39,6 +39,7 @@ import { showArrivalPreview, type ArrivalEffect } from './arrival-preview.js';
 import type { CrashClip } from './crash-clip.js';
 import { buildDailyResultSummary, formatFriendComparison, regularMountainUrl } from './daily-mountain.js';
 import { courseSwitchFor, createCourseSwitch } from './long-run-offer.js';
+import { createMeadowOffer, meadowOfferFor } from './meadow-offer.js';
 import { isTestModeSearch } from '../test-mode.js';
 
 export function isValidScoreTime(time: number): boolean {
@@ -155,6 +156,9 @@ export interface ResultOverlayDeps {
   /** Swap the scene for the long run to the lake, or back to the classic run
    *  (src/ui/long-run-offer.ts). Omitted => the link loads its address instead. */
   onSwitchCourse?: (url: string, tier: Difficulty) => void;
+  /** Swap the scene for the Practice meadow (src/ui/meadow-offer.ts). Omitted =>
+   *  the crash sheet does not offer it. */
+  onPracticeMeadow?: () => void;
   // Optional finish-screen difficulty picker. The result screen owns its controls
   // so both level selectors choose the same next run before the terrain rebuild.
   finishDifficultyPicker?: HTMLElement;
@@ -199,6 +203,7 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
   let leaderboardPanel: LeaderboardPanel | null = null;
   let dailyReturn: ReturnType<typeof createDailyReturn> | null = null;
   let courseSwitch: ReturnType<typeof createCourseSwitch> | null = null;
+  let meadowOffer: ReturnType<typeof createMeadowOffer> | null = null;
   let runNotice: HTMLElement | null = null;
   const finishPicker = finishDifficultyPicker ? buildDifficultyPicker(finishDifficultyPicker, {
     initial: getDifficulty ? getDifficulty() : readStoredDifficulty(),
@@ -213,6 +218,8 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     courseSwitch?.dispose();
     courseSwitch = null;
     actions.classList.remove('has-course-switch');
+    meadowOffer?.dispose();
+    meadowOffer = null;
   }
 
   function selectReplayDifficulty(tier: Difficulty): void {
@@ -566,6 +573,17 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
         // The landscape action row wraps only when it carries the link.
         actions.classList.add('has-course-switch');
       }
+    }
+    // A crash on a regular run offers the Practice meadow: under the coaching tip
+    // until the level has a finish on this device, then with the other run options.
+    const meadowPlace = deps.onPracticeMeadow ? meadowOfferFor({
+      finished, daily: daily !== null, practice: getRunStamp().practice,
+      hasFinish: state.bestTime !== Infinity, testMode: isTestModeSearch(window.location.search),
+    }) : null;
+    if (meadowPlace && deps.onPracticeMeadow) {
+      meadowOffer = createMeadowOffer(meadowPlace, deps.onPracticeMeadow);
+      if (meadowPlace === 'more') extra.appendChild(meadowOffer.element);
+      else (progress ?? gameOverDetail).after(meadowOffer.element);
     }
     // After the daily card: it is what records today's finish in the streak.
     runNotice?.remove();

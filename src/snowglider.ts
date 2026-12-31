@@ -281,6 +281,10 @@ function mountGame(run?: Difficulty | 'meadow', handoff: RunHandoff | null = nul
     onSwitchCourse: (url, tier) => {
       replaceScene(tier, url, requestRunHandoff(state, 'course_switch'));
     },
+    // "Practice on the open meadow" after a crash: the same swap, to the meadow.
+    onPracticeMeadow: () => {
+      replaceScene('meadow', undefined, requestRunHandoff(state, 'course_switch'));
+    },
     // Keep the finish-screen tier picker directly above RESTART and reflecting the tier
     // just played, each time the overlay is shown.
     finishDifficultyPicker,
@@ -584,7 +588,7 @@ function mountGame(run?: Difficulty | 'meadow', handoff: RunHandoff | null = nul
   // Audio is ENABLED (AUDIO_ENABLED = true in audio.ts — the simplified native HTML5
   // <audio> implementation); the music calls below are real. Several Howler-era API
   // names are kept as compat stubs in audio.ts, noted per call site.
-  window.initializeGameWithAudio = function(practice) {
+  window.initializeGameWithAudio = function() {
     if (disposed || startInProgress || state.gameActive) return false;
     startInProgress = true;
     cancelShaderWarmup();
@@ -595,10 +599,6 @@ function mountGame(run?: Difficulty | 'meadow', handoff: RunHandoff | null = nul
     if (!requestedTier) {
       AudioModule.startAudio();
       Sfx.unlock();
-      if (practice === 'meadow') {
-        replaceScene('meadow', undefined, null);
-        return true;
-      }
       const pickedTier = window.SnowGliderStartMenu?.getSelectedDifficulty?.();
       state.difficulty = resolveActiveDifficulty(pickedTier);
       if (maybeRebuildForRunTier()) return true;

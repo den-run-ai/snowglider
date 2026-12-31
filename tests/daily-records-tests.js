@@ -51,7 +51,7 @@ const assert = require('node:assert/strict');
   }
   assert.equal(records.recordDailyBest(challenge, stamp, 'black', 23).status, 'ineligible');
   assert.equal(records.recordDailyBest(challenge, stamp, 'blue', 23, true).status, 'ineligible');
-  for (const time of [NaN, Infinity, 0, -1, 14.99, 601]) {
+  for (const time of [NaN, Infinity, 0, -1, 10.99, 601]) {
     assert.equal(records.recordDailyBest(challenge, stamp, 'blue', time).status, 'ineligible');
   }
   assert.equal(records.readDailyBest(challenge), 24000);

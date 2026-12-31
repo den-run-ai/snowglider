@@ -49,10 +49,10 @@ async function main() {
   check('NaN rejected', store.isPlausibleTierTime('blue', NaN) === false);
   check('Infinity rejected', store.isPlausibleTierTime('blue', Infinity) === false);
   check('string rejected', store.isPlausibleTierTime('blue', '30') === false);
-  // Black/Expert legitimately finish below Blue's 15 s floor (their floor is 10 s).
-  check('Black time below the Blue floor is valid (14 s)', store.isPlausibleTierTime('black', 14) === true);
-  check('Expert time below the Blue floor is valid (14 s)', store.isPlausibleTierTime('expert', 14) === true);
-  check('Black time below the BLACK floor rejected (9 s)', store.isPlausibleTierTime('black', 9) === false);
+  // Black/Expert legitimately finish below Blue's 11 s floor (their floor is 8 s).
+  check('Black time below the Blue floor is valid (10 s)', store.isPlausibleTierTime('black', 10) === true);
+  check('Expert time below the Blue floor is valid (10 s)', store.isPlausibleTierTime('expert', 10) === true);
+  check('Black time below the BLACK floor rejected (7 s)', store.isPlausibleTierTime('black', 7) === false);
 
   // --- Throw-safe primitives never throw when storage is unavailable ---
   const bad = throwingStorage();

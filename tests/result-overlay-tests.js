@@ -1092,6 +1092,107 @@ async function main() {
     window.history.replaceState(null, '', '/');
   }
 
+  // ---- The Practice meadow is offered after a crash (src/ui/meadow-offer.ts) ----
+  // It has no start-screen control. A crash on a regular run offers it: under the
+  // coaching tip until the level has a finish on this device, then under
+  // "Share & more". Finishes, Daily, practice seeds and long runs are offered nothing.
+  console.log('\n--- the crash sheet offers the Practice meadow ---');
+  {
+    const RC = await import('../src/run-context.ts');
+    const D = await import('../src/descent.ts');
+    const session = await import('../src/daily-session.ts');
+    const dailyChallenge = await import('../src/daily-challenge.ts');
+    RC.setRunSeed(null);
+    session.clearDailySession();
+    D.setActiveDescent(null);
+    local.clear();
+    const CRASH = 'BANG!!! You hit a tree!';
+    const offer = () => /** @type {HTMLButtonElement | null} */ (document.getElementById('meadowOffer'));
+    let starts = 0;
+    const onPracticeMeadow = () => { starts++; };
+
+    // 1) No finish on this level yet: the offer sits under the coaching tip.
+    let deps = makeDeps({ bestTime: Infinity });
+    let show = createShowGameOver({ ...deps, onPracticeMeadow });
+    show(CRASH);
+    const progress = document.getElementById('runProgress');
+    check('a first crash offers the meadow in words a beginner can act on',
+      offer()?.querySelector('strong')?.textContent === 'Practice on the open meadow'
+      && /No rocks or trees · not timed/.test(offer()?.textContent ?? ''));
+    check('the offer sits directly under the run progress and its tip, outside the hidden options',
+      !!progress && progress.nextElementSibling === offer()
+      && !document.getElementById('crashOptions')?.contains(offer())
+      && !document.getElementById('gameOverActions')?.contains(offer()));
+    check('the offer is one labelled button', offer()?.tagName === 'BUTTON' && offer()?.type === 'button'
+      && offer()?.getAttribute('aria-label') === 'Practice on the open meadow. No rocks or trees · not timed');
+    offer()?.click();
+    offer()?.click();
+    check('a click starts the meadow once, however often it is pressed', starts === 1 && offer()?.disabled === true);
+
+    // 2) A re-shown sheet never stacks offers, and a finish removes it.
+    deps.state.gameActive = true;
+    show(CRASH);
+    check('a second crash shows exactly one fresh offer',
+      document.querySelectorAll('#meadowOffer').length === 1 && offer()?.disabled === false);
+    deps.state.gameActive = true;
+    show(FINISH);
+    check('a finish is offered the long run, never the meadow',
+      offer() === null && document.getElementById('courseSwitch') !== null);
+    deps.state.gameActive = true;
+    show(CRASH);
+    closeResultFocus(deps.gameOverOverlay, false);
+    check('closing the result (Restart, a level change, teardown) removes the offer', offer() === null);
+
+    // 3) A level already finished on this device keeps the sheet as it was: the
+    //    offer moves under "Share & more".
+    deps = makeDeps({ bestTime: 31.5 });
+    createShowGameOver({ ...deps, onPracticeMeadow })(CRASH);
+    check('after a finish on the level, the offer moves under Share & more',
+      !!document.getElementById('crashOptions')?.contains(offer())
+      && document.getElementById('runProgress')?.nextElementSibling !== offer());
+    closeResultFocus(deps.gameOverOverlay, false);
+
+    // 4) Without the scene-swap hook there is nothing to offer.
+    deps = makeDeps({ bestTime: Infinity });
+    createShowGameOver(deps)(CRASH);
+    check('a host without the meadow hook shows no offer', offer() === null);
+    closeResultFocus(deps.gameOverOverlay, false);
+
+    // 5) A practice seed, a Daily and a long run keep their own sheets.
+    RC.setWorldContext(424242, true);
+    deps = makeDeps({ bestTime: Infinity });
+    createShowGameOver({ ...deps, onPracticeMeadow })(CRASH);
+    check('a ?seed= practice crash is offered nothing', offer() === null);
+    closeResultFocus(deps.gameOverOverlay, false);
+    RC.setRunSeed(null);
+    const challenge = dailyChallenge.createDailyChallenge(dailyChallenge.utcDayString(Date.now()), 'blue');
+    session.configureDailySession(new URL(dailyChallenge.buildDailyChallengeUrl(challenge, window.location.href)).search, new Date());
+    deps = makeDeps({ bestTime: Infinity });
+    createShowGameOver({ ...deps, onPracticeMeadow })(CRASH);
+    check('a Daily Mountain crash is offered nothing', offer() === null);
+    closeResultFocus(deps.gameOverOverlay, false);
+    session.clearDailySession();
+    session.configureDailySession('?descent=long', new Date());
+    D.setActiveDescent(D.createLongDescent({ level: 'blue' }));
+    deps = makeDeps({ bestTime: Infinity });
+    createShowGameOver({ ...deps, onPracticeMeadow })('BANG!!! You hit a cabin!');
+    check('a long-run crash shows the way back and no meadow offer',
+      offer() === null && document.getElementById('courseSwitch') !== null);
+    closeResultFocus(deps.gameOverOverlay, false);
+    D.setActiveDescent(null);
+    session.clearDailySession();
+    RC.setRunSeed(null);
+
+    // 6) An in-page ?test= suite keeps the sheet it has always had.
+    window.history.replaceState(null, '', '/?test=true');
+    deps = makeDeps({ bestTime: Infinity });
+    createShowGameOver({ ...deps, onPracticeMeadow })(CRASH);
+    check('an in-page test suite sees no meadow offer', offer() === null);
+    closeResultFocus(deps.gameOverOverlay, false);
+    window.history.replaceState(null, '', '/');
+    check('none of those sheets started the meadow', starts === 1);
+  }
+
   console.log(`\nRESULT-OVERLAY TEST TOTAL: ${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 }
