@@ -29,7 +29,8 @@ import { RENDER_PHASES, prepareRenderScenario, enterRenderPhase, measureRenderPh
 // that composition using Orbit and check actual downhill Follow separately.
 const BUDGET = {
   calls: 800, // instancing must keep this well below a per-tree mesh scene
-  triangles: 350_000, // color and shadow triangles vary with the player camera
+  triangles: 350_000, // existing color pass guard
+  fullTriangles: 550_000, // color + sun (see docs/RENDER_BATCHING.md)
   geometries: 185, // measured 141 after rock batching (212–228 before)
   textures: 25, // live texture count (measured 16 incl. the snow-depth DataTexture; TIGHT)
   // Snow-depth terrain modulation (#246 PR 3) samples a DataTexture in the terrain
@@ -43,12 +44,31 @@ const BUDGET = {
 type PerfInfo = {
   calls: number;
   triangles: number;
+  shadowTriangles: number;
+  colorTriangles: number;
   geometries: number;
   textures: number;
   programs: number;
 };
 
+// Observe the split in tests only. Read the counters immediately after the
+// shadow pass, before opaque submission. These peaks can occur on different
+// frames, so compute color and total on every sample before taking maxima.
+async function observeShadowPass(page: import('@playwright/test').Page): Promise<void> {
+  await page.evaluate(() => {
+    const { renderer } = window as unknown as Pick<SceneContext, 'renderer'>;
+    if (renderer.info.autoReset) throw new Error('Full-frame renderer counters are disabled');
+    const shadows = renderer.shadowMap;
+    const draw = shadows.render.bind(shadows);
+    shadows.render = (lights, scene, camera) => {
+      draw(lights, scene, camera);
+      (window as RendererWindow).__shadowTriangles = renderer.info.render.triangles;
+    };
+  });
+}
+
 type RendererWindow = Window & {
+  __shadowTriangles?: number;
   renderer?: {
     info: {
       render: { calls: number; triangles: number };
@@ -65,7 +85,8 @@ type RendererWindow = Window & {
 // 179 / 384010 / 193 / 17 / 43, restoring the previous 210-geometry cap.
 const EZ_BUDGET = {
   calls: 800, // parity with the stylized budget — instancing must hold here too
-  triangles: 600_000, // needle cards remain bounded after spatial culling
+  triangles: 600_000, // existing color pass guard
+  fullTriangles: 900_000, // color + sun, with EZ needles
   geometries: 210, // measured 193 after rock batching (265 before)
   textures: 30, // + needle sprite & co. over the stylized measured ~11
   // Background scenery system (issue #320) adds a handful of shared instanced-basic-fog
@@ -126,11 +147,14 @@ async function sampleRendererPeak(page: import('@playwright/test').Page): Promis
       const sample = await new Promise<PerfInfo | null>((resolve) => {
         requestAnimationFrame(() => {
           const r = (window as RendererWindow).renderer;
+          const shadowTriangles = (window as RendererWindow).__shadowTriangles ?? 0;
           resolve(
             r
               ? {
                   calls: r.info.render.calls,
                   triangles: r.info.render.triangles,
+                  shadowTriangles,
+                  colorTriangles: r.info.render.triangles - shadowTriangles,
                   geometries: r.info.memory.geometries,
                   textures: r.info.memory.textures,
                   programs: r.info.programs?.length ?? 0,
@@ -147,6 +171,8 @@ async function sampleRendererPeak(page: import('@playwright/test').Page): Promis
   return {
     calls: Math.max(...samples.map((s) => s.calls)),
     triangles: Math.max(...samples.map((s) => s.triangles)),
+    colorTriangles: Math.max(...samples.map((s) => s.colorTriangles)),
+    shadowTriangles: Math.max(...samples.map((s) => s.shadowTriangles)),
     geometries: Math.max(...samples.map((s) => s.geometries)),
     textures: Math.max(...samples.map((s) => s.textures)),
     programs: Math.max(...samples.map((s) => s.programs)),
@@ -156,7 +182,10 @@ async function sampleRendererPeak(page: import('@playwright/test').Page): Promis
 function expectWithinBudget(peak: PerfInfo, budget: typeof BUDGET): void {
   expect(peak.calls, 'draw calls per frame').toBeGreaterThan(0);
   expect(peak.calls, 'draw calls per frame').toBeLessThanOrEqual(budget.calls);
-  expect(peak.triangles, 'triangles per frame').toBeLessThanOrEqual(budget.triangles);
+  expect(peak.shadowTriangles, 'sun shadow pass recorded').toBeGreaterThan(0);
+  expect(peak.colorTriangles, 'color pass recorded').toBeGreaterThan(0);
+  expect(peak.colorTriangles, 'color triangles').toBeLessThanOrEqual(budget.triangles);
+  expect(peak.triangles, 'color and shadow triangles').toBeLessThanOrEqual(budget.fullTriangles);
   // Includes spatial wrappers; static buffer sharing has a separate unit gate.
   expect(peak.geometries, 'live BufferGeometry count').toBeLessThanOrEqual(budget.geometries);
   expect(peak.textures, 'live texture count').toBeLessThanOrEqual(budget.textures);
@@ -177,6 +206,7 @@ test.describe('rendering perf / draw-call budget @chromium', () => {
           cameraManager.setMode(direction === 'uphill' ? 'orbit' : 'follow');
           if (direction === 'uphill') cameraManager.setOrbitYaw(Math.PI);
         }, facing);
+        await observeShadowPass(page);
         await startGame(page);
         if (forest === 'ez') {
           await page.waitForFunction(() => window.terrainMesh?.parent?.children.some(
@@ -198,10 +228,46 @@ test.describe('rendering perf / draw-call budget @chromium', () => {
     }
   }
 
+  test('renderer totals include exactly one shadow pass on each draw', async ({ page }) => {
+    const errors = await prepareRenderScenario(page);
+    const draws = await page.evaluate(() => {
+      const { renderer, camera, scene } = window as unknown as Pick<SceneContext, 'renderer' | 'camera' | 'scene'>;
+      const { info, shadowMap } = renderer;
+      const original = shadowMap.render.bind(shadowMap);
+      let calls = 0, triangles = 0;
+      shadowMap.render = (lights, world, view) => {
+        const before = { ...info.render };
+        original(lights, world, view);
+        calls = info.render.calls - before.calls;
+        triangles = info.render.triangles - before.triangles;
+      };
+      try {
+        return [true, true, false].map(enabled => {
+          shadowMap.autoUpdate = enabled;
+          shadowMap.needsUpdate = false;
+          renderer.render(scene, camera);
+          return { calls: info.render.calls, triangles: info.render.triangles, sun: { calls, triangles } };
+        });
+      } finally {
+        shadowMap.render = original;
+        shadowMap.autoUpdate = true;
+      }
+    });
+    const [first, repeat, cached] = draws;
+    expect(first).toEqual(repeat);
+    expect(first!.sun.calls).toBeGreaterThan(0);
+    expect(first!.sun.triangles).toBeGreaterThan(0);
+    expect(cached!.sun).toEqual({ calls: 0, triangles: 0 });
+    expect(first!.calls).toBe(cached!.calls + first!.sun.calls);
+    expect(first!.triangles).toBe(cached!.triangles + first!.sun.triangles);
+    expect(errors).toEqual([]);
+  });
+
   test('Auto reveals existing scene resources and plateaus across repeated terrain views', async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1280, height: 720 });
     const errors = await prepareRenderScenario(page);
+    await observeShadowPass(page);
     const evidence = await page.evaluate(() => {
       const w = window as unknown as Window & Pick<SceneContext, 'scene' | 'renderer' | 'camera' | 'cameraManager' | 'snowman'> & {
         getTerrainHeight: (x: number, z: number) => number;
@@ -225,7 +291,7 @@ test.describe('rendering perf / draw-call budget @chromium', () => {
       // The deterministic RAF clock stays paused: no physics, particle, lighting
       // or debris updates can account for changes in this camera-only inventory.
       for (let pass = 0; pass < 3; pass++) {
-        const peak = { calls: 0, triangles: 0, geometries: 0, textures: 0, programs: 0 };
+        const peak = { calls: 0, triangles: 0, colorTriangles: 0, shadowTriangles: 0, geometries: 0, textures: 0, programs: 0 };
         for (const z of [-15, -65, -115, -160]) {
           const isInAir = z === -115;
           w.snowman.position.set(0, w.getTerrainHeight(0, z) + (isInAir ? 7 : 0), z);
@@ -242,6 +308,9 @@ test.describe('rendering perf / draw-call budget @chromium', () => {
             w.renderer.render(w.scene, w.camera);
             const info = w.renderer.info;
             peak.calls = Math.max(peak.calls, info.render.calls);
+            const sun = (window as RendererWindow).__shadowTriangles ?? 0;
+            peak.shadowTriangles = Math.max(peak.shadowTriangles, sun);
+            peak.colorTriangles = Math.max(peak.colorTriangles, info.render.triangles - sun);
             peak.triangles = Math.max(peak.triangles, info.render.triangles);
             peak.geometries = Math.max(peak.geometries, info.memory.geometries);
             peak.textures = Math.max(peak.textures, info.memory.textures);

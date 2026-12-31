@@ -168,6 +168,11 @@ export function setupScene(run: Difficulty | 'meadow' = initialRunDifficulty(), 
   preloadEzForestModule();
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.shadowMap.enabled = true;
+  // r184 resets WebGLInfo *after* the shadow pass. Start each submission
+  // before shadows instead, including intro, replay and direct captures.
+  // The snow billboard batch chains this scene hook when it attaches.
+  renderer.info.autoReset = false;
+  scene.onBeforeRender = current => current.info.reset();
   // Update to assign renderer to a specific div with an ID
   const rendererContainer = document.createElement('div');
   rendererContainer.id = 'gameCanvas';
