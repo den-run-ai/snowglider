@@ -86,3 +86,26 @@ With both batches enabled, Chromium CI for PR #445 measured classic peaks of
 the temporary forest-only 230 / 280 caps are no longer needed. Both variants
 retained 17 textures and 26 classic / 43 EZ programs. Chromium and WebKit teardown
 returned the measured 141 geometries to zero.
+
+## Counting the full frame
+
+Three.js r184 normally clears its counters between the shadow and colour
+passes. Reset at the start of the main scene instead, before either pass. The
+renderer keeps its own frame number. This changes the diagnostic totals without
+changing the number of triangles actually drawn. The earlier PR #445 figures
+above describe the colour pass alone.
+
+A Blue run at 1280×720 with high quality and seed `0x531060d5` gave these
+single-frame counts at spawn on the 44a8346 scene. We cross-checked the
+counters against the sum of the individual draw submissions in Chromium.
+
+| Forest | Colour triangles | Sun triangles | Total triangles | Total calls |
+| --- | ---: | ---: | ---: | ---: |
+| Classic | 253,522 | 86,544 | 340,066 | 343 |
+| EZ | 426,174 | 231,970 | 658,144 | 428 |
+
+The startup checks in `tests/e2e/perf-budget.spec.ts` keep the colour limits of
+350,000 classic and 600,000 EZ triangles. Full-frame ceilings of 550,000 and
+900,000 respectively allow for different camera angles and caster counts.
+A repeated draw with a cached sun map must omit exactly the sun pass. When
+comparing runs, measure both passes on the same frame before taking the peak.

@@ -68,8 +68,10 @@ Windows use elapsed capture time, so menu/hidden gaps are not invented as frames
 Renderer checkpoints occur at most once per second during observed gameplay,
 plus capture/reset/stop boundaries. They include current quality/mode, actual
 pixel ratio and canvas size, viewport, draw/triangle counts, geometries, textures
-and programs from the existing renderer. Counts describe the last rendered frame
-and allocated resource objects, **not GPU-memory bytes**. Quality transitions are
+and programs from the existing renderer. Draw calls and triangles include the main view and
+the sun shadow pass for the last scene submission. Older builds reported only the
+main view. Compare runs from the same build or account for this change first.
+Resource counters count allocated objects, not GPU-memory bytes. Quality transitions are
 observed at checkpoint granularity, not timestamped at the exact policy decision.
 
 The cap is **10 minutes**, **60 windows**, **4,096 samples per window**, and **720
