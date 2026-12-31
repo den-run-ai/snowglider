@@ -12,7 +12,7 @@ const outDir = 'dist';
 // A waiting worker still serves the previous HTML + bundled game, while the
 // score scripts are network-only. Keep each shell's entire scoring graph at
 // stable URLs, including relative imports that an HTTP cache may retain.
-const scoreVersion = 8;
+const scoreVersion = 9;
 
 function versionScoreScripts() {
   return {
@@ -31,7 +31,7 @@ async function publishScoreScripts(distDir) {
   const authEntry = "authScript.src = 'src/auth.js'";
   if (!bootstrap.includes(authEntry)) throw new Error('Review the score bootstrap entry path');
 
-  // v4–v8 share the same score shape, validators and floors. Keep the ESM
+  // v4–v9 share the same versioned score shape. Keep the ESM
   // graph and classic fallback for each shell on the same fixed version.
   // Never choose a version from a submitted time, run stamp or query string.
   async function pinScoreVersion(dir, version) {
@@ -45,7 +45,7 @@ async function publishScoreScripts(distDir) {
   }
 
   // Every shell that named a versioned folder can still be waiting on a device.
-  for (const version of [5, 6, 7, scoreVersion]) {
+  for (const version of [5, 6, 7, 8, scoreVersion]) {
     const scoreDir = `scores-v${version}`;
     const scores = path.join(distDir, scoreDir);
     await mkdir(path.join(scores, 'boot'), { recursive: true });

@@ -43,6 +43,12 @@ rules still fail compatibility checks if the edit drops a previously shipped
 version. The Firebase mock accepts only the exact legacy and numeric-version tier
 naming shapes; typos fail immediately.
 
+Physics v9 uses the current ground height for the rider's 3D position. This
+can change avalanche contact timing and whether the rider finishes. All tiers
+start separate v9 bests and boards, using v8's per-tier bounds and 600-second
+cap. Cached v8 clients retain `scores-v8/` and their own pending queue.
+The new client uses `scores-v9/` and `snowgliderPendingSync_v9`.
+
 Physics v8 increases ground acceleration and glide on every level. It shipped
 on the v4 tier limits for a few hours; `npm run test:floor` then showed Blue's
 15-second floor above the bound it derives from the fastest v8 runs. The v8

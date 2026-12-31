@@ -571,9 +571,10 @@ function bunnyLipFrame(controls) {
     0, 0, controls, 0, 0, 3, 3.0,
     getTerrainHeight, getTerrainGradient, getDownhillDirection, [], false, function () {},
     [], undefined, BUNNY_SKI);
-  // The grounded path snaps pos.y to the terrain sampled at the PRE-step position
-  // (x/z advance after the snap), so compare against that sample, not the new x/z.
-  return { inAir: r.isInAir, groundedY: Math.abs(pos.y - getTerrainHeight(0, -50)) < 1e-9,
+  // The contact point advances in all three axes. Only the lip detector keeps
+  // the pre-step sample.
+  return { inAir: r.isInAir, groundedY: Math.abs(pos.y - getTerrainHeight(pos.x, pos.z)) < 1e-9
+             && r.lastTerrainHeight === getTerrainHeight(0, -50),
            playerJump: !!snowman.userData.playerJump };
 }
 const bunnyLipCoast = bunnyLipFrame(NONE);

@@ -538,6 +538,9 @@ export function stepSnowmanPhysics(
     } else {
       verticalVelocity = 6 + (currentSpeed * 0.3);
     }
+    // This natural drop was crossed on the preceding tick. Leave from the
+    // high side even though the grounded root now follows the current surface.
+    pos.y = lastTerrainHeight;
     isInAir = true;
     beginTerrainJump(userData, tuning.freestyleTricks, controls);
   }
@@ -556,9 +559,8 @@ export function stepSnowmanPhysics(
   // existing caller is unchanged; false on Bunny, where Space/touch does nothing).
   if (tuning.manualJump && controls.jump && !isInAir && jumpCooldown <= 0) {
     const hopSteer = (controls.left ? -1 : 0) + (controls.right ? 1 : 0);
-    // A grounded step carries the previous sample's Y. Launch from the current
-    // snow surface, except at a sharp drop where the skis just left the high side.
-    pos.y = crossedDrop ? Math.max(pos.y, terrainHeightAtPosition) : terrainHeightAtPosition;
+    // A deliberate jump at a sharp drop uses the same high side as a natural launch.
+    pos.y = crossedDrop ? lastTerrainHeight : terrainHeightAtPosition;
     // Inherit the ramp's vertical motion along actual travel. Limit spikes at
     // triangle seams and cliff faces. Horizontal velocity is already in XZ.
     const tangent = THREE.MathUtils.clamp(gradient.x * velocity.x + gradient.z * velocity.z, -10, 6);
@@ -848,9 +850,6 @@ export function stepSnowmanPhysics(
     // The ice never holds a rider: after the brake and the drag above, the rider
     // keeps at least a slow glide toward the line, so a held Brake cannot strand a run.
     if (onIce) velocity.z = iceGlideVelocityZ(velocity.z);
-    
-    // Update y position to terrain height when not in air
-    pos.y = terrainHeightAtPosition;
   }
   
   let airborneStep = delta;
@@ -963,15 +962,15 @@ export function stepSnowmanPhysics(
     pos.x += velocity.x * delta;
     pos.z += velocity.z * delta;
   }
-  if (justLanded) {
-    // Seat the rider at the final collision coordinates, including any
-    // post-contact travel and a penetration corrected on step entry.
+  // Keep the approach sample for the next tick's drop test. The 3D collision
+  // point, camera and ski rig need the height at the *end* of this step.
+  lastTerrainHeight = terrainHeightAtPosition;
+  if (!isInAir) {
     terrainHeightAtPosition = getTerrainHeight(pos.x, pos.z);
     pos.y = terrainHeightAtPosition;
+    // Start a fresh approach after landing, including any post-contact travel.
+    if (justLanded) lastTerrainHeight = terrainHeightAtPosition;
   }
-
-  // Store current terrain height for next frame
-  lastTerrainHeight = terrainHeightAtPosition;
   
   return {
     terrainHeightAtPosition,

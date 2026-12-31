@@ -64,8 +64,8 @@ export function fitSkiFrame(frame: THREE.Object3D, pos: PlayerPos, yaw: number,
   }
   const pitch = Math.atan(-forward);
   frame.rotation.set(pitch, 0, Math.atan(across * Math.cos(pitch)));
-  // Correct the visual height at the foot, including the old-position Y from
-  // the fixed step. A bound keeps a sharp lip from pulling the rig off the rider.
+  // Fit the foot to the support under both skis, including between fixed ticks.
+  // A bound keeps a sharp lip from pulling the rig off the rider.
   // A local vertical gap measured along the normal maps to a larger vertical
   // gap on a slope by 1 / normal.y. Keep the bases in contact at steep angles.
   frame.position.y = -pivotY + THREE.MathUtils.clamp(center - pos.y, -0.5, maxLift)

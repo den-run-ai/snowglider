@@ -12,7 +12,7 @@ service cloud.firestore {
     }
 
     // Historical unversioned/v3 bounds remain unchanged for stored records and
-    // cached clients. The active v8 bounds below match src/score-limits.ts.
+    // cached clients. The active v8/v9 bounds below match src/score-limits.ts.
     function isValidScoreTime(time) {
       return time is number && time >= 18 && time <= 600;
     }
@@ -62,7 +62,7 @@ service cloud.firestore {
 
     // Per-difficulty best-time fields. `bestTime` is the Blue tier (unchanged);
     // bestTimeBunny / bestTimeBlack / bestTimeExpert are the other tiers. Historical
-    // eras retain their original floors; v4–v7 and v8 fields use each tier's bounds.
+    // eras retain their original floors; v4–v7 and v8–v9 fields use each tier's bounds.
     //
     // VERSIONED fields (#403 review tail): a PHYSICS_VERSION bump makes times
     // incomparable across versions, so the ACTIVE fields carry a V<N> suffix
@@ -104,6 +104,10 @@ service cloud.firestore {
         'bestTimeBunnyV8',
         'bestTimeBlackV8',
         'bestTimeExpertV8',
+        'bestTimeV9',
+        'bestTimeBunnyV9',
+        'bestTimeBlackV9',
+        'bestTimeExpertV9',
         'updatedAt'
       ]);
     }
@@ -142,6 +146,10 @@ service cloud.firestore {
         && (!('bestTimeBunnyV8' in data) || isValidScoreTimeBunnyV8(data.bestTimeBunnyV8))
         && (!('bestTimeBlackV8' in data) || isValidScoreTimeBlackV8(data.bestTimeBlackV8))
         && (!('bestTimeExpertV8' in data) || isValidScoreTimeExpertV8(data.bestTimeExpertV8))
+        && (!('bestTimeV9' in data) || isValidScoreTimeV8(data.bestTimeV9))
+        && (!('bestTimeBunnyV9' in data) || isValidScoreTimeBunnyV8(data.bestTimeBunnyV9))
+        && (!('bestTimeBlackV9' in data) || isValidScoreTimeBlackV8(data.bestTimeBlackV9))
+        && (!('bestTimeExpertV9' in data) || isValidScoreTimeExpertV8(data.bestTimeExpertV9))
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
@@ -185,6 +193,10 @@ service cloud.firestore {
           'bestTimeBunnyV8',
           'bestTimeBlackV8',
           'bestTimeExpertV8',
+          'bestTimeV9',
+          'bestTimeBunnyV9',
+          'bestTimeBlackV9',
+          'bestTimeExpertV9',
           'updatedAt'
         ])
         && (!changed.hasAny(['displayName']) ||
@@ -432,6 +444,38 @@ service cloud.firestore {
             !isValidScoreTimeExpertV8(resource.data.bestTimeExpertV8) ||
             request.resource.data.bestTimeExpertV8 <= resource.data.bestTimeExpertV8)
         )
+      ) && (
+        !changed.hasAny(['bestTimeV9'])
+        || (
+          isValidScoreTimeV8(request.resource.data.bestTimeV9)
+          && (!('bestTimeV9' in resource.data) ||
+            !isValidScoreTimeV8(resource.data.bestTimeV9) ||
+            request.resource.data.bestTimeV9 <= resource.data.bestTimeV9)
+        )
+      ) && (
+        !changed.hasAny(['bestTimeBunnyV9'])
+        || (
+          isValidScoreTimeBunnyV8(request.resource.data.bestTimeBunnyV9)
+          && (!('bestTimeBunnyV9' in resource.data) ||
+            !isValidScoreTimeBunnyV8(resource.data.bestTimeBunnyV9) ||
+            request.resource.data.bestTimeBunnyV9 <= resource.data.bestTimeBunnyV9)
+        )
+      ) && (
+        !changed.hasAny(['bestTimeBlackV9'])
+        || (
+          isValidScoreTimeBlackV8(request.resource.data.bestTimeBlackV9)
+          && (!('bestTimeBlackV9' in resource.data) ||
+            !isValidScoreTimeBlackV8(resource.data.bestTimeBlackV9) ||
+            request.resource.data.bestTimeBlackV9 <= resource.data.bestTimeBlackV9)
+        )
+      ) && (
+        !changed.hasAny(['bestTimeExpertV9'])
+        || (
+          isValidScoreTimeExpertV8(request.resource.data.bestTimeExpertV9)
+          && (!('bestTimeExpertV9' in resource.data) ||
+            !isValidScoreTimeExpertV8(resource.data.bestTimeExpertV9) ||
+            request.resource.data.bestTimeExpertV9 <= resource.data.bestTimeExpertV9)
+        )
       );
     }
 
@@ -649,7 +693,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Historical practice-tier boards stay read-only. Enabling v4–v8
+    // Historical practice-tier boards stay read-only. Enabling v4–v9
     // competition must never mix older physics eras into the live rankings.
     match /leaderboard_bunny/{userId} {
       allow get, list: if isSignedIn();
@@ -890,6 +934,52 @@ service cloud.firestore {
     }
 
     match /leaderboard_v8_expert/{userId} {
+      allow get, list: if isSignedIn();
+      allow create: if isOwner(userId)
+        && exists(userDocPath(userId))
+        && validLeaderboardDocExpertV8(userId, request.resource.data);
+      allow update: if isOwner(userId)
+        && exists(userDocPath(userId))
+        && validLeaderboardUpdateExpertV8(userId);
+      allow delete: if false;
+    }
+
+    // v9 corrects the avalanche contact point. It has independent boards
+    // and the same per-tier time bounds as v8.
+    match /leaderboard_v9/{userId} {
+      allow get, list: if isSignedIn();
+      allow create: if isOwner(userId)
+        && exists(userDocPath(userId))
+        && validLeaderboardDocV8(userId, request.resource.data);
+      allow update: if isOwner(userId)
+        && exists(userDocPath(userId))
+        && validLeaderboardUpdateV8(userId);
+      allow delete: if false;
+    }
+
+    match /leaderboard_v9_bunny/{userId} {
+      allow get, list: if isSignedIn();
+      allow create: if isOwner(userId)
+        && exists(userDocPath(userId))
+        && validLeaderboardDocBunnyV8(userId, request.resource.data);
+      allow update: if isOwner(userId)
+        && exists(userDocPath(userId))
+        && validLeaderboardUpdateBunnyV8(userId);
+      allow delete: if false;
+    }
+
+    match /leaderboard_v9_black/{userId} {
+      allow get, list: if isSignedIn();
+      allow create: if isOwner(userId)
+        && exists(userDocPath(userId))
+        && validLeaderboardDocBlackV8(userId, request.resource.data);
+      allow update: if isOwner(userId)
+        && exists(userDocPath(userId))
+        && validLeaderboardUpdateBlackV8(userId);
+      allow delete: if false;
+    }
+
+    match /leaderboard_v9_expert/{userId} {
       allow get, list: if isSignedIn();
       allow create: if isOwner(userId)
         && exists(userDocPath(userId))

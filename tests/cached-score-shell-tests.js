@@ -13,7 +13,7 @@ const read = file => readFileSync(path.join(dist, file), 'utf8');
 const cached = dir => `<script src="${dir}/boot/local-auth.js"></script><script src="${dir}/boot/firebase-bootstrap.js"></script>`;
 
 async function checkShell(shell) {
-  const version = shell.startsWith('cached-v') ? Number(shell.slice('cached-v'.length)) : 8;
+  const version = shell.startsWith('cached-v') ? Number(shell.slice('cached-v'.length)) : 9;
   const dir = version === 4 || shell === 'auth' ? 'src' : `scores-v${version}`;
   const dom = new JSDOM(shell.startsWith('cached-') ? cached(dir) : read(shell + '.html'),
     { url: 'https://snowglider.ai/', runScripts: 'outside-only' });
@@ -55,7 +55,7 @@ async function checkShell(shell) {
       stamp.practice = true;
       assert.equal((await api.recordScore(24, 'blue')).status, 'invalid');
       stamp.practice = false;
-      for (const other of [4, 5, 6, 7, 8]) {
+      for (const other of [4, 5, 6, 7, 8, 9]) {
         if (other === version) continue;
         stamp.physicsVersion = other;
         assert.equal((await api.recordScore(23, 'blue')).status, 'invalid');
@@ -77,7 +77,7 @@ if (!existsSync(path.join(dist, 'index.html'))) {
   checkShell(process.argv[2]).catch(error => { console.error(error); process.exitCode = 1; });
 } else {
   const loader = pathToFileURL(path.join(__dirname, 'loaders/register-firebase-mock.mjs')).href;
-  for (const name of ['cached-v4', 'cached-v5', 'cached-v6', 'cached-v7', 'index', 'auth']) {
+  for (const name of ['cached-v4', 'cached-v5', 'cached-v6', 'cached-v7', 'cached-v8', 'index', 'auth']) {
     execFileSync(process.execPath, ['--import', loader, __filename, name], { stdio: 'inherit' });
   }
 }

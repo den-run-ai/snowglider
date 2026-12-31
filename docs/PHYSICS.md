@@ -254,7 +254,14 @@ as the skier commits to the edge. Holding Brake selects the snowplow.
 | **Tuck**  | Up, no steer or brake, grounded | 25% less base drag (`TUCK_DRAG_FACTOR = 0.75`), with `accel = 11.5` on `-z` (Blue). Steering, braking, releasing Up, or taking off restores the corresponding normal drag model. |
 | **Hop turn** | Jump **+** Left/Right (grounded) | A quick edge-set pivot: snaps heading ~0.4 rad toward the steer, scrubs ~18% speed, small pop; lands on a fresh edge (see §4) |
 
-**Ranked physics v8.** The game applies 25% more downhill force and less
+**Ground contact in v9.** After moving in X and Z on the ground, sample the
+height at the new coordinates before checking avalanche contact. Keep the
+previous ground sample in `lastTerrainHeight` for natural drop detection and
+for takeoff from the high side of a sharp lip. A landing resets this history
+at the final point of contact. The ski rig still adjusts for the width of
+the skis and for rendering between simulation ticks.
+
+**Acceleration since v8.** The game applies 25% more downhill force and less
 drag at low speed. Both brake forces rise by the same 25%, keeping the slope
 thresholds for stopping intact. The simulation still advances at 60 Hz.
 Course geometry, airborne gravity and collision radii are unchanged.
@@ -263,8 +270,8 @@ After three seconds on the Blue course, the skier covers 15.43 m in a glide
 and 33.91 m in a tuck. The same inputs on v7 covered 12.21 m and 27.13 m.
 [`tests/tuck-response-tests.js`](../tests/tuck-response-tests.js) checks both
 distances, brake precedence, frame-rate independence and terminal speed.
-Scores and Daily Mountain links use v8 on all four levels. Previous clients
-retain their own records. The v8 floors are 15 / 11 / 8 / 8 seconds for
+Scores and Daily Mountain links use v9 on all four levels. Previous clients
+retain their own records. The v8 and v9 floors are 15 / 11 / 8 / 8 seconds for
 Bunny / Blue / Black / Expert: the faster glide brought Blue's quickest
 measured finish to 17.08 s, too close to the earlier 15-second floor.
 

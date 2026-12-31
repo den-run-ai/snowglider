@@ -33,6 +33,26 @@ globalThis.window = /** @type {any} */ ({ location: { search: '' } });
     return { pos, velocity, data: model.userData, step };
   }
 
+  // Walk across a natural drop in one tick and launch on the next. The
+  // collision sample follows the low side, but takeoff retains the high side.
+  for (const jump of [false, true]) {
+    const model = new Object3D();
+    const pos = { x: 0, y: 3, z: 0.1 };
+    const velocity = { x: 0, z: -16 };
+    const step = (previous, pressed) => stepSnowmanPhysics(model, 1 / 60, pos, velocity,
+      false, 0, previous, 0, 0, { ...coast, jump: pressed }, 0, 0, 3, 3,
+      (_, z) => z >= 0 ? 3 : 0, () => ({ x: 0, z: 0 }), () => ({ x: 0, z: -1 }));
+    const crossing = step(3, false);
+    assert.ok(pos.z < 0 && !crossing.result.isInAir);
+    assert.equal(crossing.terrainHeightAtPosition, 0);
+    assert.equal(pos.y, 0);
+    assert.equal(crossing.result.lastTerrainHeight, 3);
+    const launch = step(crossing.result.lastTerrainHeight, jump).result;
+    assert.ok(launch.isInAir);
+    assert.equal(model.userData.playerJump, jump);
+    near(pos.y, 3 + (launch.verticalVelocity + 0.5 * gravity / 60) / 60);
+  }
+
   // A launch must begin at this tick's actual snow surface. For a matched
   // approach the tangent shifts with inclination, including its sign.
   const launch = slope => {

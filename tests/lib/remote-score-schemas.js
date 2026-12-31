@@ -2,10 +2,10 @@
 // Append-only history shared by the fast drift gate and the Firestore emulator.
 // V1/V2 never shipped versioned remote names; V3 is the first. Never replace an
 // old version: stored fields and old clients still require their original rules.
-const SHIPPED_REMOTE_VERSIONS = Object.freeze([3, 4, 5, 6, 7, 8]);
+const SHIPPED_REMOTE_VERSIONS = Object.freeze([3, 4, 5, 6, 7, 8, 9]);
 const TIERS = Object.freeze(/** @type {const} */ (['blue', 'bunny', 'black', 'expert']));
 
-/** Score floors in seconds by validator family: v4 through v7 share one, v8 has its own. */
+/** Score floors in seconds by validator family: v4 through v7 share one, v8 and v9 share another. */
 const TIER_FLOORS = Object.freeze({
   4: Object.freeze({ blue: 15, bunny: 15, black: 10, expert: 10 }),
   // Physics v8 glides and tucks faster; tests/verification/plausibility_floor_harness.js
@@ -15,7 +15,7 @@ const TIER_FLOORS = Object.freeze({
 
 function schemaForVersion(version) {
   // v5 through v7 start new records with the same shape and per-tier score bounds as v4.
-  // v8 keeps the shape and has its own bounds. Pin the validator family independently
+  // v8 and v9 keep the shape with new bounds. Pin the validator family independently
   // of the board and field namespaces.
   const validatorVersion = version >= 8 ? 8 : version >= 4 ? 4 : null;
   const floors = validatorVersion === null ? null : TIER_FLOORS[validatorVersion];

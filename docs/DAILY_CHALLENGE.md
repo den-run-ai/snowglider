@@ -43,11 +43,11 @@ epoch. Leap days must exist; JavaScript's normalized dates such as February 30
 are rejected by a canonical round trip.
 
 The identity format is `d<challengeVersion>-v<physicsVersion>-<day>-<difficulty>`.
-The current client uses challenge version **1** and physics version **8**.
+The current client uses challenge version **1** and physics version **9**.
 The Blue example for 2026-11-08 matches [the pinned test](../tests/daily-challenge-tests.js).
 
 ```text
-id:   d1-v8-20765-blue
+id:   d1-v9-20765-blue
 seed: 1218096549
 name: Frost Peak
 nonce: 0
@@ -87,8 +87,8 @@ a name. A future name vocabulary change must not change identity or seed.
 ## Link format and validation
 
 ```text
-https://snowglider.ai/?daily=2026-11-08&level=blue&cv=1&pv=8
-https://snowglider.ai/?daily=2026-11-08&level=blue&cv=1&pv=8&beat=35000
+https://snowglider.ai/?daily=2026-11-08&level=blue&cv=1&pv=9
+https://snowglider.ai/?daily=2026-11-08&level=blue&cv=1&pv=9&beat=35000
 ```
 
 The date, tier and both versions are required. Versions must be canonical
