@@ -36,7 +36,7 @@ async function main() {
       assert.notEqual(currentUrl, 'about:blank', 'resolve the Firebase mock origin only after navigation commits');
       return currentUrl;
     },
-    async addInitScript(callback) { initScripts.push(callback); },
+    async addInitScript(callback, arg) { initScripts.push({ callback, arg }); },
     async emulateMedia() {},
     async goto(url) {
       assert.equal(routes.length, 1, 'rendering must install the existing Firebase SDK mock');
@@ -44,7 +44,10 @@ async function main() {
       currentUrl = new URL(url, 'https://example.test:4173').href;
       // Execute the real init callback at the browser's pre-navigation boundary.
       // The test stops after the app-boot probe; graphics setup is tested below.
-      for (const callback of initScripts) vm.runInContext(`(${callback.toString()})()`, realm);
+      for (const { callback, arg } of initScripts) {
+        vm.runInContext(`(${callback.toString()})(${JSON.stringify(arg)})`, realm);
+      }
+      assert.equal(vm.runInContext('Date.now()', realm), Date.parse('2027-01-03T20:00:00Z'));
       assert.equal(browser.AudioContext, undefined, 'AudioContext must be absent before app boot');
       assert.equal(browser.webkitAudioContext, undefined, 'prefixed AudioContext must be absent before app boot');
       assert.equal(browser.navigator.webdriver, false, 'keep the actual player renderer path');

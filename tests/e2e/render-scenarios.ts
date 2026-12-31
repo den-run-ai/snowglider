@@ -54,7 +54,7 @@ export type PhaseMetrics = {
  * is disabled; a practice seed avoids leaderboard writes. RAF then advances at exact
  * 1/60 steps independent of the CI machine. Native timers still boot the app.
  * These are prescribed phase replays, not a claim that an autonomous skier won. */
-export async function prepareRenderScenario(page: Page): Promise<string[]> {
+export async function prepareRenderScenario(page: Page, date = '2027-01-03T20:00:00Z'): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
@@ -63,7 +63,10 @@ export async function prepareRenderScenario(page: Page): Promise<string[]> {
   // Rendering probes keep the real auth module/UI but do not exercise Google's
   // network. Use the existing SDK mock; all uncaught page errors still fail.
   await mockFirebase(page);
-  await page.addInitScript(() => {
+  await page.addInitScript((epoch: number) => {
+    // The player path includes calendar events. Keep the lighting baseline on
+    // an ordinary day, leaving performance.now and native boot timers intact.
+    Date.now = () => epoch;
     // Muting only changes gain: Sfx.unlock still builds a noise buffer using the
     // global RNG also consumed by crash debris. Disable both constructors before
     // boot so audio-only changes cannot alter rendering comparison fixtures.
@@ -84,7 +87,7 @@ export async function prepareRenderScenario(page: Page): Promise<string[]> {
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-  });
+  }, Date.parse(date));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(`/index.html?eztrees=1&intro=off&quality=high&seed=${REVIEW_SEED}`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => {
