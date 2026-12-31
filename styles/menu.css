@@ -58,6 +58,25 @@
 .welcome-snowman { left: 50%; width: 90%; height: 96%; max-height: 210px; transform: translateX(-50%); }
 #gameTitle { margin: 0 0 6px; font-size: 32px; letter-spacing: -1px; animation: none; text-shadow: none; }
 #gameTitle > span { display: inline-block; margin-left: 8px; color: #80dbd0; font-size: 25px; vertical-align: 2px; }
+.new-year-art, .new-year-label { display: none; }
+.new-year .new-year-art { display: inline; }
+.new-year #welcomeSky stop:first-child { stop-color: #111638; }
+.new-year #welcomeSky stop:last-child { stop-color: #446798; }
+.new-year .new-year-label {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 4px 8px;
+  border: 1px solid #fdd48680;
+  border-radius: 6px;
+  color: #ffdb91;
+  font: 700 12px/1.1 Arial, sans-serif;
+  letter-spacing: .02em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+@media (max-width: 519px) and (max-height: 640px) {
+  .new-year .new-year-label { display: block; width: fit-content; margin: 4px 0 0; }
+}
 #gameIntro { margin: 0 0 4px; max-width: none; font-size: 14px; line-height: 1.35; color: #edf7f5; }
 #gameIntro > span { white-space: nowrap; }
 .start-preferences { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 6px; }

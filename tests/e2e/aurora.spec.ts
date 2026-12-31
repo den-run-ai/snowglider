@@ -62,3 +62,30 @@ test('evening aurora moves across the sky in the existing dome pass', async ({ p
   expect(result.resources[1]).toEqual(result.resources[0]);
   expect(result.resources[2]).toEqual(result.resources[0]);
 });
+
+test('the New Year player keeps the aurora through January 1 and restores daylight on resume', async ({ page }) => {
+  const errors = await prepareRenderScenario(page, '2027-01-02T07:59:55Z');
+  const result = await page.evaluate(async () => {
+    const { scene } = window as unknown as Pick<SceneContext, 'scene'>;
+    const skyPath = '/src/sky.ts';
+    const { Sky } = await import(/* @vite-ignore */ skyPath) as typeof import('../../src/sky.js');
+    function sample() {
+      return {
+        aurora: Sky.getAuroraStrength(),
+        decorations: ['NewYearTreeLights', 'NewYearReindeer', 'NewYearFireworks']
+          .filter(name => scene.getObjectByName(name)),
+        menu: document.documentElement.classList.contains('new-year'),
+      };
+    }
+    Sky.update(Sky.CYCLE_DURATION_S / 2);
+    const festive = sample();
+    Date.now = () => Date.parse('2027-01-02T08:00:00Z');
+    window.dispatchEvent(new Event('pageshow'));
+    return { festive, ordinary: sample() };
+  });
+  expect(errors).toEqual([]);
+  expect(result.festive).toEqual({
+    aurora: 1, decorations: ['NewYearTreeLights', 'NewYearReindeer', 'NewYearFireworks'], menu: true,
+  });
+  expect(result.ordinary).toEqual({ aurora: 0, decorations: [], menu: false });
+});

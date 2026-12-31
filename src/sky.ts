@@ -345,6 +345,7 @@ interface SunCycle {
   enabled: boolean;
   reducedMotion: boolean;
   holdAurora: boolean;
+  festive: boolean;
   elapsed: number;
   // Golden-hour directional-sun colour endpoint, built under the same colour-management
   // regime as the captured midday colours below so lerpColors stays in one colour space.
@@ -527,6 +528,7 @@ function applyAtmosphericSky(
     enabled,
     reducedMotion: options.reducedMotion ?? detectReducedMotion(),
     holdAurora,
+    festive: false,
     elapsed: holdAurora ? CYCLE_DURATION_S / 2 : 0,
     goldenDirColor: new THREE.Color(GOLDEN_DIR_COLOR_HEX),
     midday: {
@@ -547,10 +549,23 @@ function applyAtmosphericSky(
   else applyMidday(cycle);
 }
 
+/** Hold dusk during the event, then resume the normal cycle or explicit evening view. */
+function setFestiveSky(active: boolean): void {
+  if (!cycle || !cycle.enabled || cycle.festive === active) return;
+  cycle.festive = active;
+  if (active || cycle.holdAurora) {
+    cycle.elapsed = CYCLE_DURATION_S / 2;
+    applyProgress(cycle, 0);
+  } else {
+    cycle.elapsed = 0;
+    applyMidday(cycle);
+  }
+}
+
 /** Advance the sun cycle by `dt` seconds. No-op when frozen (reduced motion / disabled). */
 function update(dt: number): void {
   if (!cycle || !cycle.enabled || cycle.reducedMotion) return;
-  if (cycle.holdAurora) {
+  if (cycle.holdAurora || cycle.festive) {
     // Keep the sky and lights at the evening endpoint. Only the curtains move.
     skyUniforms(cycle.material).auroraTime.value += dt * AURORA_SPEED;
     return;
@@ -606,6 +621,7 @@ function teardown(): void {
 }
 
 export const Sky = {
+  setFestiveSky,
   applyGradientSky,
   applyAtmosphericSky,
   update,

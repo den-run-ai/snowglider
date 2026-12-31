@@ -19,6 +19,7 @@ import { SnowTrails } from '../snowtracks.js';
 import { SnowDepthField, applySnowDepthModulation, type SnowDepthOptions } from '../mountains/snow-depth.js';
 import { SnowmanDebris } from '../debris.js';
 import { AudioModule } from '../audio.js';
+import { prefersReducedMotion } from '../intro.js';
 import { Sky } from '../sky.js';
 import { configureSunShadow } from './sun-shadow.js';
 import { createSnowLighting } from './snow-lighting.js';
@@ -400,6 +401,10 @@ export function setupScene(run: Difficulty | 'meadow' = initialRunDifficulty(), 
     courseLine,
     difficulty: builtDifficulty,
     seed: scenerySeedFor(builtDifficulty),
+    newYear: {
+      camera, trees: treePositions, rocks: rockPositions, meadow: run === 'meadow',
+      mobile: isLowPowerDevice(), reducedMotion: prefersReducedMotion(),
+    },
   });
 
   // (window.isTestMode is published at the top of setupScene, before any

@@ -162,6 +162,16 @@ export function buildDefaultKeyframes(endPosition: Vec3Like, endTarget: Vec3Like
   ];
 }
 
+/** Start facing the fireworks over the valley, then settle behind the rider. */
+export function buildNewYearKeyframes(endPosition: Vec3Like, endTarget: Vec3Like): IntroKeyframe[] {
+  return [
+    { pos: { x: 9, y: 52, z: 15 }, target: { x: 0, y: 41, z: -47 } },
+    { pos: { x: 2, y: 49, z: 9 }, target: { x: -1, y: 38, z: -40 } },
+    { pos: { x: -4, y: 46, z: 4 }, target: { x: 0, y: 34, z: -25 } },
+    { pos: { ...endPosition }, target: { ...endTarget } },
+  ];
+}
+
 /** Whether the current environment asks for reduced motion (browser-only; false elsewhere). */
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;

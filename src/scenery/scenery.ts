@@ -32,6 +32,9 @@ import { buildValleyBackdrop } from './valley-backdrop.js';
 import { buildForestBelts } from './forest-belts.js';
 import { buildCliffBands } from './cliff-bands.js';
 import { buildDecorativeProps } from './decorative-props.js';
+import { watchNewYear } from '../new-year.js';
+import { Sky } from '../sky.js';
+import { buildNewYear, type NewYearContext } from './new-year.js';
 import { buildAmbientLife } from './ambient-life.js';
 
 /** Read-only context handed to scenery construction. Everything here is either a pure
@@ -49,6 +52,7 @@ export interface SceneryContext {
   seed: number;
   /** Optional layout budget override; defaults to DEFAULT_SCENERY_BUDGET. */
   budget?: SceneryBudget;
+  newYear?: NewYearContext;
 }
 
 /** Cosmetic per-frame signals scenery may lean on (all read-only, all optional). */
@@ -141,21 +145,44 @@ export function createScenery(scene: THREE.Scene, ctx: SceneryContext): SceneryS
   const ambient = buildAmbientLife(rng, budget, ctx.getTerrainHeight, belts.bend);
   group.add(ambient.group);
 
+  const event = ctx.newYear;
+  let festive: ReturnType<typeof buildNewYear> | undefined;
+  const stopWatching = event && watchNewYear(active => {
+    Sky.setFestiveSky(active);
+    if (active && !festive) {
+      festive = buildNewYear(event);
+      group.add(festive.group);
+    } else if (!active && festive) {
+      disposeGroup(festive.group);
+      festive = undefined;
+    }
+  });
+
   let disposed = false;
 
   function update(dt: number, playerPosition: THREE.Vector3, ctx?: SceneryUpdateContext): void {
     // Cosmetic-only: advances the ambient-life animation from the render delta + wind signal.
     // Writes only scenery instance matrices — never pos/velocity/terrain/course/collision.
-    if (!disposed) ambient.update(dt, playerPosition, ctx?.windStrength ?? 0, ctx?.windX, ctx?.windZ);
+    if (disposed) return;
+    festive?.update(dt);
+    ambient.update(dt, playerPosition, ctx?.windStrength ?? 0, ctx?.windX, ctx?.windZ);
   }
 
   function reset(): void {
-    if (!disposed) ambient.reset();
+    if (disposed) return;
+    festive?.reset();
+    ambient.reset();
   }
 
   function dispose(): void {
     if (disposed) return; // idempotent, mirroring disposeGame's per-context guard
     disposed = true;
+    stopWatching?.();
+    festive = undefined;
+    disposeGroup(group);
+  }
+
+  function disposeGroup(group: THREE.Group): void {
     // Free the GPU buffers of everything under the group, then detach it. teardown.ts's
     // scene sweep also catches attached meshes (double dispose() is safe), but a scenery
     // system disposed on its own — or holding off-scene/cached resources a later PR adds
