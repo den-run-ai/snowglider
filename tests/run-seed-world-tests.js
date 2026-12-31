@@ -129,7 +129,7 @@ async function main() {
     const { canonicalLayouts, layoutFingerprint } = await import('./helpers/course-layout.ts');
     const { DIFFICULTIES } = await import('../src/difficulty.ts');
     const { courseLineFor, setActiveCourseLine } = await import('../src/course-line.ts');
-    const { setTerrainCorridor, setTerrainKickers } = await import('../src/mountains/terrain.ts');
+    const { getTerrainHeight, setTerrainCorridor, setTerrainKickers } = await import('../src/mountains/terrain.ts');
     const { resetRockCaches } = await import('../src/mountains/rocks.ts');
     const { HISTORICAL_SEEDS, runTierDescent } = await import('./helpers/tier-descent.mjs');
     for (const config of DIFFICULTIES) {
@@ -155,7 +155,12 @@ async function main() {
       const lead = black ? 0.75 : tier === 'expert' ? 0.95 : 0.85;
       const margin = black ? 1 : tier === 'expert' ? 0.5 : 0.25;
       const pace = black ? 6.5 : tier === 'expert' ? 9 : 7.5;
+      let groundedTicks = 0, maxHeightError = 0;
       const steer = ({ pos, velocity, line, isInAir }) => {
+        if (!isInAir) {
+          groundedTicks++;
+          maxHeightError = Math.max(maxHeightError, Math.abs(pos.y - getTerrainHeight(pos.x, pos.z)));
+        }
         const err = pos.x + 0.5 * velocity.x - line.laneX(pos.z + velocity.z * lead);
         return { left: err > margin, right: err < -margin, up: !isInAir && -velocity.z < pace,
           down: false, jump: false };
@@ -164,6 +169,8 @@ async function main() {
         RC.rewindRunStreams(nonce);
         return runTierDescent(nonce, tier, { steer, treePositions, rockPositions });
       });
+      check(`${tier}: grounded height matches terrain across ${groundedTicks} sampled ticks`,
+        groundedTicks > 0 && maxHeightError < 1e-9, `maximum gap ${maxHeightError} m`);
       const wins = runs.filter(r => r.finished && !r.buried);
       check(`${tier}: ${wins.length}/${runs.length} full courses finished with real hazards and tier avalanche`,
         wins.length >= runs.length * 0.8, runs.map(r => r.buried ? 'buried' : r.outcome).join(', '));

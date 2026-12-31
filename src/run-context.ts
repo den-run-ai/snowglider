@@ -74,8 +74,11 @@ export type CosmeticStreamName = 'snowParticles' | 'avalanchePowder' | 'cameraEf
  *  their world; one version still covers every level, so all four start fresh.
  *
  *  v8: quicker acceleration and glide change times on every level. Keep all
- *  v7 scores, ghosts and Daily identities separate, even on the same terrain. */
-export const PHYSICS_VERSION = 8;
+ *  v7 scores, ghosts and Daily identities separate, even on the same terrain.
+ *
+ *  v9: grounded Y follows the completed horizontal step. Avalanche contact
+ *  and trigger positions can change, so keep v8 records separate. */
+export const PHYSICS_VERSION = 9;
 
 /** Small, fast, well-distributed deterministic PRNG (same family the test
  *  fixtures use). Never global: each stream owns one instance. */

@@ -33,7 +33,7 @@ trace alone cannot establish thermal throttling.
   shared runs retain the layout but allow fresh variation. Verify a friend's
   target, a retry and the next day's rollover. Daily records stay on the device.
   Global daily ranking would need its own eligibility and storage rules.
-- **Ranked runs.** [Physics v8](PHYSICS.md) has separate boards for Bunny, Blue,
+- **Ranked runs.** [Physics v9](PHYSICS.md) has separate boards for Bunny, Blue,
   Black and Expert. Time determines rank. Air points reward tricks and clean
   landings. Keep [previous score schemas](SCORE-SCHEMA-VERSIONING.md) readable
   and isolated. Signing in must never claim another player's device best.

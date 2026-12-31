@@ -608,6 +608,23 @@ async function main() {
       h.snowman.position.z === physicsZ && h.player.pos.z === physicsZ);
   }
 
+  // A single slow frame can advance several collision checks before display
+  // interpolation. Every check must receive the height at that tick's new X/Z.
+  {
+    let checks = 0, maxGap = 0;
+    const h = makeLoop({ avalanche: {
+      checkBurial(pos) {
+        checks++;
+        maxGap = Math.max(maxGap, Math.abs(pos.y - Snow.getTerrainHeight(pos.x, pos.z)));
+        return false;
+      },
+    } });
+    h.loop.resetLoopState(false, 0);
+    h.loop.animate(105);
+    check('avalanche contact uses current ground height on each catch-up tick',
+      checks === 6 && h.player.pos.z < -16 && maxGap < 1e-9);
+  }
+
   {
     score = 0;
     flashes = 0;

@@ -11,6 +11,13 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## Ground contact in physics v9
+
+- Avalanche checks now use the snow height at the skier's current position.
+  This can change when a slide catches the skier. Personal bests and
+  leaderboards start fresh on all four levels. Earlier records remain
+  stored separately. Daily invitations use the new physics version.
+
 ## Follow-ups to the v8 update — 2026-12-31
 
 - The Practice meadow left the start screen. The start screen again has one way

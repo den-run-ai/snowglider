@@ -75,7 +75,7 @@ check('one shared Three core, precached and deferred until scene startup',
 
 // Cached shells pull their own auth module directly over the network.
 // Keep the four Firebase SDK imports external and avoid a local waterfall.
-for (const version of [5, 6, 7, 8]) {
+for (const version of [5, 6, 7, 8, 9]) {
   const name = `scores-v${version}/auth.js`;
   const code = fs.readFileSync(path.join(root, 'dist', name), 'utf8');
   const imports = ts.preProcessFile(code, true, true).importedFiles.map(file => file.fileName);
