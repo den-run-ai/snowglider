@@ -81,6 +81,10 @@ const MANUAL_HOLD_FRAMES = 90;
 // issue's guardrails + the request): expert/steep terrain and jumps get the biggest
 // pull-back and overhead lift so the drop and the landing zone stay in shot.
 //
+// Auto already widens and lifts for speed, terrain, hazards and jumps. Once
+// cruising, keep its base seat close enough that snow still rushes past the
+// rider. The other views retain the full 15–25 m distance adjustment.
+const AUTO_BASE_DISTANCE_LIMIT = 17.5;
 // Zoom terms (multiplier on the follow distance; > 1 pulls the camera back):
 const AUTO_SPEED_ZOOM = 0.2;      // extra pull-back at top speed — more of the run ahead in shot
 const AUTO_SLOPE_ZOOM = 0.35;     // extra pull-back on the steepest (expert) fall lines
@@ -410,6 +414,12 @@ export class Camera {
     this.cameramanTravel = 0;
     this.cameramanDist = null;
     this.cameramanPitch = null;
+  }
+
+  // Entry, obstruction tests and the moving seat must agree on one distance.
+  private baseDistance(speed: number): number {
+    const distance = this.minDistance + Math.min(1, speed / this.speedThreshold) * (this.maxDistance - this.minDistance);
+    return this.mode === 'auto' ? Math.min(distance, AUTO_BASE_DISTANCE_LIMIT) : distance;
   }
 
   // The offset angle points FROM skier TO camera. The model faces its local +Z,
@@ -867,11 +877,11 @@ export class Camera {
     this.lastTravelHeading = null;
     this.dropLookBack();
     // A moving Auto/Follow entry starts at its live-speed follow distance. Keeping the
-    // same value for the first update avoids a 15 -> 25 unit correction through
+    // same value for the first update avoids a sudden correction through
     // the fast entry ease on the next frame. With no velocity, spawn stays neutral.
     const entrySpeed = velocity ? Math.hypot(velocity.x, velocity.z) : 0;
     this.entryDistance = (this.mode === 'auto' || this.mode === 'follow') && Number.isFinite(entrySpeed)
-      ? this.minDistance + Math.min(1, entrySpeed / this.speedThreshold) * (this.maxDistance - this.minDistance)
+      ? this.baseDistance(entrySpeed)
       : this.minDistance;
     // Clear the cameraman path so a restart never trails a stale point from the prior run.
     this.resetCameramanPath();
@@ -995,9 +1005,10 @@ export class Camera {
     // Avalanche chase (Auto only): ride above the powder on one shoulder while a slide
     // is close. The shoulder is chosen once and held until the slide is gone.
     const chase = this.mode === 'auto' ? avalancheChaseWeight(context.avalancheDistance ?? Infinity) : 0;
+    const dynamicDistance = this.baseDistance(currentSpeed);
     if (this.mode === 'auto') {
       terrainPreview = previewAutoTerrain(playerPosition, velocity);
-      const d = (this.minDistance + Math.min(1, currentSpeed / this.speedThreshold) * (this.maxDistance - this.minDistance)) * this.zoom * this.autoZoom;
+      const d = dynamicDistance * this.zoom * this.autoZoom;
       const pitch = clampNum(this.orbitPitch + this.autoPitch, this.minPitch, this.maxPitch);
       if (currentSpeed > 1 || context.isInAir) {
         viewChoice = chooseAutoView(playerPosition, chaseYaw,
@@ -1039,8 +1050,6 @@ export class Camera {
       this.orbitPitch += (0 - this.orbitPitch) * ease;
     }
 
-    // Calculate dynamic distance based on speed, then apply the current framing.
-    const dynamicDistance = this.minDistance + Math.min(1.0, currentSpeed / this.speedThreshold) * (this.maxDistance - this.minDistance);
     if (cinematic) {
       // Cinematic modes (issue #315): terrain steepness under the player drives the expert-terrain
       // pull-back + overhead lift, the loop's context adds the jump framing, and the camera's own

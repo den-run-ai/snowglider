@@ -8,9 +8,8 @@
 // Design anchors (see the difficulty-tiers proposal):
 //   - Ski-resort trail ratings as the names: ● Bunny (Easy) / ■ Blue (Medium) /
 //     ◆ Black (Hard), matching the green/yellow/red Slope-HUD language.
-//   - Blue == today's frozen constants. `BLUE_PHYSICS_TUNING` is the current
-//     hard-coded physics locals extracted verbatim, so the no-input identity gate
-//     and the historical baseline never need regenerating for the default tier.
+//   - Live runs always pass config.ski. Untuned calls retain the original
+//     kernel defaults for compatibility and the no-input identity gate.
 //
 // This module is intentionally dependency-free (it only reads the score-limits
 // floor), so it can be imported by the physics kernel without pulling in THREE.
@@ -86,7 +85,7 @@ export interface SnowmanPhysicsTuning {
 }
 
 /**
- * BLUE == today's shipped constants, extracted VERBATIM from the kernel's former
+ * Historical Blue constants, extracted verbatim from the kernel's former
  * hard-coded locals. This is the default tuning the kernel uses when no tier passes
  * its own, so the physics-invariant harness (which calls with no tuning) and the
  * frozen baseline stay bit-for-bit unchanged.
@@ -114,19 +113,26 @@ export const BLUE_PHYSICS_TUNING: SnowmanPhysicsTuning = {
   lipLaunch: false,
 };
 
-// --- Per-tier ski tuning (playtest starting points; Blue is authoritative-current) ---
-// Bunny: easier to earn a carve, sloppy turns barely cost speed, slower terminal,
-// gentler tuck — it teaches carving without punishing. Brake decel stays identical to
-// Blue (per the proposal, Bunny difficulty comes from capped terrain + assists later,
-// not a stronger brake).
-const BUNNY_PHYSICS_TUNING: SnowmanPhysicsTuning = {
+// V8 lets the skis accelerate sooner under gravity, even without Speed held.
+// Scale both brake forces by exactly the same amount to preserve the stop
+// thresholds at the green and blue slope boundaries. Flight gravity is unchanged.
+const SLOPE_PULL = 1.25;
+const LIVE_SKI = {
   ...BLUE_PHYSICS_TUNING,
-  baseFriction: 0.020,
-  frictionRamp: 0.025,   // max 0.045
+  gravity: BLUE_PHYSICS_TUNING.gravity * SLOPE_PULL,
+  plowDecelLight: BLUE_PHYSICS_TUNING.plowDecelLight * SLOPE_PULL,
+  plowDecelFull: BLUE_PHYSICS_TUNING.plowDecelFull * SLOPE_PULL,
+};
+
+// Bunny keeps the lowest top speed and makes it easiest to hold a carve.
+const BUNNY_PHYSICS_TUNING: SnowmanPhysicsTuning = {
+  ...LIVE_SKI,
+  baseFriction: 0.007,
+  frictionRamp: 0.027,   // max 0.034
   gripBase: 0.7,
   carveLock: 0.45,
   carveBuild: 2.0,
-  tuckAccel: 7,
+  tuckAccel: 9,
   skidScrubMax: 0.06,
   // No jumps on Bunny (jump-system completion, workstream A): the jump verb —
   // straight pop AND hop turn — is off, and terrain lips never auto-pop, so the
@@ -136,17 +142,27 @@ const BUNNY_PHYSICS_TUNING: SnowmanPhysicsTuning = {
   autoJump: false,
 };
 
-// Black: the carve is hard to lock, panic-steering bleeds speed fast, less friction so
-// it runs faster, weaker air control. Brake decel unchanged (there is just more red
-// terrain to fail on, wired in a later PR).
+const LIVE_BLUE_PHYSICS_TUNING: SnowmanPhysicsTuning = {
+  ...LIVE_SKI,
+  baseFriction: 0.004,
+  frictionRamp: 0.025,   // max 0.029
+  tuckAccel: 11.5,
+  parallelTurnForce: 22,
+  carveTurnForce: 12,
+};
+
+// Black keeps v7 drag at high speed, so releasing Speed can still
+// check the skis before a tight bend or the next kicker.
 const BLACK_PHYSICS_TUNING: SnowmanPhysicsTuning = {
-  ...BLUE_PHYSICS_TUNING,
-  baseFriction: 0.008,
-  frictionRamp: 0.014,   // max 0.022
+  ...LIVE_SKI,
+  baseFriction: 0.003,
+  frictionRamp: 0.019,   // max 0.022
   gripBase: 0.5,
   carveLock: 0.72,
   carveBuild: 1.2,
-  tuckAccel: 13,
+  tuckAccel: 16,
+  parallelTurnForce: 21,
+  carveTurnForce: 11,
   skidScrubMax: 0.14,
   airControl: 3.0,
 };
@@ -274,7 +290,7 @@ const BLUE: DifficultyConfig = {
   label: '■ Blue',
   blurb: 'Medium — the classic SnowGlider run.',
   seed: 1002,
-  ski: BLUE_PHYSICS_TUNING,
+  ski: LIVE_BLUE_PHYSICS_TUNING,
   ranked: true, // the classic, measured, ranked board
   minScoreTime: MIN_SCORE_TIME_BY_DIFFICULTY.blue,
   line: STRAIGHT_LINE, // the classic straight run — byte-identical to today

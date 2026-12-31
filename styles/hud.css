@@ -364,7 +364,8 @@ body.game-active .rock-warning:not([hidden]) {
   display: block;
   position: absolute;
   pointer-events: none;
-  transform: translate(-50%, calc(-100% - 10px));
+  --stem: clamp(0px, calc(var(--rock-top) - 44px), 10vmin);
+  transform: translate(-50%, calc(-100% - 10px - var(--stem)));
   background: #ffb53d;
   color: #181e27;
   font: 900 clamp(10px, 1.6vmin, 13px)/1.2 system-ui, sans-serif;
@@ -374,11 +375,22 @@ body.game-active .rock-warning:not([hidden]) {
   border: 2px solid #181e27;
   box-shadow: 0 0 0 1px #fff, 0 2px 6px #08112266;
 }
+.rock-warning::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 2px;
+  height: var(--stem);
+  transform: translateX(-50%);
+  background: inherit;
+  box-shadow: 0 0 0 1px #181e27;
+}
 .rock-warning::after {
   content: '';
   position: absolute;
   left: 50%;
-  bottom: -7px;
+  bottom: calc(-7px - var(--stem));
   width: 9px;
   height: 9px;
   background: inherit;

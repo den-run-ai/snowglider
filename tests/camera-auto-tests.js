@@ -30,7 +30,15 @@ async function main() {
   // behind travel at initialize, first frame, and throughout the descent.
   const facing = create(0), flipped = create(Math.PI);
   assert(facing.camera.position.distanceTo(flipped.camera.position) < 1e-8);
+  const follow = new Camera(new THREE.Scene());
+  follow.setMode('follow');
+  follow.initialize(player, rot, velocity);
+  assert.equal(facing.camera.position.z - player.z, 17.5, 'Auto stays close at speed');
+  assert.equal(follow.camera.position.z - player.z, 22.5, 'Follow keeps its full speed ramp');
   tick(facing); tick(flipped, 60, {}, Math.PI);
+  const seat = facing.smoothingVectors.targetPosition.clone().sub(player);
+  assert(Math.abs(Math.hypot(seat.x, seat.z, seat.y - 8) - 17.5 * facing.autoZoom) < 1e-8,
+    'moving Auto keeps the entry distance and adds situational zoom');
   assert(facing.smoothingVectors.targetPosition.distanceTo(flipped.smoothingVectors.targetPosition) < 1e-8);
   assert(facing.camera.position.z > player.z, 'negative-z skiing must be viewed from behind (+z)');
   const waiting = new Camera(new THREE.Scene());
@@ -154,7 +162,7 @@ async function main() {
   const { getTerrainHeightUncached } = await import('../src/mountains/terrain.ts');
   // Exercise the actual mode-entry order with a moving subject: initialize,
   // first render frame, then regular frames. Auto must not seat at 15 units and
-  // lurch to its 25-unit speed rig through the initial high-smoothing window.
+  // lurch to its cruising seat through the initial high-smoothing window.
   for (const hz of [30, 60, 144]) {
     for (const aspect of [390 / 844, 16 / 9]) {
       const moving = new THREE.Vector3(0, getTerrainHeightUncached(0, -30), -30);
@@ -162,7 +170,7 @@ async function main() {
       view.camera.aspect = aspect;
       view.camera.updateProjectionMatrix();
       view.initialize(moving, rot, { x: 0, z: -20 });
-      assert(Math.abs(view.camera.position.z - moving.z - 25) < 1e-8,
+      assert(Math.abs(view.camera.position.z - moving.z - 17.5) < 1e-8,
         'moving Auto initialization must use its live-speed distance');
       const previous = view.camera.position.clone();
       let maxStep = 0;
@@ -170,7 +178,7 @@ async function main() {
         moving.z -= 20 / hz;
         moving.y = getTerrainHeightUncached(moving.x, moving.z);
         view.update(moving, rot, { x: 0, z: -20 }, getTerrainHeightUncached, { frameDt: 1 / hz });
-        if (frame === 0) assert(Math.abs(view.camera.position.z - moving.z - 25) < 1e-8,
+        if (frame === 0) assert(Math.abs(view.camera.position.z - moving.z - 17.5) < 1e-8,
           'first update must retain the same speed-based entry distance');
         maxStep = Math.max(maxStep, view.camera.position.distanceTo(previous));
         previous.copy(view.camera.position);

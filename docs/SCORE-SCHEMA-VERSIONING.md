@@ -43,6 +43,11 @@ rules still fail compatibility checks if the edit drops a previously shipped
 version. The Firebase mock accepts only the exact legacy and numeric-version tier
 naming shapes; typos fail immediately.
 
+Physics v8 increases ground acceleration and glide on every level. It retains
+the v4 tier limits. Cached v7 pages still write v7 records through `scores-v7/`.
+Their pending writes remain in `snowgliderPendingSync_v7` and stay separate
+from the new v8 queue.
+
 Physics v7 separates times set on the reshaped Black and Expert mountain from
 v6 times. The ground beside those two runs changed. The floor of the run, Bunny
 and Blue did not. One version covers every level, so personal bests and boards

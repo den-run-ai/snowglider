@@ -11,8 +11,7 @@ import { getDifficultyConfig, type Difficulty } from '../difficulty.js';
 // --- Real-world units for the Game Stats readout ---
 // The simulation runs in metric world units where 1 unit ≈ 1 metre (the same
 // scale the course HUD already uses for its "… m to finish" distance) and
-// velocities are in metres per second (gravity is modelled at 9.8 m/s²). We
-// surface both metric and imperial so the numbers read like real skiing stats.
+// velocities are in metres per second. Show both metric and imperial units.
 const MPS_TO_KMH = 3.6;          // metres/second → km/h
 const MPS_TO_MPH = 2.236936;     // metres/second → mph
 const M_TO_FT = 3.280839895;     // metres → feet

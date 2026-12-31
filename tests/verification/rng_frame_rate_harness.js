@@ -56,6 +56,7 @@ function fakeSnowman() {
 (async () => {
   await import(pathToFileURL(path.join(__dirname, '..', 'loaders', 'register-ts-resolve.mjs')).href);
   const { Snowman } = await import('../../src/snowman.ts');
+  const { getDifficultyConfig } = await import('../../src/difficulty.ts');
   const terrain = await import('../../src/mountains/terrain.ts');
   const { Trees } = await import('../../src/mountains/trees.ts');
   const { addRocks } = await import('../../src/mountains/rocks.ts');
@@ -124,7 +125,7 @@ function fakeSnowman() {
         st = Snowman.updateSnowman(snowman, FIXED_DT, pos, velocity, st.isInAir, st.verticalVelocity,
           st.lastTerrainHeight, st.airTime, st.jumpCooldown, NO_INPUT, st.turnPhase, st.currentTurnDirection,
           st.turnChangeCooldown, 3.0, getTerrainHeight, getTerrainGradient, getDownhillDirection,
-          treePositions, true, showGameOver, rockPositions);
+          treePositions, true, showGameOver, rockPositions, undefined, getDifficultyConfig('blue').ski);
         snowman.position.set(pos.x, pos.y, pos.z);
         if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) { nonFinite = true; break; }
         traj.push({ x: pos.x, z: pos.z, vx: velocity.x, vz: velocity.z });

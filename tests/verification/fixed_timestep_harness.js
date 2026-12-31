@@ -58,6 +58,7 @@ function fakeSnowman() {
 (async () => {
   await import(pathToFileURL(path.join(__dirname, '..', 'loaders', 'register-ts-resolve.mjs')).href);
   const { Snowman } = await import('../../src/snowman.ts');
+  const { getDifficultyConfig } = await import('../../src/difficulty.ts');
   const { livePhysicsLoop, FIXED_DT, MAX_SUBSTEPS } = await import('../helpers/live-physics-loop.mjs');
   const { Diag, classifyFrame, DEFAULT_CONFIG } = await import('../../src/diagnostics.ts');
   const terrain = await import('../../src/mountains/terrain.ts');
@@ -133,7 +134,7 @@ function fakeSnowman() {
       st = Snowman.updateSnowman(snowman, dt, pos, velocity, st.isInAir, st.verticalVelocity,
         st.lastTerrainHeight, st.airTime, st.jumpCooldown, controlsAt(t), st.turnPhase, st.currentTurnDirection,
         st.turnChangeCooldown, 3.0, getTerrainHeight, getTerrainGradient, getDownhillDirection,
-        treePositions, true, showGameOver, rockPositions);
+        treePositions, true, showGameOver, rockPositions, undefined, getDifficultyConfig('blue').ski);
       snowman.position.set(pos.x, pos.y, pos.z);
       const step = Math.hypot(pos.x - prevX, pos.z - prevZ);
       if (step > maxStep) maxStep = step;

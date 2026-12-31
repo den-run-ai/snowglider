@@ -71,8 +71,11 @@ export type CosmeticStreamName = 'snowParticles' | 'avalanchePowder' | 'cameraEf
  *  v7: the ground beside the Black and Expert runs is a valley between ridges
  *  instead of a level bank. The run's floor is unchanged, but lines that leave
  *  it and the avalanche's path are not comparable with v6. Bunny and Blue keep
- *  their world; one version still covers every level, so all four start fresh. */
-export const PHYSICS_VERSION = 7;
+ *  their world; one version still covers every level, so all four start fresh.
+ *
+ *  v8: quicker acceleration and glide change times on every level. Keep all
+ *  v7 scores, ghosts and Daily identities separate, even on the same terrain. */
+export const PHYSICS_VERSION = 8;
 
 /** Small, fast, well-distributed deterministic PRNG (same family the test
  *  fixtures use). Never global: each stream owns one instance. */
