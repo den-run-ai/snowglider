@@ -1,10 +1,12 @@
 import * as THREE from 'three';
+import { forestIndexCount, type ForestDetail } from './forest-detail.js';
 import { forestCasterVolume } from './forest-shadow.js';
 
 // All forest chunks in a pass normally have identical world transforms.
 // Share one set of planes across them without retaining any cameras/meshes.
 // Compare the actual matrices: the same camera can change view, FOV or
 // shadow offset even between two renders in the same animation frame.
+const identity = new THREE.Matrix4();
 const projection = new THREE.Matrix4();
 const view = new THREE.Matrix4();
 const world = new THREE.Matrix4();
@@ -68,7 +70,7 @@ export function limitTerrainRows(mesh: THREE.Mesh, columns: number): void {
 /** Trim an invisible suffix of a static EZ branch or needle instance buffer.
  * Keep order, colors and snow bindings intact. Recheck independently with
  * the light camera in the shadow pass, even for off-screen casters. */
-export function trimTreeDraw(mesh: THREE.InstancedMesh, padding: number): void {
+export function trimTreeDraw(mesh: THREE.InstancedMesh, padding: number, detail?: ForestDetail): void {
   const geometry = mesh.geometry;
   if (!geometry.boundingBox) geometry.computeBoundingBox();
   const bounds: THREE.Box3[] = [];
@@ -78,11 +80,13 @@ export function trimTreeDraw(mesh: THREE.InstancedMesh, padding: number): void {
     const box = geometry.boundingBox!.clone().applyMatrix4(matrix);
     bounds.push(box.expandByScalar(padding));
   }
-  let count = 0;
-  function trim(camera: THREE.Camera, receivers: THREE.Frustum | null = null): void {
+  let count = 0, indexCount = 0;
+  const eye = new THREE.Vector3();
+  function trim(camera: THREE.Camera, viewer: THREE.Camera, shadow: boolean, receivers: THREE.Frustum | null): void {
     // A caller can isolate a prefix of the chunk after construction.
     // Respect that prefix in both passes, even when culling is disabled.
     count = mesh.count;
+    indexCount = geometry.drawRange.count;
     if (!mesh.frustumCulled || count > bounds.length) return;
     const planes = localFrustum(mesh, camera);
     let end = count;
@@ -92,9 +96,22 @@ export function trimTreeDraw(mesh: THREE.InstancedMesh, padding: number): void {
       end--;
     }
     mesh.count = end;
+    if (!detail || !end || geometry.drawRange.start !== 0 || indexCount < detail.index.count ||
+        !(viewer instanceof THREE.PerspectiveCamera) || !mesh.matrixWorld.equals(identity)) return;
+    // Use the nearest padded tree in the entire batch, even if just outside
+    // the view. A turn must not switch the detail of the remaining trees.
+    // Both passes use the player's eye, never the moving light's position.
+    eye.setFromMatrixPosition(viewer.matrixWorld);
+    let nearest = Infinity;
+    for (let i = 0; i < count; i++) nearest = Math.min(nearest, bounds[i]!.distanceToPoint(eye));
+    geometry.drawRange.count = forestIndexCount(detail, nearest, shadow);
   }
-  function restore(): void { mesh.count = count; }
-  mesh.onBeforeRender = (_renderer, _scene, camera) => trim(camera);
-  mesh.onBeforeShadow = (renderer, _scene, camera, sun) => trim(sun, forestCasterVolume(mesh, renderer, camera, sun));
+  function restore(): void {
+    mesh.count = count;
+    geometry.drawRange.count = indexCount;
+  }
+  mesh.onBeforeRender = (_renderer, _scene, camera) => trim(camera, camera, false, null);
+  mesh.onBeforeShadow = (renderer, _scene, camera, sun) =>
+    trim(sun, camera, true, forestCasterVolume(mesh, renderer, camera, sun));
   mesh.onAfterRender = mesh.onAfterShadow = restore;
 }

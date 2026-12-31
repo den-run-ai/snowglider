@@ -36,6 +36,19 @@ interface SnowmanCollisionState {
   onObstaclesCleared?: (clears: ObstacleClear[]) => void;
 }
 
+// Live scene swaps can replace the query without reloading. Decode the flags
+// only on a change, never on every 60 Hz physics step.
+function collisionFlags(search: string) {
+  const modes = getTestModeValues(search);
+  return {
+    search,
+    epsilon: modes.length ? 0.1 : 0.001,
+    isVerboseTestMode: modes.includes('true'),
+    inExtendedMountainTest: modes.some(mode => mode === 'regression' || mode === 'tree' || mode === 'trees')
+  };
+}
+let flags: ReturnType<typeof collisionFlags> | undefined;
+
 export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
   const {
     pos,
@@ -48,9 +61,9 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
     onObstaclesCleared
   } = state;
 
-  const testModes = getTestModeValues(window.location.search);
-  const isTestMode = testModes.length > 0;
-  const isVerboseTestMode = testModes.includes('true');
+  const search = window.location.search;
+  if (!flags || search !== flags.search) flags = collisionFlags(search);
+  const { epsilon, isVerboseTestMode, inExtendedMountainTest } = flags;
   const finishZ = activeFinishZ(FINISH_Z);
 
   // Airborne clears observed this frame (JP-2). Collected inside the collision
@@ -71,12 +84,10 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
     console.log(`FIRST TREE: x=${treePositions[0]!.x.toFixed(2)}, y=${treePositions[0]!.y.toFixed(2)}, z=${treePositions[0]!.z.toFixed(2)}`);
   }
 
-  // Count trees in extended terrain area for logging
-  const extendedTreesCount = treePositions.filter(t => t.z < -80).length;
-  const totalTreesCount = treePositions.length;
-
-  // Log tree information when in test mode
+  // The debug inventory only runs once, even in verbose mode.
   if (isVerboseTestMode && !window._treeCheckLogged) {
+    const extendedTreesCount = treePositions.filter(t => t.z < -80).length;
+    const totalTreesCount = treePositions.length;
     console.log(`TREE COLLISION INFO: ${totalTreesCount} total trees, ${extendedTreesCount} in extended area (z < -80)`);
 
     // Log the ranges to verify coverage
@@ -95,8 +106,6 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
     // Special case for tests - direct position match or very close positions always collide
     // Use a small epsilon for floating point comparison, increased for test reliability
     // This helps with floating-point precision issues in tests
-    const epsilon = isTestMode ? 0.1 : 0.001;
-
     const exactMatch =
       Math.abs(pos.x - treePos.x) < epsilon &&
       Math.abs(pos.z - treePos.z) < epsilon;
@@ -214,9 +223,6 @@ export function detectCollisionsAndFinish(state: SnowmanCollisionState): void {
   // Reset if: reaches end of slope, goes off sides, falls off terrain, or hits a tree
   // Allow wider boundaries to match the extended mountain terrain
   // Only skip boundary check during regression/tree tests, but NOT during browser tests or unified tests
-  const inExtendedMountainTest = testModes.some((mode) =>
-    mode === 'regression' || mode === 'tree' || mode === 'trees'
-  ); // Only skip for specific tests
   if (pos.z < finishZ || // finish line (single source of truth; course.ts derives from this)
       (!inExtendedMountainTest && Math.abs(pos.x) > 120) || // Keep boundary check during browser/unified tests
       (!isInAir && pos.y < terrainHeightAtPosition - fallThreshold) ||

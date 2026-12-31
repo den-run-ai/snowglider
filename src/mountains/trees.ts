@@ -843,7 +843,8 @@ const EZ_TREE_TARGET_HEIGHT = 10;
 /** Lateral distance from the run's centerline beyond which a tree renders as the
  *  cheap far-LOD build (issue #282, PR 2). The chase camera hugs the corridor, so
  *  every tree past this band is seen at distance. Spatial chunks additionally cull
- *  offscreen stands without per-frame LOD or placement work. */
+ *  offscreen stands. The render pass also trims optional detail as the camera
+ *  retreats, independently of this placement-time choice. */
 const EZ_LOD_FAR_DISTANCE = 32;
 
 /** Which detail build a tree at (x, z) uses. Pure + exported for the headless test. */
