@@ -13,6 +13,12 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## Follow-ups to the v8 update — 2026-12-31
 
+- The Practice meadow left the start screen. The start screen again has one way
+  to begin a run. A run that ends in a crash now offers "Practice on the open
+  meadow" on the result sheet: under the coaching tip while the level has no
+  finish on this device, and under "Share & more" once it has. A finish, a
+  Daily Mountain, a `?seed=` practice run and a long run are offered nothing.
+  The meadow itself is unchanged.
 - The v8 leaderboards accept the faster runs. Physics v8 shipped on the earlier
   15 / 15 / 10 / 10 second floors. The fastest measured Blue finish is now
   17.08 s, and the bound `npm run test:floor` derives from the top speed is

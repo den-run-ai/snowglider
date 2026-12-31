@@ -60,11 +60,12 @@
 #gameTitle > span { display: inline-block; margin-left: 8px; color: #80dbd0; font-size: 25px; vertical-align: 2px; }
 #gameIntro { margin: 0 0 4px; max-width: none; font-size: 14px; line-height: 1.35; color: #edf7f5; }
 #gameIntro > span { white-space: nowrap; }
-.start-preferences { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 7px 0 6px; }
+.start-preferences { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 6px; }
 #startSoundButton { flex-shrink: 0; min-height: 44px; padding: 8px; border: 0; border-radius: 8px; color: #c8e6eb; background: transparent; font: 600 12px/1.3 Arial, sans-serif; cursor: pointer; touch-action: manipulation; }
 #startSoundButton:hover { background: rgba(255,255,255,.08); }
 #startSoundButton[aria-pressed="false"] { color: #b2c3cf; }
-#practiceButton, #leaveMeadow, #meadowMenu {
+.start-preferences .start-account-note { margin: 0; text-align: left; font-size: 11px; }
+#leaveMeadow, #meadowMenu, #meadowOffer {
   min-height: 44px;
   box-sizing: border-box;
   padding: 4px 8px;
@@ -76,12 +77,14 @@
   cursor: pointer;
   touch-action: manipulation;
 }
-#practiceButton { flex: 1; }
-#practiceButton[hidden] + #startSoundButton { margin-left: auto; }
-#practiceButton span { display: block; font-size: 12px; font-weight: 400; color: #cfdfeb; }
-#practiceButton:hover, #leaveMeadow:hover, #meadowMenu:hover { background: #33837855; }
-#practiceButton:focus-visible, #meadowMenu:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-#practiceButton:disabled { opacity: .7; cursor: progress; }
+/* The meadow's one way in: a quiet row on the crash sheet (src/ui/meadow-offer.ts). */
+#meadowOffer { display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; justify-content: center; column-gap: 8px; width: 100%; margin: 10px 0 0; }
+.options-open #meadowOffer.meadow-offer-tip { display: none; }
+#meadowOffer span { font-size: 12px; font-weight: 400; color: #cfdfeb; }
+#crashOptions #meadowOffer { width: min(100%, 320px); margin: 12px auto 4px; }
+#leaveMeadow:hover, #meadowMenu:hover, #meadowOffer:hover { background: #33837855; }
+#meadowMenu:focus-visible, #meadowOffer:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+#meadowOffer:disabled { opacity: .7; cursor: progress; }
 #leaveMeadow, .practice-meadow #liveRunSummary, .practice-meadow #gameStatsHeader h3 { display: none; }
 .practice-meadow #leaveMeadow { display: block; margin: 0 6px 6px; }
 #practiceTechnique { color: #a0f0d9; font: bold 13px Arial, sans-serif; }
@@ -248,7 +251,7 @@ body:not(.start-screen-active) .startup-indicator { animation-play-state: paused
 @media (max-width: 600px), (max-height: 500px) {
   #gameIntro { font-size: 1rem; line-height: 1.3; }
   #startLoadingStatus, #startSoundButton, #dailyMountainLink,
-  .start-account-note, .menu-disclosure,
+  .start-preferences .start-account-note, .menu-disclosure,
   #difficultyPicker .difficulty-heading, #difficultyPicker .difficulty-compact,
   #startSignInHint, .daily-mountain p, .daily-mountain small,
   .start-dialog .touch-note { font-size: .875rem; }
@@ -260,7 +263,7 @@ body:not(.start-screen-active) .startup-indicator { animation-play-state: paused
   #startGameButton { font-size: 1.125rem; min-height: 48px; padding-inline: 5px; }
   #dailyMountainLink { min-height: 48px; }
   #startSoundButton { padding-inline: 4px; }
-  .start-account-note { line-height: 1.25; }
+  .start-preferences .start-account-note { line-height: 1.25; }
   .start-extras { gap: 6px; }
   #startLeaderboard { margin-top: 6px; }
 }
@@ -308,7 +311,7 @@ body:not(.start-screen-active) .startup-indicator { animation-play-state: paused
   .start-visual { position: absolute; top: 0; right: 0; width: 82px; height: 90px; margin: 0; }
   #gameTitle { font-size: 23px; text-align: left; }
   #gameTitle > span { font-size: 18px; margin-left: 4px; }
-  .start-preferences { margin-block: 5px; }
+  .start-preferences { margin-block: 0; }
   #gameIntro { text-align: left; font-size: .9375rem; margin-bottom: 5px; }
   #startLoadingStatus { justify-content: flex-start; margin-top: 3px; }
   #difficultyPicker .difficulty-option { min-height: 44px; padding: 4px 6px; }

@@ -27,7 +27,7 @@ import { renderDailyMountainMenu } from './daily-mountain.js';
 import { buildOutfitPicker } from './outfit-picker.js';
 
 (function () {
-  let startGamePending: false | 'run' | 'meadow' = false;
+  let startGamePending = false;
   // An external launch URL preselects the tier but cannot authorize audio.
   const preparingNewTier = isRunTransition();
   const dailyInvitation = parseDailyChallenge(window.location.search);
@@ -177,10 +177,8 @@ import { buildOutfitPicker } from './outfit-picker.js';
     }
   }
 
-  function startGame(mode: 'run' | 'meadow' = 'run') {
+  function startGame() {
     if (invalidInvitation) return false;
-    // Keep an early Practice gesture while a keyboard or touch event is pending.
-    if (startGamePending) mode = startGamePending;
     const startContainer = document.getElementById('startGameContainer');
     // Click/touch compatibility events and retained callbacks must not reset an
     // already-starting run or create a second loop/intro.
@@ -189,7 +187,7 @@ import { buildOutfitPicker } from './outfit-picker.js';
     // Leave the request pending until the nested dialog releases focus.
     if (isOverlayCovered(startContainer)) return false;
     if (showStartupError()) return false;
-    logPageStep('play_requested', mode === 'meadow' ? 'bunny' : selectedDifficulty);
+    logPageStep('play_requested', selectedDifficulty);
     // Unlock inside the original user gesture, even when scripts are still loading.
     // Audio readiness never blocks play; the browser still enforces autoplay policy.
     try {
@@ -203,7 +201,7 @@ import { buildOutfitPicker } from './outfit-picker.js';
     const canInitializeGame = typeof window.initializeGameWithAudio === 'function';
 
     if (!gameCanvas || !canInitializeGame || getStartupStatus().stage !== 'ready') {
-      startGamePending = mode;
+      startGamePending = true;
       setStartButtonWaiting(true);
       console.log("Start requested before game scripts finished loading; deferring until ready.");
       return false;
@@ -222,7 +220,7 @@ import { buildOutfitPicker } from './outfit-picker.js';
     gameCanvas.style.display = 'block';
     focusGameCanvas();
 
-    window.initializeGameWithAudio?.(mode === 'meadow' ? 'meadow' : undefined);
+    window.initializeGameWithAudio?.();
     return true;
   }
 
@@ -232,7 +230,7 @@ import { buildOutfitPicker } from './outfit-picker.js';
       return false;
     }
 
-    if (startGamePending) return startGame(startGamePending);
+    if (startGamePending) return startGame();
 
     setStartButtonWaiting(false);
     return true;
@@ -244,8 +242,6 @@ import { buildOutfitPicker } from './outfit-picker.js';
       return;
     }
 
-    const practice = document.getElementById('practiceButton');
-    if (practice instanceof HTMLButtonElement) practice.disabled = waiting || invalidInvitation;
     startButton.disabled = waiting || invalidInvitation;
     startButton.textContent = invalidInvitation ? 'Choose a mountain below'
       : waiting ? 'Preparing run…' : dailyInvitation.kind === 'daily' ? 'Start daily run'
@@ -441,7 +437,7 @@ import { buildOutfitPicker } from './outfit-picker.js';
     });
     // The menu can paint before the deferred boot scripts execute. Make
     // Start actionable in this same binding task, before assigning focus.
-    setStartButtonWaiting(!!startGamePending || (preparingNewTier && getStartupStatus().stage !== 'ready'));
+    setStartButtonWaiting(startGamePending || (preparingNewTier && getStartupStatus().stage !== 'ready'));
     const account = document.getElementById('authContainer');
     if (startContainer && !isOverlayCovered(startContainer)) openOverlayFocus(startContainer, {
       initialFocus: document.getElementById('startGameButton'),
@@ -460,11 +456,6 @@ import { buildOutfitPicker } from './outfit-picker.js';
     unwatchStartup?.();
     unwatchStartup = subscribeStartupStatus(updateStartupStatus);
 
-    const practice = document.getElementById('practiceButton');
-    if (practice && dailyInvitation.kind === 'none') {
-      practice.hidden = false;
-      practice.addEventListener('click', () => startGame('meadow'), listenerOptions);
-    }
     const startGameButton = document.getElementById('startGameButton');
     if (startGameButton) {
       startGameButton.addEventListener('click', function () {

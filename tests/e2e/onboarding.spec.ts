@@ -47,7 +47,6 @@ async function expectCoreMenu(page: Page): Promise<void> {
   // for the old clipped/offscreen menu, and click() would silently scroll it first.
   await expectReachable(page, '#startGameButton', true);
   await expectReachable(page, '#dailyMountainLink', true);
-  await expectReachable(page, '#practiceButton', true);
   await expectReachable(page, '#startSoundButton', true);
   for (const difficulty of difficulties) {
     await expectReachable(page, `#difficultyPicker [data-difficulty="${difficulty}"]`, true);
@@ -406,16 +405,28 @@ test('guest account controls remain reachable above the menu in both disclosure 
   }
 });
 
-test('Practice meadow is an untimed detour with safe replays and a way back mid-run', async ({ page, hasTouch }) => {
-  test.setTimeout(120_000);
+test('Practice meadow is offered after a crash: an untimed detour with safe replays and a way back mid-run', async ({ page, hasTouch }) => {
+  test.setTimeout(180_000);
+  // The start screen has one way to begin a run and no meadow control.
+  await expect(page.locator('#startGameContainer').getByText(/meadow/i)).toHaveCount(0);
   const expert = page.locator('#difficultyPicker [data-difficulty="expert"]');
   await activate(expert, hasTouch);
+  await activate(page.locator('#startGameButton'), hasTouch);
+  await page.waitForFunction(() => (window as GameWindow).gameActive);
+  await page.evaluate(() => window.showGameOver?.('BANG!!! You hit a tree!'));
+  // A level with no finish yet offers the meadow on the crash sheet itself.
+  const offer = page.locator('#meadowOffer');
+  await expect(offer).toHaveText(/Practice on the open meadow/);
+  await expectReachable(page, '#meadowOffer', true);
+  await expectReachable(page, '#restartButton', true);
   const records = () => page.evaluate(() => Object.keys(localStorage)
     .filter(key => /best|ghost|split|pending|daily|wardrobe/i.test(key))
     .sort().map(key => [key, localStorage.getItem(key)]));
   const original = await records();
-  await activate(page.locator('#practiceButton'), hasTouch);
-  await page.waitForFunction(() => (window as GameWindow).gameActive);
+  await activate(offer, hasTouch);
+  await page.waitForFunction(() => (window as GameWindow).gameActive
+    && window.__snowgliderGetRunStamp?.().practice === true);
+  await expect(offer).toHaveCount(0);
   await expect(page.locator('#currentTime')).toBeHidden();
   await expectReachable(page, '#leaveMeadow', true);
   await expect(page.locator('#practiceTechnique')).toHaveText('Glide');
