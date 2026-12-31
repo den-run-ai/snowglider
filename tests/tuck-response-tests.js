@@ -57,8 +57,11 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
     const released = descent(t => t < 1.5 ? up : neutral);
     const stopped = descent(t => t < 1.5 ? up : brake);
     console.log('Blue actual terrain, 3 seconds from spawn:', { coast, tuck, released, stopped });
-    assert.ok(tuck.speed > 9, `straight tuck should exceed the old ~7.8m/s plateau; got ${tuck.speed}`);
-    assert.ok(tuck.distance > 23, `tuck should cover more than 23m in 3s; got ${tuck.distance}`);
+    // Matched v7 measurements on this terrain were 12.21 m coasting
+    // and 27.13 m tucking. Both must advance at least 20% farther.
+    assert.ok(coast.distance > 12.21 * 1.2);
+    assert.ok(tuck.distance > 27.13 * 1.2);
+    assert.ok(tuck.speed > 12, `straight tuck should exceed 12m/s; got ${tuck.speed}`);
     assert.ok(tuck.speed > coast.speed * 2, 'held acceleration materially beats coasting');
     assert.ok(stopped.speed < released.speed && released.speed < tuck.speed,
       'braking < releasing Up < continuing a tuck');
@@ -80,6 +83,12 @@ g.window = { location: { search: '' }, matchMedia: () => ({ matches: false }) };
     // A 60s run must converge instead of growing without limit; the actual-world
     // stress/floor harnesses independently cover collision and ranking outcomes.
     for (const tier of ['bunny', 'blue', 'black', 'expert']) {
+      const { ski } = getDifficultyConfig(tier);
+      assert.ok(Math.abs(ski.plowDecelLight / ski.gravity - 0.32) < 0.001);
+      assert.ok(Math.abs(ski.plowDecelFull / ski.gravity - 0.58) < 0.001);
+      const onBlue = descent(() => brake, { tier, slope: 0.56, seconds: 6 });
+      const onBlack = descent(() => brake, { tier, slope: 0.60, seconds: 6 });
+      assert.ok(onBlue.speed < 0.01 && onBlack.speed > 0.1, tier + ': full wedge stops on blue, slides on black');
       const a = descent(() => up, { tier, slope: 0.4, seconds: 30 });
       const b = descent(() => up, { tier, slope: 0.4, seconds: 60 });
       assert.ok(Number.isFinite(b.speed) && b.speed < 25, `${tier}: bounded terminal speed`);

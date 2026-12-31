@@ -36,7 +36,7 @@ Hold a smooth turn to carve and carry speed. Change directions quickly to
 skid and slow down. Jump while steering for a hop turn. See the
 [complete controls](docs/CONTROLS.md) and [jump and trick guide](docs/MEANINGFUL_JUMPS.md).
 
-**Physics v7** reshapes the Black and Expert mountain. Personal bests and
+**Physics v8** gives every level a faster glide and tuck. Personal bests and
 leaderboards start fresh on all four levels. Each level has its own
 leaderboard. Finish time determines rank. Air points are separate. Earlier
 records are preserved under their original physics version.

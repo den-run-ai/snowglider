@@ -3,9 +3,8 @@
 // the kernel tuning API extracted from src/snowman/physics.ts.
 //
 // Two things must hold for the first difficulty-tiers stage:
-//   1. The config spine is well-formed and Blue is authoritative-current — Blue's ski
-//      tuning is BLUE_PHYSICS_TUNING verbatim, and BLUE_PHYSICS_TUNING equals the
-//      frozen physics constants (a guard against accidental edits to the default tier).
+//   1. Live tiers use versioned tuning. BLUE_PHYSICS_TUNING keeps the frozen
+//      kernel defaults for callers without a live tier.
 //   2. The tuning param is wired end-to-end and BACKWARD-COMPATIBLE: omitting it (or
 //      passing BLUE_PHYSICS_TUNING) yields a byte-identical trajectory, while passing a
 //      different tier (Black, lower friction) actually changes the descent — proving the
@@ -178,8 +177,8 @@ function maxTrajDiff(a, b) {
     && D.runTierNeedsRebuild('black', 'black', true) === false);
 
   const blue = D.getDifficultyConfig('blue');
-  check('Blue is authoritative-current: blue.ski === BLUE_PHYSICS_TUNING',
-    blue.ski === D.BLUE_PHYSICS_TUNING);
+  check('Live Blue has v8 glide and tuck, distinct from untuned kernel calls',
+    blue.ski.baseFriction === 0.004 && blue.ski.frictionRamp === 0.025 && blue.ski.tuckAccel === 11.5);
   check('Blue floor == the measured shipped floor (score-limits.ts)',
     blue.minScoreTime === MIN_VALID_SCORE_TIME);
 
@@ -367,15 +366,18 @@ function maxTrajDiff(a, b) {
     maxTrajDiff(omitted.traj, explicitBlue.traj) === 0);
 
   console.log('--- Kernel tuning API: the param is live ---');
+  const liveBlue = descend(update, blue.ski);
+  check('Blue tuck outpaces the original kernel tuning',
+    liveBlue.finalSpeed > explicitBlue.finalSpeed * 1.2);
   const black = descend(update, D.getDifficultyConfig('black').ski);
   const bunny = descend(update, D.getDifficultyConfig('bunny').ski);
   // Black has lower friction than Blue, so a tuck descent ends faster; Bunny has
   // higher friction, so it ends slower. If the param were ignored all three would
   // match Blue, so any ordering proves the tuning actually reaches the kernel.
   check('Black tuning (lower friction) ends faster than Blue',
-    black.finalSpeed > explicitBlue.finalSpeed + 1e-6);
+    black.finalSpeed > liveBlue.finalSpeed + 1e-6);
   check('Bunny tuning (higher friction) ends slower than Blue',
-    bunny.finalSpeed < explicitBlue.finalSpeed - 1e-6);
+    bunny.finalSpeed < liveBlue.finalSpeed - 1e-6);
 
   console.log(`\n================================================`);
   console.log(`Difficulty tests: ${passed} passed, ${failed} failed`);

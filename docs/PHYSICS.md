@@ -203,16 +203,17 @@ On the ground, slope forces, steering, braking and drag determine the new
 velocity. After integration, the update applies the pose, banks any landing
 score and checks for collisions and the finish.
 
-The formulas use **Blue** tuning unless marked otherwise. Blue remains
-the fallback for calls without explicit tuning, including the coasting
-harness. New players start on **Bunny**. See
+The formulas use **Blue** tuning unless marked otherwise. Every live run
+supplies its level's settings, including Blue. Calling the kernel without a
+level retains the original Blue constants for backward compatibility and the
+frozen coasting test. New players start on **Bunny**. See
 [`src/difficulty.ts`](../src/difficulty.ts) for the complete settings.
 
 | Level | Coast drag range | Carve lock above | Charge per second | Tuck acceleration |
 |---|---|---|---|---|
-| Bunny | 0.020–0.045 | 0.45 | 2.0 | 7 |
-| Blue | 0.012–0.032 | 0.60 | 1.5 | 10 |
-| Black and Expert | 0.008–0.022 | 0.72 | 1.2 | 13 |
+| Bunny | 0.007–0.034 | 0.45 | 2.0 | 9 |
+| Blue | 0.004–0.029 | 0.60 | 1.5 | 11.5 |
+| Black and Expert | 0.003–0.022 | 0.72 | 1.2 | 16 |
 
 > For the player-facing input → technique map (which keys/touches trigger each
 > technique below), see [`CONTROLS.md`](CONTROLS.md).
@@ -220,7 +221,7 @@ harness. New players start on **Bunny**. See
 ### 3.1 Gravity along the slope
 
 ```
-gravity = 9.8
+gravity = 12.25
 velocity.x += dir.x * steepness * gravity * delta
 velocity.z += dir.z * steepness * gravity * delta
 ```
@@ -234,8 +235,8 @@ Dynamic friction that is gentle at low speed (smooth starts) and firmer at speed
 
 ```
 speedFactor = min(1, currentSpeed / 8)
-baseFriction = 0.012
-friction = baseFriction + 0.020 * speedFactor        // 0.012 .. 0.032
+baseFriction = 0.004
+friction = baseFriction + 0.025 * speedFactor        // 0.004 .. 0.029
 velocity *= (1 - friction) ** (60 * delta)          // no steering, braking or tuck
 ```
 
@@ -247,26 +248,24 @@ as the skier commits to the edge. Holding Brake selects the snowplow.
 
 | Technique | Trigger | Effect |
 |-----------|---------|--------|
-| **Parallel (skidded)** | Left/Right, uncommitted (fresh, *reversed*, or abrupt) | Skis brush sideways and **scrub speed** (`skidScrub` near full); **tighter** turn (base authority → 19); skis stay flatter, body upright |
-| **Carve** | Left/Right, *committed* (held smoothly, `carveCharge > 0.6`) | **Holds speed** — the locked edge sheds ~92% of the wash-out; **wider** arc (base authority → 10); skis roll onto edge + draw together with a deep body lean. The mastery turn above a parallel |
+| **Parallel (skidded)** | Left/Right, uncommitted (fresh, *reversed*, or abrupt) | Skis brush sideways and **scrub speed** (`skidScrub` near full); **tighter** turn (base authority → 22); skis stay flatter, body upright |
+| **Carve** | Left/Right, *committed* (held smoothly, `carveCharge > 0.6`) | **Holds speed** — the locked edge sheds ~92% of the wash-out; **wider** arc (base authority → 12); skis roll onto edge + draw together with a deep body lean. The mastery turn above a parallel |
 | **Snowplow** | Down (hold ramp) | Sheds real speed, sharper planted turns (authority = 24, grip = 1.0); skis form a wedge that **deepens the longer you hold** (`plowCharge`): a tap only trims speed, a full wedge stops you — but only where the slope isn't too steep (§3.4) |
-| **Tuck**  | Up, no steer or brake, grounded | 25% less base drag (`TUCK_DRAG_FACTOR = 0.75`), with `accel = 10` on `-z` (Blue). Steering, braking, releasing Up, or taking off restores the corresponding normal drag model. |
+| **Tuck**  | Up, no steer or brake, grounded | 25% less base drag (`TUCK_DRAG_FACTOR = 0.75`), with `accel = 11.5` on `-z` (Blue). Steering, braking, releasing Up, or taking off restores the corresponding normal drag model. |
 | **Hop turn** | Jump **+** Left/Right (grounded) | A quick edge-set pivot: snaps heading ~0.4 rad toward the steer, scrubs ~18% speed, small pop; lands on a fresh edge (see §4) |
 
-**Ranked physics v7.** The Black and Expert mountain was reshaped, so all
-four levels have separate v7 records and Daily Mountain links. The steering
-and flight on this page came in with v6 and are unchanged. Previous clients
-retain their own boards. Score floors remain 15 / 15 / 10 / 10 seconds
-for Bunny / Blue / Black / Expert.
+**Ranked physics v8.** The game applies 25% more downhill force and less
+drag at low speed. Both brake forces rise by the same 25%, keeping the slope
+thresholds for stopping intact. The simulation still advances at 60 Hz.
+Course geometry, airborne gravity and collision radii are unchanged.
 
-The v4 tuck corrects an advertised low-drag stance that previously kept all of
-coasting's drag. On the actual Blue surface, three seconds of Up from spawn now
-reaches 10.13 m/s (previously 7.76), while coasting is byte-identical at 3.91 m/s.
-The 60-seed, three-policy floor probe's fastest Blue finish is 21.87 s; course
-length / observed peak speed is 17.75 s, an estimate rather than a proven lower
-bound. Blue's v4 score floor is 15 s; historical v3 records retain their 18 s floor
-and separate leaderboard. `tests/tuck-response-tests.js` covers response,
-release/brake precedence, refresh-rate equality and bounded terminal speed.
+After three seconds on the Blue course, the skier covers 15.43 m in a glide
+and 33.91 m in a tuck. The same inputs on v7 covered 12.21 m and 27.13 m.
+[`tests/tuck-response-tests.js`](../tests/tuck-response-tests.js) checks both
+distances, brake precedence, frame-rate independence and terminal speed.
+Scores and Daily Mountain links use v8 on all four levels. Previous clients
+retain their own records. Floors remain 15 / 15 / 10 / 10 seconds for
+Bunny / Blue / Black / Expert.
 
 **Edge engagement — carve vs. skidded parallel (issues #48 / #54).** A turn is only a
 skill if a clean, committed turn costs less speed than a panicked one. `carveCharge`
@@ -296,7 +295,7 @@ else:
 rate = steering == 0 ? 30 : 17
 edge = steering + (edge - steering) * exp(-rate * delta)
 pivot = steering * edge > 0 ? 1 - carveCharge : 0
-authority = snowplow ? 24 : (0.8 + 0.4 * terrainGrip) * (10 + 9 * pivot)
+authority = snowplow ? 24 : (0.8 + 0.4 * terrainGrip) * (12 + 10 * pivot)
 omega = edge * authority * speed / (speed² + 3²)
 skidScrub = 0  unless (steering && currentSpeed > 4):
     speedFactor2 = min(1, currentSpeed / 22)
@@ -345,7 +344,7 @@ plowCharge = down     ? min(1, plowCharge + delta * 1.6)   // ~0.6 s of holding 
 snowplow = down && !isInAir                                // charge tracks input even in flight
 brakeSpeed = |velocity|                                    // AFTER this frame's gravity
 if (snowplow && brakeSpeed > 0.001):
-    brakeDecel   = 3.14 + (5.68 - 3.14) * plowCharge        // light -> full wedge
+    brakeDecel   = 3.925 + (7.10 - 3.925) * plowCharge        // light -> full wedge
     brakeImpulse = min(brakeDecel * delta, brakeSpeed)      // clamp: never reverse velocity
     velocity    -= (velocity / brakeSpeed) * brakeImpulse
 ```
@@ -355,7 +354,7 @@ and steering. Braking cannot reverse the skier uphill. Holding Brake also
 overrides acceleration.
 
 **Steep slopes.** A full wedge can stop the skier where downhill gravity
-(`steepness × 9.8`) stays below the maximum braking force (5.68).
+(`steepness × 12.25`) stays below the maximum braking force (7.10).
 On steeper terrain it only slows the skier. The [Slope HUD](../src/ui/hud.ts)
 smooths its reading near the [thresholds](../src/slope-tiers.ts), so its
 labels are approximate guides. They describe the local pitch on any level.
@@ -957,7 +956,12 @@ snowman's position but applies no forces (gates are decorative and never collide
 
 ## 9. Camera "juice"
 
-Implemented in [`src/effects.ts`](../src/effects.ts); applied in the render step and
+In [`src/camera.ts`](../src/camera.ts) Auto limits its base distance to 17.5 m
+so the ground moves visibly past the skis as the rider accelerates. Auto still
+widens for obstacles, steep terrain, speed and jumps. Follow retains the
+original 15–25 m range.
+
+Effects in [`src/effects.ts`](../src/effects.ts) are applied in the render step and
 then reverted so the camera manager's smoothing never re-ingests its own shake.
 
 - **Speed FOV.** `BASE_FOV = 75` widens toward `MAX_FOV = 88` as speed approaches
@@ -1024,13 +1028,13 @@ for the other levels. Source paths are relative to `src/`.
 |----------|-------|-------|
 | Fixed step / max steps per frame | 1/60 s / 8 | `game/main-loop.ts` |
 | Start position / velocity | `z=-15`, `vz=-3.0` | `snowman/physics.ts` |
-| Ground gravity (slope pull) | 9.8 | `difficulty.ts` |
+| Ground gravity (slope pull) | 12.25 | `difficulty.ts` |
 | Air gravity | 16 | `difficulty.ts` |
-| Base / max coast friction | 0.012 / 0.032 | `difficulty.ts` |
-| Base authority (parallel/snowplow/carve) | 19 / 24 / 10 | `difficulty.ts`, `snowman/physics.ts` |
-| Accel (tuck) | 10 | `difficulty.ts` |
+| Base / max coast friction | 0.004 / 0.029 | `difficulty.ts` |
+| Base authority (parallel/snowplow/carve) | 22 / 24 / 12 | `difficulty.ts`, `snowman/physics.ts` |
+| Accel (tuck) | 11.5 | `difficulty.ts` |
 | Straight grounded tuck drag factor | 0.75 × base drag | `snowman/physics.ts` |
-| Brake decel (light → full wedge) | 3.14 → 5.68 (lerp by `plowCharge`) | `difficulty.ts` |
+| Brake decel (light → full wedge) | 3.925 → 7.10 (lerp by `plowCharge`) | `difficulty.ts` |
 | Plow build / release rate | 1.6 / 4.0 per s | `snowman/physics.ts` |
 | Max skid scrub (uncommitted) | 0.10 + 0.008 tax | `difficulty.ts`, `snowman/physics.ts` |
 | Carve scrub relief | 0.92 | `snowman/physics.ts` |

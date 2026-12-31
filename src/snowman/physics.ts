@@ -314,7 +314,7 @@ export function stepSnowmanPhysics(
   getTerrainHeight: TerrainHeightFn,
   getTerrainGradient: TerrainVecFn,
   getDownhillDirection: TerrainVecFn,
-  // Difficulty tuning: defaults to the shipped Blue constants so every existing
+  // Difficulty tuning: defaults to the original Blue constants so every existing
   // caller (and the physics-invariant harness, which passes no tuning) is
   // byte-for-byte unchanged. A tier passes its own `config.ski` to vary the feel.
   tuning: SnowmanPhysicsTuning = BLUE_PHYSICS_TUNING
@@ -647,7 +647,7 @@ export function stepSnowmanPhysics(
     // This prevents the jittery start by reducing initial resistance
     const speedFactor = Math.min(1, currentSpeed / 8);
     const baseFriction = tuning.baseFriction; // Lower base friction for smoother, glidier starts
-    const friction = baseFriction + (tuning.frictionRamp * speedFactor); // Blue: max 0.032 at high speeds (faster cruising)
+    const friction = baseFriction + (tuning.frictionRamp * speedFactor); // Drag plateaus at 8 m/s.
     
     // Apply forces to velocity (gravity pulls along slope direction) with smoother acceleration
     velocity.x += dir.x * steepness * gravity * delta;
@@ -682,8 +682,8 @@ export function stepSnowmanPhysics(
     const plowCharge = ud.plowCharge || 0;
 
     // Forward input / straight-line tuck. Brake overrides accelerate: Up and Down are
-    // independent key states, and the accelerate impulse (10) is stronger than even a
-    // full wedge's brake cap (5.68), so without this gate holding W+S would accelerate
+    // independent key states, and the accelerate impulse is stronger than even a
+    // full wedge's brake cap, so without this gate holding W+S would accelerate
     // downhill instead of braking. A wedge and a forward push are mutually exclusive
     // anyway, so the snowplow simply ignores Up.
     if (controls.up && !snowplow) {
@@ -740,7 +740,7 @@ export function stepSnowmanPhysics(
     // diamond" holds literally: on a GREEN run (<18°) even a light wedge stops you; on a
     // BLUE run (18–30°) you need a committed full wedge; on a BLACK-DIAMOND pitch (>30°)
     // even a full wedge can only check your speed, not halt you. Each decel is the slope
-    // gravity at a tier edge (steepness × 9.8 m/s²: 0.32→3.14, 0.58→5.68). For the stop
+    // gravity at a tier edge (v8 scales pull and both brakes together). For the stop
     // boundary to land *exactly* on the tier edge the brake must remove precisely
     // `brakeDecel·delta` along travel, so it is computed from the speed AFTER this
     // frame's gravity, not the stale start-of-frame `currentSpeed`. (Scaling by the

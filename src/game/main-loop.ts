@@ -277,8 +277,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       bankAirScore: (points: number) => {
         if (CourseModule) CourseModule.addAirScore(Math.round(points * comboMultiplier(comboStep)));
       },
-      // Felt per-tier difficulty (D3): the run's ski tuning. Blue's ski === BLUE_PHYSICS_TUNING,
-      // so a Blue run is byte-identical to the frozen baseline; Bunny/Black vary the handling.
+      // All live runs use versioned tier settings, including Blue.
       tuning: getDifficultyConfig(state.difficulty).ski
     });
 

@@ -135,7 +135,7 @@ function fakeSnowman() {
       st = Snowman.updateSnowman(snowman, FIXED_DT, pos, velocity, st.isInAir, st.verticalVelocity,
         st.lastTerrainHeight, st.airTime, st.jumpCooldown, controls, st.turnPhase, st.currentTurnDirection,
         st.turnChangeCooldown, 3.0, getTerrainHeight, getTerrainGradient, getDownhillDirection,
-        [], true, noop, []);
+        [], true, noop, [], undefined, getDifficultyConfig('blue').ski);
       snowman.position.set(pos.x, pos.y, pos.z);
 
       const sp = Math.hypot(velocity.x, velocity.z); if (sp > maxSpeed) maxSpeed = sp;
@@ -207,7 +207,7 @@ function fakeSnowman() {
       st = Snowman.updateSnowman(snowman, FIXED_DT, pos, velocity, st.isInAir, st.verticalVelocity,
         st.lastTerrainHeight, st.airTime, st.jumpCooldown, controls, st.turnPhase, st.currentTurnDirection,
         st.turnChangeCooldown, 3.0, getTerrainHeight, getTerrainGradient, getDownhillDirection,
-        [], true, noop, []);
+        [], true, noop, [], undefined, getDifficultyConfig('blue').ski);
       snowman.position.set(pos.x, pos.y, pos.z);
 
       if (triggered) {
