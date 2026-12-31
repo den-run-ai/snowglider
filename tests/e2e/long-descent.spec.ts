@@ -449,6 +449,37 @@ async function measureAt(page: Page, z: number): Promise<PerfInfo> {
   return samplePeak(page);
 }
 
+/**
+ * Every geometry the scene holds, as the renderer counts them.
+ *
+ * `renderer.info.memory.geometries` goes up when a geometry is first drawn, so at
+ * a station it counts whatever any camera has had in view since the page loaded.
+ * The Auto camera swings wide of the start line during the first second of a run,
+ * and how many frames it draws before the first station is set depends on the
+ * machine. The forest chunk beside the start (four geometries) and the rock batch
+ * above it were therefore counted in one load and not in the next: 276 or 281 for
+ * the same canonical scene. One frame drawn with frustum culling off uploads every
+ * geometry, which leaves a count that depends on the scene alone.
+ */
+async function countSceneGeometries(page: Page): Promise<number> {
+  return page.evaluate(() => new Promise<number>(resolve => {
+    const w = window as unknown as RunWindow & Pick<SceneContext, 'scene'>;
+    const culled: Array<{ frustumCulled: boolean }> = [];
+    w.scene.traverse(object => {
+      if (object.frustumCulled) {
+        object.frustumCulled = false;
+        culled.push(object);
+      }
+    });
+    // The game draws one whole frame between these two callbacks, whichever of
+    // its own callback and the first one here the browser runs first.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      for (const object of culled) object.frustumCulled = true;
+      resolve(w.renderer!.info.memory.geometries);
+    }));
+  }));
+}
+
 test.describe('long descent rendering cost @chromium', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'perf numbers are Chromium-only');
 
@@ -471,7 +502,10 @@ test.describe('long descent rendering cost @chromium', () => {
         const lowForest = await measureAt(page, -180);
         const meadows = descent ? await measureAt(page, -235) : null;
         const runout = descent ? await measureAt(page, -300) : null;
-        return { start, midForest, lowForest, meadows, runout };
+        // After the last station: it uploads what the stations have not shown,
+        // and their counts are held to the downhill ceilings below.
+        const sceneGeometries = await countSceneGeometries(page);
+        return { start, midForest, lowForest, meadows, runout, sceneGeometries };
       };
       const canonical = await measure(false);
       const preview = await measure(true);
@@ -487,7 +521,9 @@ test.describe('long descent rendering cost @chromium', () => {
       //  - about thirty trees in forest chunks that already exist, and the merged boulders.
       expect(worst('textures', preview)).toBeLessThanOrEqual(worst('textures', canonical) + 2);
       expect(worst('programs', preview)).toBeLessThanOrEqual(worst('programs', canonical) + 1);
-      expect(preview.start.geometries - canonical.start.geometries, 'geometries added').toBeLessThanOrEqual(30);
+      // Geometries are compared over the whole scene, because the count at a
+      // station depends on the opening camera move (see countSceneGeometries).
+      expect(preview.sceneGeometries - canonical.sceneGeometries, 'geometries added').toBeLessThanOrEqual(30);
       expect(preview.start.calls - canonical.start.calls, 'draw calls added at the start view').toBeLessThanOrEqual(45);
       // The sheet is 27,000 triangles and the rest is trees (drawn twice: colour and
       // shadow). The start view also moves by a few thousand between runs as the

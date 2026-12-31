@@ -30,6 +30,13 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 - CI: the desktop browser job has 40 minutes in place of 25. It takes 15 to 25
   minutes depending on the runner and was cancelled three times after every
   test had passed.
+- CI: the long run's rendering-cost test no longer fails by chance. The
+  renderer counts a geometry when it is first drawn, so the count at the start
+  depended on how many frames the opening camera swing drew before the first
+  sample (276 or 281 for the same scene). The "geometries added" check now
+  compares one frame drawn with frustum culling off, which counts the whole
+  scene: 28 added on the EZ forest and 22 on the classic one, against the same
+  limit of 30.
 
 ---
 
