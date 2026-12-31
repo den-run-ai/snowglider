@@ -69,7 +69,7 @@ export function applyBankRock(geometry: THREE.BufferGeometry, material: THREE.Me
             vec2 detail = textureGrad(roughnessMap, wallUv + vec2(0.043, 0.022) * weather, dxWall, dyWall).rb - 0.5;
             float stone = smoothstep(0.62, 0.74, vBank.x + 0.60 * weather + 0.34 * detail.x + 0.17 * detail.y);
             float shade = clamp(1.0 + 0.5 * detail.x + 1.16 * detail.y + 0.43 * weather, 0.32, 1.75);
-            vec3 granite = vec3(0.37, 0.38, 0.4) * shade;
+            vec3 granite = vec3(0.113, 0.119, 0.133) * shade;
             diffuseColor.rgb *= mix(vec3(1.0), granite, stone);
             roughnessFactor = mix(roughnessFactor, 0.94, stone);
           }

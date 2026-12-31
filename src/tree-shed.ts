@@ -294,6 +294,7 @@ export const TreeShed = (function() {
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, size, size);
         puffTexture = new THREE.CanvasTexture(canvas);
+        puffTexture.colorSpace = THREE.SRGBColorSpace;
       }
       if (!puffMaterialTemplate) {
         puffMaterialTemplate = new THREE.SpriteMaterial({

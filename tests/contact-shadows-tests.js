@@ -43,6 +43,21 @@ async function main() {
   check('blob 0 sits just above the terrain height', approx(p.y, getH(5, -20) + 0.05));
   check('blob 0 sized to the tree footprint (radius 1.15 -> span 2.3)', approx(s.x, 2.3) && approx(s.z, 2.3));
 
+  // A steep bank and a downhill grade in the same patch. Sample the visible
+  // inner disc in world coordinates, including the side formerly underground.
+  const bank = (x, z) => 0.9 * x - 0.6 * z + 15;
+  const tilted = addContactShadows(new THREE.Scene(), trees, rocks, bank);
+  let error = 0;
+  for (let i = 0; i < tilted.count; i++) {
+    tilted.getMatrixAt(i, m);
+    for (let a = 0; a < 16; a++) {
+      const theta = a * Math.PI / 8;
+      p.set(0.25 * Math.cos(theta), 0, 0.25 * Math.sin(theta)).applyMatrix4(m);
+      error = Math.max(error, Math.abs(p.y - bank(p.x, p.z) - 0.05));
+    }
+  }
+  check('slope-aligned tree and rock shadows follow both bank axes', error < 1e-4);
+
   // Instance 1 is the tiny tree -> radius floored to 0.65 -> span 1.3.
   mesh.getMatrixAt(1, m); m.decompose(p, q, s);
   check('tiny obstacle radius is floored (span 1.3, not 0.23)', approx(s.x, 1.3));

@@ -33,6 +33,7 @@ function spectrum(values, size) {
 }
 
 (async () => {
+  const { SRGBColorSpace, NoColorSpace } = await import('three');
   const { snowMottle, snowGrain, snowRelief, SNOW_RELIEF_TILE_SIZE } = await import('../src/mountains/snow-texture.ts');
   const { createSnowAlbedoTexture, createSnowNormalTexture, createTerrainSnowTextures } = await import('../src/mountains/snow-surface.ts');
   const originalRandom = Math.random;
@@ -121,6 +122,13 @@ function spectrum(values, size) {
     const bank = createTerrainSnowTextures(true);
     Math.random = originalRandom;
     assert.equal(bankDraws, terrainDraws, 'bank rock changed the course RNG');
+    assert.equal(albedo.colorSpace, SRGBColorSpace);
+    assert.equal(normal.colorSpace, NoColorSpace);
+    for (const maps of [terrain, bank]) {
+      assert.equal(maps.albedo.colorSpace, SRGBColorSpace);
+      assert.equal(maps.normal.colorSpace, NoColorSpace);
+      assert.equal(maps.roughness.colorSpace, NoColorSpace);
+    }
     assert.deepEqual(images[5], terrainColor);
     assert.deepEqual(images[6], terrainNormal);
     const bankRough = images[7];

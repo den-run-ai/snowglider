@@ -9,7 +9,7 @@
 // Why a single InstancedMesh (perf). The forest is a few hundred obstacles; a per-object
 // decal mesh would blow the draw-call / geometry budget the perf-budget e2e guards
 // (tests/e2e/perf-budget.spec.ts), exactly the trap the instanced forest itself avoids.
-// So every blob is one instance of ONE shared horizontal quad with ONE shared material
+// So every blob is one instance of ONE shared slope-aligned quad with ONE shared material
 // and ONE shared radial-alpha texture — a single extra draw call, one geometry, one
 // texture. The blobs never cast or receive shadows (they ARE the shadow), so they add no
 // shadow-pass cost either.
@@ -78,7 +78,7 @@ interface Blob { x: number; z: number; radius: number; }
 
 /**
  * Build the contact-shadow blobs for the given trees + rocks and add them to the scene
- * as one InstancedMesh. Each blob is a horizontal quad centred on the obstacle, sized to
+ * as one InstancedMesh. Each blob is a tangent quad centred on the obstacle, sized to
  * its footprint, and lifted just above the terrain. Returns the mesh (named
  * `contactShadows` for the scene-cleanup sweep + tests), or null when there is nothing
  * to place. Reuses the positions the placement code already produced — no duplicated
@@ -122,11 +122,20 @@ export function addContactShadows(
   mesh.renderOrder = 1;        // draw over the terrain surface
 
   const dummy = new THREE.Object3D();
+  const up = new THREE.Vector3(0, 1, 0);
+  const normal = new THREE.Vector3();
   for (let i = 0; i < blobs.length; i++) {
     const b = blobs[i]!;
     dummy.position.set(b.x, getTerrainHeight(b.x, b.z) + SURFACE_LIFT, b.z);
     dummy.scale.set(b.radius * 2, 1, b.radius * 2); // quad spans diameter
-    dummy.rotation.set(0, 0, 0);
+    // Fit the dark inner half of the decal to the surrounding terrain. A
+    // horizontal quad would cut into the uphill side and float on the other.
+    // The same fit works at a grid edge and across the long-descent seam.
+    const step = b.radius * 0.5;
+    const dx = getTerrainHeight(b.x + step, b.z) - getTerrainHeight(b.x - step, b.z);
+    const dz = getTerrainHeight(b.x, b.z + step) - getTerrainHeight(b.x, b.z - step);
+    normal.set(-dx, 2 * step, -dz).normalize();
+    dummy.quaternion.setFromUnitVectors(up, normal);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
   }

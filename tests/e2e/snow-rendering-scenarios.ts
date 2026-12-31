@@ -200,7 +200,10 @@ export async function measureSnowSurface(page: Page) {
         meanAbsoluteLumaDelta: totalDifference / differences.length,
         p90AbsoluteLumaDelta: differences[Math.floor(differences.length * 0.9)]!,
       };
-      return { lit, shade, relief, imageBase64: surfaceImageBase64, detailImageBase64 };
+      return {
+        colorManaged: T.ColorManagement.enabled && w.renderer.outputColorSpace === T.SRGBColorSpace,
+        lit, shade, relief, imageBase64: surfaceImageBase64, detailImageBase64,
+      };
     } finally {
       w.renderer.setRenderTarget(previousTarget);
       w.renderer.setClearColor(previousColor, previousAlpha);

@@ -21,7 +21,7 @@ the chosen level. Old shadow targets are disposed before replacement.
 
 The sun uses `PCFShadowMap` directly. Three.js r184 automatically replaces the
 deprecated `PCFSoftShadowMap` with this mode, so the configuration now agrees with
-the renderer's effective mode. The legacy color pipeline below is unchanged.
+the renderer's effective mode.
 
 This is the design rationale for how SnowGlider lights and shades snow. It is the
 reference the snow/lighting PRs (issues #17, #18, and the #2 sky work) converged on,
@@ -89,21 +89,28 @@ note the residual here rather than growing the map.
 
 ## Static lighting (source of truth: `game/snow-lighting.ts`)
 
-The renderer retains authored linear colours, linear output, and no tone mapping.
-Intensities are multiplied by `Math.PI` to compensate for Three.js's diffuse BRDF.
-The previous `0.26 / 0.62 / 0.50` ambient/hemisphere/sun budget produced diffuse
-values above `1.2` on bright snow, clipping away terrain form. The first bounded
-rig removed clipping but its strong fill still flattened terrain. The current rig
-gives the directional key enough weight to reveal drift shoulders and troughs,
-with cool skylight keeping shade readable. Increasing ambient to hide a surface
-artifact can reintroduce whiteout or flatten the relief again.
+Keep Three.js color management enabled. The renderer displays sRGB and uses
+Linear-sRGB for material reflectance, light mixing and the sky model. Hex colors
+and the stone and tree HSL palettes are sRGB inputs. Painted snow, bark, needles,
+particles and banner labels use sRGB textures. Normals, roughness, contact masks
+and snow depth keep their raw data channels. These rules apply to the classic
+and long runs, which share one terrain material.
+
+The atmospheric shader and its CPU horizon calculation use the same linear
+exposure. The sky's output shader applies the display transfer once. The aurora
+palette is decoded before blending with daylight. There is no global tone mapper.
+
+The sRGB display curve brightens midtones. A smaller ambient contribution
+keeps shadowed snow blue, while a stronger directional light reveals the
+wind ridges. Each multiplier below accounts for the Lambert diffuse term
+of 1/π. The light budget leaves headroom for bright powder.
 
 | Element | Value | Role |
 |---|---|---|
-| `AmbientLight` | `0xffffff` at `0.10 * Math.PI` | Low uniform floor |
-| `HemisphereLight` | sky `0xdcebfb` / ground `0xbcc7d4` at `0.56 * Math.PI` | Cool, orientation-dependent sky and snow-bounce fill |
-| `DirectionalLight` | `0xfff4e6` at `0.34 * Math.PI`, position `(50, 100, 50)` | Warm midday key, visible relief and cast shadows |
-| Sky (`src/sky.ts`) | Preetham atmospheric sky, `exposure 0.45` | Bright azure sky + visible sun aligned to the directional light |
+| `AmbientLight` | `0xffffff` at `0.045 * Math.PI` | Low uniform floor |
+| `HemisphereLight` | sky `0xc8e2ff` / ground `0xa7c6e4` at `0.43 * Math.PI` | Cool, orientation-dependent sky and snow-bounce fill |
+| `DirectionalLight` | `0xfff2de` at `0.56 * Math.PI`, position `(50, 100, 50)` | Warm midday key, visible relief and cast shadows |
+| Sky (`src/sky.ts`) | Preetham atmospheric sky, linear exposure 0.15 at noon and 0.09 at dusk | Bright azure sky + visible sun aligned to the directional light |
 | Fog / distance | horizon-tinted `Fog`, near `140` / far `750` | Distant snow fades cool and hazy |
 
 `tests/snow-lighting-tests.js` evaluates the production lights across slope aspects
@@ -119,8 +126,7 @@ combines rounded drifts, broken wind ribs and fine grain. Fixed-hash noise warps
 the rib spacing, strength and curvature; periodic boundaries join seamlessly.
 
 - **Normals** come from height derivatives in metres/metre, with material
-  `normalScale = (1, 1)`. This preserves meaningful drift slopes instead of
-  reducing all detail to barely visible grain.
+  `normalScale = (1.28, 1.28)` to keep the relief visible after sRGB encoding.
 - **Albedo** stays near-white, with a small cool tint in the same field's concave
   pockets. Colour and lighting therefore describe the same relief.
 - **Roughness** varies from `0.58` on compressed shoulders to `0.93` on loose
@@ -237,16 +243,13 @@ itself, but nothing darkened the snow right where an obstacle meets it.
 `mountains/contact-shadows.ts` adds a soft baked **contact shadow** (ambient-occlusion
 blob) under each tree and large rock:
 
-- One `InstancedMesh` of a single shared horizontal quad + one shared radial-alpha
-  texture — so the whole forest's grounding cue is **one extra draw call, one geometry,
-  one texture** (the same perf discipline as the instanced forest; it stays well inside
-  the `perf-budget.spec.ts` ceilings). The blobs never cast or receive shadows — they ARE
-  the (fake) shadow — so they add no shadow-pass cost.
-- It reuses the tree/rock positions the placement code already computed (no duplicated
-  placement logic) and only READS the terrain height to sit each blob on the surface;
-  it never touches the height field or any physics path. Headless-safe (the radial
-  texture is `document`-guarded). Covered by `tests/contact-shadows-tests.js`
-  (`npm run test:contact-shadows`).
+- One `InstancedMesh` shares a quad and a radial alpha texture across obstacles.
+  This costs one draw and contributes no casters to the sun's shadow pass.
+- At scene construction, sample the terrain half a radius on either side of each
+  center along X and Z. Rotate each disc to that local slope and lift its center
+  by 5 cm. This is a planar approximation across sharp changes in grade.
+- The terrain sampler is read-only. No per-frame work or collision changes are
+  required. `npm run test:contact-shadows` checks the fit on a two-axis incline.
 
 This complements, rather than duplicates, the player-following directional shadow: the
 contact blob is a tight AO darkening right at the base, independent of sun direction.
@@ -405,7 +408,7 @@ Two colour-truth fixes on top of the cycle:
   (from the eval), not hardcoded, so the frozen/reduced-motion state reproduces it
   exactly. `sky-preetham-eval.ts` and the dome `SKY_SHADER` share the same scattering
   constants and must stay in lockstep.
-- **Warm midday key.** The directional key uses `#FFF4E6`; the cycle captures its
+- **Warm midday key.** The directional key uses `#FFF2DE`; the cycle captures its
   intensity from the bounded static rig above. Hemisphere and ambient fill stay
   fixed. Bright snow must retain shading differences instead of saturating to
   `(255,255,255)`. `test:sky-preetham` pins the fog/evaluation identity and the cooler

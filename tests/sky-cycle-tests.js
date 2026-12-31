@@ -28,28 +28,19 @@ function test(name, fn) {
   const THREE = await import('three');
   const { Sky } = await import('../src/sky.js');
 
-  // The merged static lighting from src/game/scene-setup.ts (post-#181). The cycle
-  // must capture THESE at runtime — never the old pre-#181 0.8π/0.5π constants.
-  const STATIC_AMB_INTENSITY = 0.26 * Math.PI;
-  const STATIC_HEMI_INTENSITY = 0.62 * Math.PI;
-  const STATIC_DIR_INTENSITY = 0.5 * Math.PI;
-  const OLD_WHITEOUT_AMBIENT = 0.5 * Math.PI; // the value the cycle must never approach
-  // Warm midday key (completion-plan PR-V3): scene-setup's directional light is a
-  // slightly-desaturated warm white (#FFF4E6), not pure 0xffffff — sunlit warmth on
-  // near-white snow can only come from the light. The cycle captures this as its midday
-  // dirColor endpoint.
-  const STATIC_DIR_COLOR = 0xfff4e6;
+  const { createSnowLighting } = await import('../src/game/snow-lighting.js');
+  const STATIC_AMB_INTENSITY = 0.045 * Math.PI;
+  const STATIC_HEMI_INTENSITY = 0.43 * Math.PI;
+  const STATIC_DIR_INTENSITY = 0.56 * Math.PI;
+  const OLD_WHITEOUT_AMBIENT = 0.5 * Math.PI;
+  const STATIC_DIR_COLOR = 0xfff2de;
 
-  /** Build a scene with the exact static lights scene-setup creates. */
   function makeScene() {
     const scene = new THREE.Scene();
-    const ambient = new THREE.AmbientLight(0xffffff, STATIC_AMB_INTENSITY);
-    const hemisphere = new THREE.HemisphereLight(0xdcebfb, 0xbcc7d4, STATIC_HEMI_INTENSITY);
-    const directional = new THREE.DirectionalLight(STATIC_DIR_COLOR, STATIC_DIR_INTENSITY);
-    directional.position.set(50, 100, 50);
-    scene.add(ambient);
-    scene.add(hemisphere);
-    scene.add(directional);
+    const directional = createSnowLighting(scene);
+    const ambient = scene.children.find(c => c instanceof THREE.AmbientLight);
+    const hemisphere = scene.children.find(c => c instanceof THREE.HemisphereLight);
+    assert.ok(ambient && hemisphere);
     return { scene, ambient, hemisphere, directional };
   }
 
@@ -91,9 +82,9 @@ function test(name, fn) {
     const captured = liveState(scene, directional);
 
     // It captured the STATIC scene values, not the old #163 hardcoded 0.8π/0.5π.
-    assert.strictEqual(captured.dirIntensity, STATIC_DIR_INTENSITY, 'captured the static 0.5π directional');
+    assert.strictEqual(captured.dirIntensity, STATIC_DIR_INTENSITY, 'captured the static directional intensity');
     assert.notStrictEqual(captured.dirIntensity, 0.8 * Math.PI, 'did not revert to the old 0.8π');
-    assert.strictEqual(captured.dirColor, STATIC_DIR_COLOR, 'midday sun is warm white (#FFF4E6, PR-V3)');
+    assert.strictEqual(captured.dirColor, STATIC_DIR_COLOR, 'midday sun is warm white');
     // Midday sun direction is the normalized static (50,100,50).
     const expected = new THREE.Vector3(50, 100, 50).normalize();
     assert.ok(captured.sunPos.distanceTo(expected) < 1e-9, 'sun direction == static light');
@@ -178,7 +169,7 @@ function test(name, fn) {
     assert.strictEqual(hemisphere.color.getHex(), before.sky, 'hemi sky colour unchanged');
     assert.strictEqual(hemisphere.groundColor.getHex(), before.ground, 'hemi ground colour unchanged');
     assert.strictEqual(hemisphere.intensity, before.intensity, 'hemi intensity unchanged');
-    assert.strictEqual(before.intensity, STATIC_HEMI_INTENSITY, 'hemi stayed at the static 0.62π');
+    assert.strictEqual(before.intensity, STATIC_HEMI_INTENSITY, 'hemisphere intensity stays fixed');
   });
 
   // -------------------------------------------------------------------------
@@ -231,31 +222,20 @@ function test(name, fn) {
   });
 
   // -------------------------------------------------------------------------
-  test('golden sun endpoint honours the scene colour-management opt-out (codex #163)', () => {
-    // Production builds the scene with three colour management OFF (scene-setup opts
-    // out before lights/fog are created). sky.ts is imported earlier, while CM is
-    // still ON — so a module-scope golden Color endpoint would be linearised at
-    // import and, lerped against the raw captured midday colours, render golden hour
-    // muddy/dark. The remaining hardcoded endpoint (the golden SUN colour) must be
-    // built inside applyAtmosphericSky, under the same opted-out regime, so its raw
-    // RGB matches the authored hex. (The golden FOG endpoint is gone since PR-V3 —
-    // fog is now the Preetham horizon colour, covered by sky-preetham-eval-tests.)
-    const prevCM = THREE.ColorManagement.enabled;
-    try {
-      THREE.ColorManagement.enabled = false;
-      const { scene, directional } = makeScene();
-      Sky.applyAtmosphericSky(scene, directional);
-      Sky.update(Sky.CYCLE_DURATION_S / 2); // golden hour, p == 0 → endpoints exactly
-      const close = (a, b, label) =>
-        assert.ok(Math.abs(a.r - b.r) < 1e-6 && Math.abs(a.g - b.g) < 1e-6 && Math.abs(a.b - b.b) < 1e-6,
-          `${label}: got (${a.r},${a.g},${a.b}) vs raw (${b.r},${b.g},${b.b}) — colour spaces mixed`);
-      close(directional.color, new THREE.Color(0xffbd8c), 'golden sun raw-sRGB');
-    } finally {
-      THREE.ColorManagement.enabled = prevCM;
-    }
+  test('sun endpoints and interpolation use linear light', () => {
+    assert.ok(THREE.ColorManagement.enabled);
+    const { scene, directional } = makeScene();
+    Sky.applyAtmosphericSky(scene, directional);
+    const noon = directional.color.clone();
+    const gold = new THREE.Color(0xffbd8c);
+    assert.ok(gold.g < 0.52, 'sRGB green 189/255 is decoded before interpolation');
+    Sky.update(Sky.CYCLE_DURATION_S / 4);
+    const mixed = noon.lerp(gold, 0.5);
+    assert.ok(Math.abs(directional.color.g - mixed.g) < 1e-6);
+    Sky.update(Sky.CYCLE_DURATION_S / 4);
+    assert.ok(directional.color.equals(gold));
   });
 
-  // -------------------------------------------------------------------------
   test('golden hour does not wash the whole mountain warm (fill stays static & cool)', () => {
     const { scene, ambient, hemisphere, directional } = makeScene();
     Sky.applyAtmosphericSky(scene, directional);
@@ -263,8 +243,8 @@ function test(name, fn) {
     // The skylight fill that lights most of the snow is unchanged, so the mountain
     // is not globally tinted warm — only the direct sun warms.
     assert.strictEqual(ambient.color.getHex(), 0xffffff, 'ambient still neutral');
-    assert.strictEqual(hemisphere.color.getHex(), 0xdcebfb, 'hemi sky still cool blue');
-    assert.strictEqual(hemisphere.groundColor.getHex(), 0xbcc7d4, 'hemi ground unchanged');
+    assert.strictEqual(hemisphere.color.getHex(), 0xc8e2ff, 'hemi sky still cool blue');
+    assert.strictEqual(hemisphere.groundColor.getHex(), 0xa7c6e4, 'hemi ground unchanged');
   });
 
   // -------------------------------------------------------------------------

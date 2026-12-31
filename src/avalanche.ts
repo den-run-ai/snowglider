@@ -324,6 +324,7 @@ export class AvalancheSystem {
     }
 
     const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
     this.powderTexture = texture;
 
     // Template material. Cloned per particle so each puff fades/rotates on its own.

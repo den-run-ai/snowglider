@@ -15,12 +15,8 @@
 // keep in sync. This is the same methodology already used to derive `SKY_EXPOSURE`
 // ("evaluating the fragment math directly").
 //
-// FIDELITY: this is a line-for-line port of the `SKY_SHADER` vertex+fragment code in
-// sky.ts under the project's LEGACY colour pipeline (`ColorManagement.enabled = false`,
-// no tone mapping) — the `#include <tonemapping_fragment>`/`<colorspace_fragment>`
-// chunks are no-ops there, so the final colour is `retColor * exposure`, clamped to
-// [0,1] the way the 8-bit framebuffer clamps the rendered dome. Keep the two in lockstep:
-// any change to the constants here or in `SKY_SHADER` must change the other.
+// Match the sky shader before output conversion. Both fog and background
+// expect linear color and Three applies the display transfer when rendering.
 //
 // Pure + THREE-free math (plain {x,y,z} vectors in, {r,g,b} out), so it unit-tests in
 // plain Node and can be called per-frame (a few hundred flops) or baked into a LUT.
@@ -37,7 +33,7 @@ export interface PreethamParams {
   exposure: number;
 }
 
-/** Linear RGB (0..1), matching the dome's framebuffer output under the legacy pipeline. */
+/** Linear RGB (0..1), before conversion to the display color space. */
 export interface RGB { r: number; g: number; b: number; }
 
 // --- Constants (verbatim from SKY_SHADER) -----------------------------------
@@ -92,8 +88,7 @@ function hgPhase(cosTheta: number, g: number): number {
 
 /**
  * The Preetham dome colour along `viewDir` for a sun at `sunDir`, under the given
- * scattering params — the exact value the `SKY_SHADER` fragment shader writes (minus
- * the no-op tonemap/colorspace chunks), clamped to [0,1] like the 8-bit framebuffer.
+ * scattering params. Clamp the daylight to the displayable linear range.
  *
  * @param sunDir  sun direction (need not be unit — normalised here, as the shader does)
  * @param viewDir view direction (need not be unit)
@@ -172,18 +167,10 @@ export function evalPreethamColor(sunDir: Vec3Like, viewDir: Vec3Like, params: P
     g: (Lin.g + L0.g) * 0.04 + 0.0003,
     b: (Lin.b + L0.b) * 0.04 + 0.00075,
   };
-  const gamma = 1 / (1.2 + 1.2 * vSunfade);
-  const retColor: RGB = {
-    r: Math.pow(texColor.r, gamma),
-    g: Math.pow(texColor.g, gamma),
-    b: Math.pow(texColor.b, gamma),
-  };
-
-  // gl_FragColor = retColor * exposure, clamped to [0,1] like the framebuffer.
   return {
-    r: clamp(retColor.r * exposure, 0, 1),
-    g: clamp(retColor.g * exposure, 0, 1),
-    b: clamp(retColor.b * exposure, 0, 1),
+    r: clamp(texColor.r * exposure, 0, 1),
+    g: clamp(texColor.g * exposure, 0, 1),
+    b: clamp(texColor.b * exposure, 0, 1),
   };
 }
 
