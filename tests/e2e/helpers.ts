@@ -75,3 +75,14 @@ export function waitForDownhillTravel(page: Page, z0: number, minDelta: number):
     [z0, minDelta] as const,
   );
 }
+
+/** Check the painted labels. The compact result layouts can override the shared
+ * picker's CSS without changing a single class or ARIA attribute. */
+export async function expectReplayPalette(page: Page): Promise<void> {
+  const palette = (selector: string) => page.locator(selector + ' .difficulty-name')
+    .evaluateAll(labels => labels.map(label => getComputedStyle(label).color));
+  const start = await palette('#difficultyPicker');
+  expect(new Set(start).size).toBe(4);
+  await expect(page.locator('#finishDifficultyPicker')).toBeVisible();
+  expect(await palette('#finishDifficultyPicker')).toEqual(start);
+}

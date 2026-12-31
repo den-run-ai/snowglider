@@ -956,11 +956,9 @@ export const CourseModule = (function () {
     if (getDifficulty) {
       const tier = document.createElement('div');
       tier.id = 'resultDifficulty';
-      tier.textContent = getDifficultyConfig(getDifficulty()).label;
-      Object.assign(tier.style, {
-        fontSize: '13px', fontWeight: '700', color: '#cfd8e3',
-        marginBottom: '10px', letterSpacing: '0.04em'
-      });
+      const played = getDifficulty();
+      tier.dataset.difficulty = played;
+      tier.textContent = getDifficultyConfig(played).label;
       panel.appendChild(tier);
     }
 
