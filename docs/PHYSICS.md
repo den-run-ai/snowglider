@@ -264,8 +264,9 @@ and 33.91 m in a tuck. The same inputs on v7 covered 12.21 m and 27.13 m.
 [`tests/tuck-response-tests.js`](../tests/tuck-response-tests.js) checks both
 distances, brake precedence, frame-rate independence and terminal speed.
 Scores and Daily Mountain links use v8 on all four levels. Previous clients
-retain their own records. Floors remain 15 / 15 / 10 / 10 seconds for
-Bunny / Blue / Black / Expert.
+retain their own records. The v8 floors are 15 / 11 / 8 / 8 seconds for
+Bunny / Blue / Black / Expert: the faster glide brought Blue's quickest
+measured finish to 17.08 s, too close to the earlier 15-second floor.
 
 **Edge engagement — carve vs. skidded parallel (issues #48 / #54).** A turn is only a
 skill if a clean, committed turn costs less speed than a panicked one. `carveCharge`

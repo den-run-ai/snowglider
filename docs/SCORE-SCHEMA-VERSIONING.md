@@ -43,8 +43,15 @@ rules still fail compatibility checks if the edit drops a previously shipped
 version. The Firebase mock accepts only the exact legacy and numeric-version tier
 naming shapes; typos fail immediately.
 
-Physics v8 increases ground acceleration and glide on every level. It retains
-the v4 tier limits. Cached v7 pages still write v7 records through `scores-v7/`.
+Physics v8 increases ground acceleration and glide on every level. It shipped
+on the v4 tier limits for a few hours; `npm run test:floor` then showed Blue's
+15-second floor above the bound it derives from the fastest v8 runs. The v8
+fields and boards now have their own validators (`isValidScoreTimeV8` and the
+per-tier `...BunnyV8`, `...BlackV8`, `...ExpertV8`) with floors of
+15 / 11 / 8 / 8 seconds for Bunny / Blue / Black / Expert. The change only
+widens the v8 range, so every v8 record already stored stays valid and a page
+cached from those hours keeps working. v4 through v7 keep their validators and
+their 15 / 15 / 10 / 10 floors. Cached v7 pages still write v7 records through `scores-v7/`.
 Their pending writes remain in `snowgliderPendingSync_v7` and stay separate
 from the new v8 queue.
 

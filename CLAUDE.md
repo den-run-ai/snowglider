@@ -293,7 +293,7 @@ the risky one is still in review.
 - Both modules maintain backward compatibility with existing code
 - All four difficulties (Bunny, Blue, Black, Expert) remain guest-playable, including Black. Each has its own ranked v8 board in the current source; account sign-in is for publishing/saving, not entering a difficulty.
 - Device bests are stored locally; account records use UID-owned storage and version/world provenance. Never assign the shared device best to the next signed-in account. An explicit post-run save may claim that completed guest run.
-- The shared start/result leaderboard displays a separate top 10 for each level. Current floors are 15 / 15 / 10 / 10 seconds (Bunny / Blue / Black / Expert), capped at 600 seconds; preserve lockstep client/fallback/Firestore validation and historical schemas.
+- The shared start/result leaderboard displays a separate top 10 for each level. Current v8 floors are 15 / 11 / 8 / 8 seconds (Bunny / Blue / Black / Expert), capped at 600 seconds (the v4–v7 boards keep 15 / 15 / 10 / 10); `npm run test:floor` fails when a ranked floor is above its measured bound; preserve lockstep client/fallback/Firestore validation and historical schemas.
 - Time determines ranking; air points remain a separate live/run-sharing score.
 - Save status is confirmed only after both the account best and board write settle;
   pending saves are durable and tied to a UID, tier, world seed and physics version.

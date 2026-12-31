@@ -2,12 +2,12 @@
 (function () {
   // Plausibility floor + cap. This classic bootstrap script can't import ES modules, so
   // the two literals are duplicated from src/score-limits.ts (the single source of truth);
-  // tests/score-limits-sync-tests.js asserts they stay equal. Floor measured in issue #229
-  // (PR A); see score-limits.ts for the derivation.
-  const MIN_VALID_SCORE_TIME = 15;
+  // tests/score-limits-sync-tests.js asserts they stay equal. See score-limits.ts for the
+  // physics v8 measurements behind them.
+  const MIN_VALID_SCORE_TIME = 11;
   const MAX_VALID_SCORE_TIME = 600;
   /** @type {Record<string, number>} */
-  const MIN_SCORE_TIME_BY_DIFFICULTY = { bunny: 15, blue: MIN_VALID_SCORE_TIME, black: 10, expert: 10 };
+  const MIN_SCORE_TIME_BY_DIFFICULTY = { bunny: 15, blue: MIN_VALID_SCORE_TIME, black: 8, expert: 8 };
   // The classic fallback cannot import run-context.ts. Its tests save a genuine
   // live game stamp, so either constant drifting from that module fails the gate.
   const PHYSICS_VERSION = 8;

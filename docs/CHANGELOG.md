@@ -13,6 +13,14 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ## Follow-ups to the v8 update — 2026-12-31
 
+- The v8 leaderboards accept the faster runs. Physics v8 shipped on the earlier
+  15 / 15 / 10 / 10 second floors. The fastest measured Blue finish is now
+  17.08 s, and the bound `npm run test:floor` derives from the top speed is
+  11 s, so a strong Blue run under 15 s would have been refused. The v8 floors
+  are 15 / 11 / 8 / 8 seconds for Bunny / Blue / Black / Expert, in the client,
+  the offline fallback and the Firestore rules. Earlier boards keep their
+  floors, and every v8 time already saved stays valid. The harness now fails
+  when a ranked floor is above its measured bound.
 - CI: the desktop browser job has 40 minutes in place of 25. It takes 15 to 25
   minutes depending on the runner and was cancelled three times after every
   test had passed.

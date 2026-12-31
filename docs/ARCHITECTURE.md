@@ -518,8 +518,8 @@ On sign-in and reconnect, `auth.ts` restores validated account bests from the us
 document without overwriting device bests. Views refresh through
 `snowglider:account-bests-changed` while preserving the level being browsed.
 
-Active v8 minimum times are Bunny **15s**, Blue **15s**, Black **10s**, Expert
-**10s**, with a **600s** maximum. These conservative plausibility bounds match
+Active v8 minimum times are Bunny **15s**, Blue **11s**, Black **8s**, Expert
+**8s**, with a **600s** maximum. These conservative plausibility bounds match
 client validation, local fallback, the analytics report and Firestore rules.
 `npm run test:floor` samples 60 seeds × three jump policies × four tiers;
 its measurements are evidence for reviewing bounds, not a proof against cheating.

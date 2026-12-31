@@ -531,7 +531,7 @@ async function main() {
     && localStorage.getItem(BTK('blue')) === '19.5'
     && localStorage.getItem(BTK('black')) === null);
 
-  const invalidRemoteTimes = { bunny: 14.9, blue: '20', black: 9.9, expert: Infinity };
+  const invalidRemoteTimes = { bunny: 14.9, blue: '20', black: 7.9, expert: Infinity };
   fb.seed('users', 'invalid-remote', Object.fromEntries(Difficulty.DIFFICULTIES.flatMap(cfg => [
     [Difficulty.userBestTimeField(cfg.id), invalidRemoteTimes[cfg.id]],
     [Difficulty.legacyUserBestTimeField(cfg.id), ownedTimes[cfg.id]]

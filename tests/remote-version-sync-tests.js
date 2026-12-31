@@ -123,8 +123,10 @@ function inspectRules(source, schemas) {
 
   console.log('\n--- regression: replacing the active schema drops historical compatibility ---');
   const nextVersion = PHYSICS_VERSION + 1;
+  // Rename the active fields and boards only. The successor keeps the active
+  // version's validator family, as schemaForVersion gives it.
   const replacement = rules
-    .replace(new RegExp(`V${PHYSICS_VERSION}\\b`, 'g'), `V${nextVersion}`)
+    .replace(new RegExp(`(bestTime\\w*)V${PHYSICS_VERSION}\\b`, 'g'), `$1V${nextVersion}`)
     .replace(new RegExp(`_v${PHYSICS_VERSION}(?=\\b|_)`, 'g'), `_v${nextVersion}`);
   const nextSchema = schemaForVersion(nextVersion);
   check(`mutation supplies a complete, valid V${nextVersion} schema`, inspectRules(replacement, [nextSchema]).every(result => result.ok));

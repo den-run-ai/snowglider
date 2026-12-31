@@ -129,7 +129,7 @@ const assert = require('node:assert/strict');
     const ids = new Set();
     for (const tier of tiers) {
       const challenge = createDailyChallenge('2026-11-08', tier);
-      const minMs = tier === 'bunny' || tier === 'blue' ? 15000 : 10000;
+      const minMs = { bunny: 15000, blue: 11000, black: 8000, expert: 8000 }[tier];
       assert.ok(Number.isInteger(challenge.seed) && challenge.seed >= 0 && challenge.seed < 4294967296);
       tierSeeds.add(challenge.seed);
       assert.match(challenge.name, /^[A-Z][a-z]+ [A-Z][a-z]+$/);

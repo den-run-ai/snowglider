@@ -452,7 +452,7 @@ with today's. It needs, at least:
    schema history, additive Firestore rules deployed before the client, the
    classic fallback, cached score shells.
 2. New boards for each level, and new plausibility floors measured with
-   `npm run test:floor`. Today's 15 / 15 / 10 / 10 s floors and the 600 s cap
+   `npm run test:floor`. Today's 15 / 11 / 8 / 8 s floors and the 600 s cap
    were measured on 180 m.
 3. The ice glide, its least speed and the slide rules recorded in
    [`PHYSICS.md`](PHYSICS.md) as part of that version.
