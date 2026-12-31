@@ -50,6 +50,9 @@ const FOG_FAR = 750;
 // Box half-extent only has to enclose the camera's travel; the far-plane pin
 // (see above) does the rest.
 const DOME_SCALE = 10000;
+// Keep both domes opaque. Draw after depth-writing terrain and trees so hidden
+// pixels can skip the atmosphere shader, but before transparent snow and clouds.
+const SKY_RENDER_ORDER = Number.MAX_SAFE_INTEGER;
 
 function createGradientDome(): THREE.Mesh {
   const material = new THREE.ShaderMaterial({
@@ -87,6 +90,7 @@ function createGradientDome(): THREE.Mesh {
   const dome = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
   dome.scale.setScalar(DOME_SCALE);
   dome.frustumCulled = false; // huge bounds; keep it from ever being culled
+  dome.renderOrder = SKY_RENDER_ORDER;
   dome.name = 'GradientSky';
   return dome;
 }
@@ -294,6 +298,7 @@ function createAtmosphericSky(sunDirection: THREE.Vector3): THREE.Mesh {
   const sky = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
   sky.scale.setScalar(DOME_SCALE);
   sky.frustumCulled = false;
+  sky.renderOrder = SKY_RENDER_ORDER;
   sky.name = 'AtmosphericSky';
   return sky;
 }

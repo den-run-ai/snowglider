@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { progressiveForestIndex } from './forest-detail.js';
 import { trimTreeDraw } from './visible-ranges.js';
 import { withPrivateThreeRandom } from '../scenery/scenery-rng.js';
 
@@ -67,9 +68,10 @@ export function splitForestMesh(source: THREE.InstancedMesh, motionPadding: numb
     for (const [name, attribute] of Object.entries(source.geometry.attributes)) {
       if (!(attribute instanceof THREE.InstancedBufferAttribute)) staticAttributes.set(name, shareStaticData(attribute));
     }
-    const index = source.geometry.index
+    const detail = progressiveForestIndex(source);
+    const index = detail?.index ?? (source.geometry.index
       ? new THREE.BufferAttribute(source.geometry.index.array, 1).setUsage(source.geometry.index.usage)
-      : null;
+      : null);
     const matrix = new THREE.Matrix4();
     const color = new THREE.Color();
     const chunks: ForestChunk[] = [];
@@ -125,7 +127,7 @@ export function splitForestMesh(source: THREE.InstancedMesh, motionPadding: numb
       mesh.boundingBox!.expandByScalar(motionPadding);
       mesh.boundingSphere = mesh.boundingBox!.getBoundingSphere(new THREE.Sphere());
       const part: unknown = mesh.userData.forestPart;
-      if (part === 'ezBranches' || part === 'ezLeaves') trimTreeDraw(mesh, motionPadding);
+      if (part === 'ezBranches' || part === 'ezLeaves') trimTreeDraw(mesh, motionPadding, detail);
       chunks.push({ mesh, sourceIndices });
     }
     return chunks;

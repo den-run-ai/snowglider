@@ -4,7 +4,22 @@ The interactive forest uses 80-unit world x/z cells. Each geometry/material fami
 retains its shared material and static vertex/index buffers; a cell owns its instance
 matrices, tints and snow-load attributes. Both the normal camera and shadow cameras
 can reject whole cells with Three.js's standard frustum culling. There is no per-frame
-rebucketing or change to the static near/far EZ detail split.
+rebucketing. The corridor still determines which EZ archetype a tree receives.
+
+On top of that placement choice, each EZ branch or needle family uses one
+progressively ordered index buffer shared across its chunks. The viewer's distance
+to the nearest padded tree in the chunk controls the draw range. Including trees
+just outside the view avoids a change in detail when the player turns the camera.
+The colour pass removes small secondary needle cards and thin bough sections over
+28–100 world units. The filtered shadow pass can simplify sooner, over 10–48 units.
+Both retain the full trunk, every branch base and one card in every needle pair.
+The shadow pass still tests off-screen casters against the light's frustum.
+The callbacks restore the requested range and instance count after each draw.
+`tests/forest-detail-tests.js` checks both passes for all six EZ archetypes.
+
+The sky dome stays opaque and depth-tested at the far plane. Drawing it after
+opaque geometry lets the depth test reject sky behind terrain, rocks and trees
+before the atmosphere shader runs. Transparent effects still draw over the sky.
 
 The placement builders still run in their original order before the render-only
 split. Extra Three.js UUID construction uses `withPrivateThreeRandom`, so collision
@@ -22,7 +37,8 @@ world-space wind direction therefore remain unchanged.
 
 Chunk geometries are lightweight wrappers around shared static attributes rather
 than full archetype copies. Static BufferAttribute identities are unique per forest
-family, while immutable CPU arrays remain shared with the pools. This matters because
+family. Vertex arrays remain shared with the pools, and only the EZ branch and
+needle families need a reordered copy of the source indices. This matters because
 Three.js deletes every attribute's GPU buffer when a geometry is disposed; it does
 not reference-count shared attributes or invalidate surviving sibling VAOs. Each
 family therefore defers geometry disposal until all its chunks release ownership,
