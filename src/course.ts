@@ -30,6 +30,7 @@
 import * as THREE from 'three';
 import { announceGameStatus } from './ui/accessibility.js';
 import { getRunStamp, PHYSICS_VERSION } from './run-context.js';
+import { isPracticeMeadow } from './mountains/terrain.js';
 import { getDailyChallenge, sharePracticeSeed } from './daily-session.js';
 import { isDailyRunEligible } from './daily-challenge.js';
 import { crossedStarGate, dailyGates, type StarGate } from './daily-gates.js';
@@ -549,6 +550,7 @@ export const CourseModule = (function () {
    *  deliberately NOT invalidated: they are historical records, not physical
    *  replays (see the run-context version-anchor doc / PR #408 review). */
   function ghostStampCompatible(): boolean {
+    if (isPracticeMeadow()) return false;
     try {
       const raw = localStorage.getItem(ghostMetaKey());
       if (!raw) return false;
@@ -732,7 +734,7 @@ export const CourseModule = (function () {
     if (hud.root && hud.fill && hud.distance && hud.ghostDelta && hud.flash) {
       hud.root.style.display = 'flex';
       hud.fill.style.width = '0%';
-      hud.distance.textContent = `${COURSE_LENGTH} m to finish`;
+      hud.distance.textContent = isPracticeMeadow() ? 'Practice meadow' : `${COURSE_LENGTH} m to finish`;
       hud.ghostDelta.textContent = GHOST_VISIBLE ? (ghostSamples ? 'Racing your ghost' : 'No ghost yet') : '';
       hud.ghostDelta.style.color = '#74b9ff';
       hud.flash.style.opacity = '0';
@@ -774,6 +776,17 @@ export const CourseModule = (function () {
     const progressed = distanceDown(pos.z);
     const frac = progressed / COURSE_LENGTH;
     if (hud.fill) hud.fill.style.width = `${(frac * 100).toFixed(1)}%`;
+    // The four stretches teach one cue at a time. No splits, timing prompts,
+    // ghost or trajectory recording on the meadow.
+    if (isPracticeMeadow()) {
+      if (hud.distance) {
+        const cue = Math.abs(pos.x) > 15 ? (pos.x < 0 ? 'Turn right →' : '← Turn left')
+          : frac < 0.25 ? 'Follow the dashes' : frac < 0.5 ? 'Hold to carve'
+            : frac < 0.75 ? 'Try braking' : 'Tuck for speed';
+        if (hud.distance.textContent !== cue) hud.distance.textContent = cue;
+      }
+      return;
+    }
     if (hud.distance) {
       const remaining = Math.max(0, COURSE_LENGTH - progressed);
       // The preview finishes on level ice. A rider who brakes to a stop

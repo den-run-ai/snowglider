@@ -2,6 +2,7 @@ import { isAutomatedClient } from './analytics-env.js';
 import type { StartupFailureCause } from './boot/startup-status.js';
 import type { Difficulty } from './difficulty.js';
 import { getDailySelection, getSharedRun, isSharedDaily } from './daily-session.js';
+import { isPracticeMeadow } from './mountains/terrain.js';
 import { getActiveDescent } from './descent.js';
 import { getRunStamp } from './run-context.js';
 
@@ -25,9 +26,8 @@ export function runTelemetryContext(
     practice: stamp.practice ? 'true' : 'false',
     timing_compromised: timingCompromised ? 'true' : 'false',
     run_mode: daily ? 'daily' : stamp.practice ? 'practice' : 'regular',
-    // Which course the scene was built with: the classic run, or the long run to
-    // the lake (always a practice run). Read from the built scene, not the URL.
-    course: getActiveDescent() !== null ? 'long' : 'classic',
+    // A course is locked to the scene, even when the URL has no practice flag.
+    course: isPracticeMeadow() ? 'meadow' : getActiveDescent() !== null ? 'long' : 'classic',
     challenge_entry: daily ? (isSharedDaily() ? 'friend' : 'daily')
       : getSharedRun(difficulty) ? 'friend' : 'none',
   };

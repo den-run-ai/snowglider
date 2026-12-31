@@ -194,6 +194,13 @@ export function updateStatsHud(result: UpdateResult, pos: PlayerPos, isInAir: bo
       const t = techMap[result.technique] || techMap.glide!;
       groundElement.innerHTML = t.txt;
       groundElement.style.color = t.color;
+      // The practice readout remains visible on a phone with Stats folded.
+      const practice = document.getElementById('practiceTechnique');
+      if (practice) {
+        const text = result.technique.charAt(0).toUpperCase() + result.technique.slice(1);
+        if (practice.textContent !== text) practice.textContent = text;
+        practice.style.color = t.color;
+      }
     }
   }
 }

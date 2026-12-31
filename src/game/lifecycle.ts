@@ -5,6 +5,7 @@
 // reset/restart/toggle on `window`. Mechanical move — behavior is unchanged.
 
 import { Controls } from '../controls.js';
+import { isPracticeMeadow } from '../mountains/terrain.js';
 import { getDifficultyConfig } from '../difficulty.js';
 import { prepareRunTelemetry, requestRunHandoff, type RunHandoff } from '../run-telemetry.js';
 import { Snow } from '../snow.js';
@@ -171,7 +172,8 @@ export function createLifecycle(deps: LifecycleDeps) {
     // A same-level replay reuses the document and may receive no resize event.
     deps.resizeScene?.();
     Controls.updateTouchRegions();
-    announceGameStatus(`${getDifficultyConfig(state.difficulty).label} run started.`);
+    announceGameStatus(isPracticeMeadow() ? 'Practice meadow. Follow the dashes or choose your own line.'
+      : `${getDifficultyConfig(state.difficulty).label} run started.`);
   }
 
   function restartGame() {

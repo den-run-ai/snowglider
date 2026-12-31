@@ -17,7 +17,7 @@ import { Trees, type TreePosition } from './trees.js';
 import { terrainIndices } from './grid-indices.js';
 import {
   GRID_X0, GRID_Z0, GRID_STEP, GRID_NX, GRID_NZ, recordMeshHeights, getTerrainHeightUncached,
-  getTerrainHeight as sampleTerrainHeight, hasActiveCorridor,
+  getTerrainHeight as sampleTerrainHeight, hasActiveCorridor, isPracticeMeadow,
 } from './terrain.js';
 import {
   createTerrainSnowTextures,
@@ -31,6 +31,7 @@ import { Sky } from '../sky.js';
 import { getRunStamp, withGameplayStream } from '../run-context.js';
 import { descentObstacles, getActiveDescent } from '../descent.js';
 import { activeLaneX } from '../course-line.js';
+import { addMeadowGuide } from './meadow-guide.js';
 import { addDescentGround, addDescentVillage } from './descent-ground.js';
 
 // Create Terrain (Natural Mountain).
@@ -126,6 +127,13 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   // would overwrite them with the raw faceted ones (reintroducing the grey banding).
 
   console.log(`Height map contains ${meshHeights.length} terrain points`);
+
+  // Skip the geometry as well as collision. Only the far scenery and the
+  // non-colliding course banners remain as landmarks around the painted guide.
+  if (isPracticeMeadow()) {
+    addMeadowGuide(scene);
+    return { terrain, treePositions: [], rockPositions: [] };
+  }
 
   // Add rocks to make the mountain more realistic. The returned subset is the
   // collision source of truth for rocks large enough to read as hazards; `allRocks`

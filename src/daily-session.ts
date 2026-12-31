@@ -5,6 +5,7 @@ import { CANONICAL_WORLD_SEED, parseRunSeedParam, setWorldContext } from './run-
 import { readSharedRun, type SharedRun } from './shared-run.js';
 import type { Difficulty } from './difficulty.js';
 import { resolveDescentRun, setActiveDescent, type DescentId } from './descent.js';
+import { isPracticeMeadow, setPracticeMeadow } from './mountains/terrain.js';
 import { isTestModeSearch } from './test-mode.js';
 
 let dailyFromFriend = false;
@@ -12,8 +13,19 @@ let invitation: SharedRun | null = null;
 let selection: DailyChallengeSelection = { kind: 'none' };
 let descent: DescentId | null = null;
 
+/**
+ * Enter the meadow only through an explicit menu gesture. Clear even a prior
+ * Daily or friend invitation before the new scene draws its first world sample.
+ */
+export function configurePracticeMeadow(): void {
+  clearDailySession();
+  setWorldContext(CANONICAL_WORLD_SEED, true);
+  setPracticeMeadow(true);
+}
+
 /** Capture the invitation before the first world-generation draw. */
 export function configureDailySession(search: string, now = new Date()): DailyChallengeSelection {
+  setPracticeMeadow(false);
   selection = parseDailyChallenge(search, now);
   invitation = selection.kind === 'none' ? readSharedRun(search) : null;
   const via = new URLSearchParams(search).getAll('via');
@@ -45,7 +57,7 @@ export function getSessionDescent(): DescentId | null {
  * because the link is rebuilt from the run and not from the address bar.
  */
 export function sharePracticeSeed(stamp: { seed: number | null; practice: boolean }): number | undefined {
-  if (!stamp.practice || stamp.seed === null || selection.kind === 'daily') return undefined;
+  if (isPracticeMeadow() || !stamp.practice || stamp.seed === null || selection.kind === 'daily') return undefined;
   if (descent !== null && stamp.seed === CANONICAL_WORLD_SEED) return undefined;
   return stamp.seed;
 }
@@ -72,5 +84,6 @@ export function clearDailySession(): void {
   invitation = null;
   selection = { kind: 'none' };
   descent = null;
+  setPracticeMeadow(false);
   setActiveDescent(null);
 }

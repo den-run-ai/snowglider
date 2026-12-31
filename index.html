@@ -193,7 +193,9 @@
           <button id="startGameButton" disabled aria-busy="true" aria-describedby="gameIntro" class="menu-button start" type="button">Start Game</button>
         </div>
         <div class="start-preferences">
-          <p class="start-account-note">No sign-in needed</p>
+          <button id="practiceButton" type="button" hidden disabled>
+            Practice meadow <span>No rocks or trees</span>
+          </button>
           <button id="startSoundButton" type="button" aria-label="Game sound" aria-pressed="true" aria-describedby="startSoundHint"><span aria-hidden="true">♫</span> Sound on</button>
         </div>
         <span id="startSoundHint" class="visually-hidden">Music and sound effects start when you press Start Game.</span>
@@ -279,6 +281,7 @@
         </div>
       </details>
       <div class="start-account-info">
+        <p class="start-account-note">No sign-in needed</p>
         <p id="startSignInHint" style="display:none;">Sign in or create your account with Google or GitHub to save your times on every level.</p>
         <details id="leaderboardsDetails" class="menu-details">
           <summary class="menu-disclosure">🏆 Leaderboards <span class="panel-chevron" aria-hidden="true"></span></summary>
@@ -453,6 +456,7 @@
       <h3><span aria-hidden="true">⏱</span> <span class="visually-hidden">Run time </span><span id="currentTime">0.0s</span></h3>
       <button id="toggleStats" class="panel-disclosure" type="button" aria-label="Toggle game stats options" aria-controls="gameStatsContent" aria-expanded="true"><span class="panel-chevron" aria-hidden="true"></span></button>
     </div>
+    <button id="leaveMeadow" type="button">← Menu</button>
     <div id="liveRunSummary" aria-label="Current level and air points">
       <span id="levelValue">■ Blue</span>
       <span title="Points for jumps and tricks. Leaderboards rank finish times.">Air <strong id="airScoreValue">0</strong></span>

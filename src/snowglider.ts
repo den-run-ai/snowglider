@@ -86,7 +86,8 @@ function showSceneRebuildFailure(tier: Difficulty, error: unknown): void {
 
 /** A new level needs fresh geometry. Keep the document, audio and the user's
  * original activation while replacing the entire disposable scene. */
-function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null, previousAutoTier?: RenderQualityName): void {
+function mountGame(run?: Difficulty | 'meadow', handoff: RunHandoff | null = null, previousAutoTier?: RenderQualityName): void {
+  const requestedTier = run === 'meadow' ? 'bunny' : run;
   // One AbortController owns every game-lifetime DOM listener — the keyboard/touch/resize
   // handlers in Controls, plus those wired below and inside scene-setup/lifecycle (the §4
   // listener-hygiene fix). Threading its `signal` into each addEventListener collapses the
@@ -110,7 +111,7 @@ function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null
   setStartupStatus('building');
   let sceneContext: ReturnType<typeof setupScene>;
   try {
-    sceneContext = setupScene(requestedTier, previousAutoTier);
+    sceneContext = setupScene(run, previousAutoTier);
   } catch (error) {
     // Renderer creation can fail before a scene exists to dispose. Do not leave
     // the controls of that failed module attached to the still-usable menu.
@@ -135,6 +136,16 @@ function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null
     snowSplash,
     state,
   } = sceneContext;
+
+  if (run === 'meadow') {
+    document.body.classList.add('practice-meadow');
+    const technique = document.createElement('span');
+    technique.id = 'practiceTechnique';
+    technique.textContent = 'Glide';
+    document.getElementById('gameStatsHeader')?.prepend(technique);
+    document.getElementById('leaveMeadow')?.addEventListener('click', () => location.reload(),
+      { signal: listenerAbort.signal });
+  }
 
   // --- Snowman Position & Reset ---
   // The per-frame player physics state lives in one typed PlayerState object
@@ -391,7 +402,7 @@ function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null
     }
   );
 
-  function replaceScene(tier: Difficulty, href: string | undefined, next: RunHandoff | null): void {
+  function replaceScene(tier: Difficulty | 'meadow', href: string | undefined, next: RunHandoff | null): void {
     if (disposed) return;
     // The restart and daily buttons are real gestures too. Unlock before the
     // potentially slow terrain build, never from the warmup promise.
@@ -408,7 +419,7 @@ function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null
     } catch (error) {
       window.disposeGame?.();
       AudioModule.clearMessages();
-      showSceneRebuildFailure(tier, error);
+      showSceneRebuildFailure(tier === 'meadow' ? 'bunny' : tier, error);
     }
   }
 
@@ -573,7 +584,7 @@ function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null
   // Audio is ENABLED (AUDIO_ENABLED = true in audio.ts — the simplified native HTML5
   // <audio> implementation); the music calls below are real. Several Howler-era API
   // names are kept as compat stubs in audio.ts, noted per call site.
-  window.initializeGameWithAudio = function() {
+  window.initializeGameWithAudio = function(practice) {
     if (disposed || startInProgress || state.gameActive) return false;
     startInProgress = true;
     cancelShaderWarmup();
@@ -584,6 +595,10 @@ function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null
     if (!requestedTier) {
       AudioModule.startAudio();
       Sfx.unlock();
+      if (practice === 'meadow') {
+        replaceScene('meadow', undefined, null);
+        return true;
+      }
       const pickedTier = window.SnowGliderStartMenu?.getSelectedDifficulty?.();
       state.difficulty = resolveActiveDifficulty(pickedTier);
       if (maybeRebuildForRunTier()) return true;
@@ -815,7 +830,8 @@ function mountGame(requestedTier?: Difficulty, handoff: RunHandoff | null = null
     activeIntro = null;
     // Likewise a finish arrival: cancel its frame loop before the renderer goes.
     arrival.reset();
-    document.body.classList.remove('intro-active', 'game-active');
+    document.body.classList.remove('intro-active', 'game-active', 'practice-meadow');
+    document.getElementById('practiceTechnique')?.remove();
     resetFatalErrorOverlay();
     // Stop the audio + SFX started in initializeGameWithAudio. They are module-level
     // resources (a looping <audio> + the Web Audio beds + the mute button) that
