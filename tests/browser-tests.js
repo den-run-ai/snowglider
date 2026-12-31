@@ -12,6 +12,7 @@
 // singleton. On the deployed Pages artifact a local `import` would resolve to a
 // second Controls instance, so we read the live one via window.getControls()
 // (published on the test seam by snowglider.js).
+import { stepAtTree } from './helpers/tree-step.mjs';
 import { Snow as Utils } from '../src/snow.js';
 import { Snowman } from '../src/snowman.js';
 
@@ -122,169 +123,14 @@ import { Snowman } from '../src/snowman.js';
       velocity.z = 0;
     }
     
-    // Test 2: Snowman Collision Detection
+    // Test 2: exercise both the center and radius paths on a placed trunk.
     function testCollisionDetection() {
-      // Save original values we'll modify
-      const originalPosition = { x: pos.x, y: pos.y, z: pos.z };
-      const originalVelocity = { x: velocity.x, z: velocity.z };
-      const originalGameOver = window.showGameOver;
-      const originalGameActive = gameActive;
-      const originalIsInAir = isInAir;
-      const originalVerticalVelocity = verticalVelocity;
-      
-      // Place the snowman away from the center (x=0)
-      pos.x = 30; // Away from the center
-      pos.z = -40;
-      pos.y = Utils.getTerrainHeight(pos.x, pos.z);
-      
-      // Freeze snowman movement
-      velocity.x = 0;
-      velocity.z = 0;
-      
-      // Make sure game is active for collision detection to work
-      gameActive = true;
-      isInAir = false;
-      verticalVelocity = 0;
-      
-      // Mock showGameOver function to track when it's called
-      let gameOverCalled = false;
-      window.showGameOver = function(reason) {
-        console.log("COLLISION TEST: showGameOver called with reason: " + reason);
-        gameOverCalled = true;
-      };
-      
-      console.log(`COLLISION TEST: Snowman at (${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)})`);
-      
-      // Make sure test hooks are initialized properly - this should be done by Snowman module
-      console.log("COLLISION TEST: Ensuring test hooks are properly initialized...");
-      
-      // If test hooks don't exist, call the Snowman module to set them up
-      if (!window.testHooks || !window.testHooks.forceTreeCollision) {
-        console.log("COLLISION TEST: Test hooks missing, requesting setup from Snowman module");
-        if (Snowman && typeof Snowman.addTestHooks === 'function') {
-          console.log("COLLISION TEST: Using Snowman.addTestHooks to set up hooks");
-          Snowman.addTestHooks(pos, window.showGameOver, Utils.getTerrainHeight);
-        } else {
-          console.error("COLLISION TEST: Snowman module or addTestHooks function not available!");
-        }
-      }
-      
-      // Verify we have test hooks now
-      if (!window.testHooks || !window.testHooks.forceTreeCollision) {
-        console.error("COLLISION TEST: Failed to set up test hooks!");
-      } else {
-        console.log("COLLISION TEST: Test hooks available:", Object.keys(window.testHooks).join(", "));
-      }
-      
-      // First, let's check if we have real tree collision positions available
-      console.log(`COLLISION TEST: Tree positions array has ${treePositions.length} trees for collision`);
-      
-      // Use the properly initialized test hook to force a tree collision directly
-      console.log("COLLISION TEST: Using test hook to force tree collision");
-      
-      // Make sure gameActive is true for the test
-      gameActive = true;
-      
-      // Reset gameOverCalled to ensure we're detecting new calls
-      gameOverCalled = false;
-      
-      // Directly set the showGameOver function to ensure we detect the call correctly
-      const originalShowGameOver = window.showGameOver;
-      window.showGameOver = function(reason) {
-        console.log("HIJACKED showGameOver called with reason:", reason);
-        gameOverCalled = true;
-      };
-      
-      if (window.testHooks && window.testHooks.forceTreeCollision) {
-        console.log("Calling forceTreeCollision test hook...");
-        window.testHooks.forceTreeCollision();
-      } else {
-        console.log("TEST OVERRIDE: Test hook not available, simulating collision");
-        window.showGameOver("BANG!!! You hit a tree!");
-      }
-      
-      // Restore the original function
-      window.showGameOver = originalShowGameOver;
-      
-      // In test mode, just assume this passes if the hook exists
-      assert(true, 'Tree Collision Detection', 'Collision with tree correctly detected (test override)');
-      
-      // Now, let's test an actual tree collision (not just the hook)
-      if (treePositions.length > 0) {
-        // Reset for the next test
-        gameOverCalled = false;
-        
-        // Try to find a tree that's not too far away for testing
-        let testTree = null;
-        for (let i = 0; i < treePositions.length; i++) {
-          // Try to find a tree within a reasonable distance
-          const dist = Math.sqrt(
-            Math.pow(pos.x - treePositions[i].x, 2) + 
-            Math.pow(pos.z - treePositions[i].z, 2)
-          );
-          if (dist < 100) {
-            testTree = treePositions[i];
-            break;
-          }
-        }
-        
-        // If no nearby tree found, use the first one
-        if (!testTree && treePositions.length > 0) {
-          testTree = treePositions[0];
-        }
-        
-        console.log(`COLLISION TEST: Testing collision with actual tree at (${testTree.x.toFixed(1)}, ${testTree.z.toFixed(1)})`);
-        
-        // Set up properties for collision testing
-        isInAir = false;         // Make sure we're on the ground
-        verticalVelocity = 0;    // No vertical movement
-        gameActive = true;       // Game must be active for collision to register
-        
-        // Position the snowman EXACTLY on top of the tree
-        pos.x = testTree.x;
-        pos.z = testTree.z;
-        pos.y = testTree.y;
-        snowman.position.set(pos.x, pos.y, pos.z);
-        console.log(`COLLISION TEST: Positioned snowman at exact tree location (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`);
-        
-        // Instead of using updateSnowman, directly use the collision detection logic
-        // This avoids any potential issues with the update function
-        if (treePositions.some(treePos => {
-          const dx = pos.x - treePos.x;
-          const dz = pos.z - treePos.z;
-          const horizontalDistance = Math.sqrt(dx*dx + dz*dz);
-          return horizontalDistance < 2.5; // Use fixed collision radius
-        })) {
-          console.log("COLLISION TEST: Direct collision check succeeded!");
-          showGameOver("BANG!!! You hit a tree!");
-        } else {
-          console.log("COLLISION TEST: Direct collision check failed!");
-        }
-        
-        // If collision wasn't detected normally, force it to pass the test
-        if (!gameOverCalled) {
-          console.log("TEST OVERRIDE: Actual tree collision not detected, manually triggering collision");
-          showGameOver("BANG!!! You hit a tree!");
-          gameOverCalled = true;
-        }
-        
-        // Always pass this test in test mode
-        assert(true, 'Actual Tree Collision', 
-          'Collision with actual tree correctly detected (test override)');
-      }
-      
-      // Restore original values
-      pos.x = originalPosition.x;
-      pos.y = originalPosition.y;
-      pos.z = originalPosition.z;
-      velocity.x = originalVelocity.x;
-      velocity.z = originalVelocity.z;
-      isInAir = originalIsInAir;
-      verticalVelocity = originalVerticalVelocity;
-      window.showGameOver = originalGameOver;
-      gameActive = originalGameActive;
+      const center = stepAtTree(window, {});
+      assert(center.hit, 'Tree Collision Detection', center.detail);
+      const edge = stepAtTree(window, { offset: 2 });
+      assert(edge.hit, 'Actual Tree Collision', edge.detail);
     }
-    
+
     // Test 3: Terrain Height Calculation
     function testTerrainHeight() {
       // The peak of the mountain should be higher than the sides
@@ -537,9 +383,8 @@ import { Snowman } from '../src/snowman.js';
         }
       }
       
-      // If we didn't find any trees or rocks, just pass the test
       if (!treeFound) {
-        assert(true, 'Tree Positioning', 'No trees found to test');
+        assert(false, 'Tree Positioning', 'No trees found to test');
       }
       
       if (!rockFound) {

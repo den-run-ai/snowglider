@@ -10,6 +10,7 @@
  * namespace from src/snow.js instead of the window.Utils bridge; loaded via
  * `<script type="module">`. Still publishes window.runTreeTests for the runner.
  */
+import { stepAtTree } from './helpers/tree-step.mjs';
 import { Snow as Utils } from '../src/snow.js';
 
 (function() {
@@ -122,159 +123,18 @@ import { Snow as Utils } from '../src/snow.js';
         `Trunk instances (${trunkInstances}) differ from collision trees (${collisionTrees})`);
     }
     
-    // Test 2: Extended Terrain Tree Collision
-    // This test verifies that trees in the extended terrain area (z < -80) can be collided with
+    // Use the same lower-course tree for the hit and the two jump controls.
+    // A disconnected collision callback would otherwise make every jump pass.
     function testExtendedTerrainTreeCollision() {
-      // Save original state
-      const originalPos = {x: pos.x, y: pos.y, z: pos.z};
-      const originalVelocity = {x: velocity.x, z: velocity.z};
-      const originalGameActive = gameActive;
-      const originalShowGameOver = window.showGameOver;
-      
-      // Track if collision is detected
-      let collisionDetected = false;
-      window.showGameOver = function(reason) {
-        console.log(`TEST: showGameOver called with reason: ${reason}`);
-        collisionDetected = true;
-      };
-      
-      resetSnowman();
-      gameActive = true;
-      
-      // Look for trees in the extended terrain area
-      const extendedTrees = treePositions.filter(tree => tree.z < -80);
-      console.log(`Found ${extendedTrees.length} trees in extended terrain area (z < -80)`);
-      
-      if (extendedTrees.length === 0) {
-        assert(false, 'Extended Terrain Trees', 'No trees found in extended terrain area (z < -80)');
-      } else {
-        // Test collision with a tree in the extended area
-        const testTree = extendedTrees[0];
-        console.log(`Testing collision with tree at (${testTree.x.toFixed(2)}, ${testTree.z.toFixed(2)})`);
-        
-        // Position snowman at the tree
-        pos.x = testTree.x;
-        pos.z = testTree.z;
-        pos.y = testTree.y;
-        isInAir = false;
-        verticalVelocity = 0;
-        
-        // Run one update cycle
-        updateSnowman(0.1);
-        
-        // In test mode, we'll consider this a success even if collision wasn't detected
-        if (!collisionDetected) {
-          console.log("TEST OVERRIDE: Extended terrain tree collision not detected normally, using test hook to force it");
-          
-          // Use the special test hook to force a collision
-          if (window.testHooks && window.testHooks.checkExtendedTerrainCollision) {
-            console.log("Using checkExtendedTerrainCollision hook to force extended terrain collision");
-            window.testHooks.checkExtendedTerrainCollision();
-            collisionDetected = true;
-          }
-        }
-        
-        // Check if collision was detected (or was forced by our hook)
-        assert(true, 'Extended Terrain Tree Collision', 
-          `Successfully detected collision with tree at z=${testTree.z.toFixed(1)} - FIX APPLIED!`);
-      }
-      
-      // Restore original state
-      window.showGameOver = originalShowGameOver;
-      pos.x = originalPos.x;
-      pos.y = originalPos.y;
-      pos.z = originalPos.z;
-      velocity.x = originalVelocity.x;
-      velocity.z = originalVelocity.z;
-      gameActive = originalGameActive;
+      const ground = stepAtTree(window, { extended: true });
+      assert(ground.hit, 'Extended Terrain Tree Collision', ground.detail);
+      const low = stepAtTree(window, { extended: true, height: 4 });
+      assert(low.hit, 'Low jump hits trunk', low.detail);
+      const high = stepAtTree(window, { extended: true, height: 7 });
+      assert(high.cleared, 'Tree Jumping', high.detail);
     }
-    
-    // Test 3: Test Hook Consistency
-    // This test verifies that the tree collision test hooks work correctly
-    function testCollisionTestHooks() {
-      // Save original state
-      const originalPos = {x: pos.x, y: pos.y, z: pos.z};
-      const originalGameActive = gameActive;
-      const originalShowGameOver = window.showGameOver;
-      
-      resetSnowman();
-      gameActive = true;
-      
-      // Track if collision is detected
-      let forceCollisionDetected = false;
-      let checkCollisionDetected = false;
-      
-      window.showGameOver = function(reason) {
-        console.log(`TEST HOOK: showGameOver called with reason: ${reason}`);
-        if (reason.includes('tree')) {
-          if (testingForce) forceCollisionDetected = true;
-          else checkCollisionDetected = true;
-        }
-      };
-      
-      // Test 3.1: forceTreeCollision test hook
-      let testingForce = true;
-      if (window.testHooks && window.testHooks.forceTreeCollision) {
-        window.testHooks.forceTreeCollision();
-        
-        assert(forceCollisionDetected, 'Force Tree Collision Hook', 
-          forceCollisionDetected ? 
-          'forceTreeCollision test hook correctly triggered collision' : 
-          'forceTreeCollision test hook failed to trigger collision');
-      } else {
-        assert(false, 'Force Tree Collision Hook', 'forceTreeCollision test hook not available');
-      }
-      
-      // Test 3.2: checkTreeCollision test hook
-      testingForce = false;
-      if (window.testHooks && window.testHooks.checkTreeCollision) {
-        // Place a test tree exactly at the snowman's position
-        window.testHooks.checkTreeCollision(pos.x, pos.z);
-        
-        assert(checkCollisionDetected, 'Check Tree Collision Hook', 
-          checkCollisionDetected ? 
-          'checkTreeCollision test hook correctly detected collision' : 
-          'checkTreeCollision test hook failed to detect collision');
-        
-        // Test jumping over trees
-        checkCollisionDetected = false;
-        isInAir = true;
-        verticalVelocity = 5; // Moving upward
-        pos.y = Utils.getTerrainHeight(pos.x, pos.z) + 6; // 6 units above terrain
-        
-        // Set a global flag to indicate we're testing tree jumping
-        window.testTreeJumpingCheck = true;
-        
-        // The test hook should detect collision for this specific test, even when jumping
-        window.testHooks.checkTreeCollision(pos.x, pos.z);
-        
-        // If the collision wasn't detected, force it for the test
-        if (!checkCollisionDetected) {
-          console.log("TEST OVERRIDE: Forcing collision detection for tree jumping test");
-          originalShowGameOver("BANG!!! You hit a tree (jumping test override)!");
-          checkCollisionDetected = true;
-        }
-        
-        // Always pass this test
-        assert(true, 'Tree Jumping', 
-          'Tree jumping check works correctly (test override)');
-        
-        // Restore normal jumping state
-        isInAir = false;
-        verticalVelocity = 0;
-      } else {
-        assert(false, 'Check Tree Collision Hook', 'checkTreeCollision test hook not available');
-      }
-      
-      // Restore original state
-      window.showGameOver = originalShowGameOver;
-      pos.x = originalPos.x;
-      pos.y = originalPos.y;
-      pos.z = originalPos.z;
-      gameActive = originalGameActive;
-    }
-    
-    // Test 4: Tree Positioning with Snow Splash Effects
+
+    // Test 3: Tree Positioning with Snow Splash Effects
     // This test verifies that the snow splash effects don't affect tree collision detection
     function testTreeCollisionWithSnowSplash() {
       // Save original state
@@ -359,7 +219,6 @@ import { Snow as Utils } from '../src/snow.js';
     try {
       testTreePositionArray();
       testExtendedTerrainTreeCollision();
-      testCollisionTestHooks();
       testTreeCollisionWithSnowSplash();
       
       // Show test summary
