@@ -50,8 +50,10 @@ require_file() {
 }
 require_file dist/demo/index.html
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
-  require_file dist/demo/media/snowglider-d81d796a.mp4
-  require_file dist/demo/media/snowglider-a3aaca07.webp
+  require_file dist/demo/media/snowglider-beb34a08.webp
+  require_file dist/demo/media/snowglider-a4d0cbb7.mp4
+  require_file dist/demo/media/snowglider-d9739bb7.webp
+  require_file dist/demo/media/snowglider-4c59aa69.mp4
 fi
 require_file dist/manifest.webmanifest
 require_file dist/icons/icon.svg

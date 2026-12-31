@@ -69,7 +69,7 @@ test.describe('PWA offline mode', () => {
     await page.goto('/');
     await waitForControl(page);
     await page.locator('#startHelpDetails > summary').click();
-    const link = page.getByRole('link', { name: 'Watch the 41-second demo' });
+    const link = page.getByRole('link', { name: 'Watch the 24-second demo' });
     await expect(link).toHaveAttribute('href', '/demo/index.html?no-sw=1');
     expect(requests).toEqual([]);
     await link.click();
@@ -85,6 +85,30 @@ test.describe('PWA offline mode', () => {
     await expect(player).toBeVisible();
     await page.getByRole('link', { name: /Play free/ }).click();
     await expect(page.locator('#startGameButton')).toBeVisible();
+  });
+
+  test('demo follows both Pacific midnights and its download matches the player', async ({ page }) => {
+    const requests: string[] = [];
+    page.on('request', req => { if (req.url().endsWith('.mp4')) requests.push(req.url()); });
+    const player = page.getByLabel('SnowGlider gameplay demo');
+    const editions = new Map<string, string>();
+    for (const [date, edition] of [
+      ['2026-12-31T07:59:59Z', 'Gameplay demo'],
+      ['2026-12-31T08:00:00Z', 'New Year 2027'],
+      ['2027-01-02T07:59:59Z', 'New Year 2027'],
+      ['2027-01-02T08:00:00Z', 'Gameplay demo'],
+    ] as const) {
+      await page.clock.setFixedTime(new Date(date));
+      await page.goto('/demo/index.html?no-sw=1');
+      await expect(page.locator('footer strong')).toHaveText(edition + ' · 0:24');
+      const src = await player.evaluate((v: HTMLVideoElement) => v.src);
+      await expect(page.locator('.download')).toHaveJSProperty('href', src);
+      expect(src).toMatch(/\.mp4$/);
+      if (editions.has(edition)) expect(src).toBe(editions.get(edition));
+      editions.set(edition, src);
+    }
+    expect(new Set(editions.values()).size).toBe(2);
+    expect(requests).toEqual([]);
   });
 
   test('does not register the service worker under ?test=', async ({ page }) => {
