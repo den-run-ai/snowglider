@@ -281,6 +281,7 @@ import { Snow as Utils } from '../src/snow.js';
       const originalPos = {x: pos.x, y: pos.y, z: pos.z};
       const originalVelocity = {x: velocity.x, z: velocity.z};
       const originalIsInAir = isInAir;
+      const originalJumpCooldown = jumpCooldown;
       const originalGameActive = gameActive;
       const originalShowGameOver = window.showGameOver;
       
@@ -305,6 +306,10 @@ import { Snow as Utils } from '../src/snow.js';
         pos.z = testTree.z;
         pos.y = Utils.getTerrainHeight(pos.x, pos.z);
         
+        // The reset sampled the spawn height. Teleporting straight to a trunk
+        // at speed would turn the entire elevation change into a takeoff.
+        // Keep this splash probe grounded for its five 0.1 s steps.
+        jumpCooldown = 1;
         // Set high velocity to generate lots of snow particles
         velocity.x = 5;
         velocity.z = -15;
@@ -332,10 +337,10 @@ import { Snow as Utils } from '../src/snow.js';
           if (collisionDetected) break;
         }
         
-        assert(collisionDetected, 'Snow Splash Tree Collision', 
-          collisionDetected ? 
-          'Correctly detected tree collision with snow splash effects active' : 
-          'Failed to detect tree collision with snow splash effects active');
+        assert(collisionDetected && !isInAir, 'Snow Splash Tree Collision',
+          collisionDetected && !isInAir ?
+          'Detected a grounded tree impact with snow splash effects active' :
+          'Expected a grounded tree impact with snow splash effects active');
       }
       
       // Restore original state
@@ -346,6 +351,7 @@ import { Snow as Utils } from '../src/snow.js';
       velocity.x = originalVelocity.x;
       velocity.z = originalVelocity.z;
       isInAir = originalIsInAir;
+      jumpCooldown = originalJumpCooldown;
       gameActive = originalGameActive;
     }
     
