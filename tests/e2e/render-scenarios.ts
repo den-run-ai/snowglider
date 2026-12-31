@@ -8,8 +8,8 @@ import { mockFirebase } from './helpers.js';
 
 export const RENDER_PHASES = ['spawn', 'downhill', 'avalanche', 'spray', 'crash'] as const;
 export type RenderPhase = typeof RENDER_PHASES[number];
-export const AUTO_REVIEW_PHASES = ['auto-terrain', 'auto-jump', 'auto-obstacles'] as const;
-export type AutoReviewPhase = typeof AUTO_REVIEW_PHASES[number];
+export const CAMERA_REVIEW_PHASES = ['auto-terrain', 'auto-jump', 'auto-obstacles', 'first-person-jump'] as const;
+export type CameraReviewPhase = typeof CAMERA_REVIEW_PHASES[number];
 export const REVIEW_SEED = 0x531060d5;
 
 // Derive the published scene/player handles from their checked producers, so
@@ -288,13 +288,14 @@ export async function setObstructedOrbitFrame(page: Page, update: 0 | 1 | 2): Pr
  * revisions receive identical body/velocity/obstacle inputs; only camera updates
  * advance while each pose settles. These are framing comparisons, not physics
  * replays or evidence that a scripted skier completed these maneuvers. */
-export async function setAutoReviewFrame(page: Page, phase: AutoReviewPhase) {
+export async function setCameraReviewFrame(page: Page, phase: CameraReviewPhase) {
   return page.evaluate(phase => {
     const w = window as unknown as RenderWindow;
     window.resetSnowman!();
     const manager = w.cameraManager;
     manager.resetView();
-    manager.setMode('auto');
+    const headView = phase === 'first-person-jump';
+    manager.setMode(headView ? 'firstPerson' : 'auto');
     let x = 0, z = -70;
     // Select a real changing grade deterministically, rather than modifying the
     // height sampler while displaying an unrelated terrain mesh.
@@ -318,17 +319,20 @@ export async function setAutoReviewFrame(page: Page, phase: AutoReviewPhase) {
       x = obstacle.x;
       z = obstacle.z - 10;
     }
-    const isInAir = phase === 'auto-jump';
+    const isInAir = headView || phase === 'auto-jump';
     w.pos.x = x;
     w.pos.z = z;
     w.pos.y = w.getTerrainHeight(x, z) + (isInAir ? 7 : 0);
     w.velocity.x = 0;
     w.velocity.z = -16;
     w.snowman.position.set(w.pos.x, w.pos.y, w.pos.z);
-    w.snowman.rotation.set(0, 0, 0);
+    // First person looks along the skier's heading. Auto derives it from velocity.
+    w.snowman.rotation.set(0, headView ? Math.PI : 0, 0);
     manager.initialize(w.snowman.position, w.snowman.rotation, w.velocity);
+    const pad = document.querySelector('.touch-jump')?.getBoundingClientRect();
     const context = {
       frameDt: 1 / 60, isInAir,
+      lowerPadTop: pad?.height ? pad.top / w.renderer.domElement.clientHeight : undefined,
       treePositions: window.treePositions ?? [],
       rockPositions: window.rockPositions ?? [],
     };

@@ -11,7 +11,9 @@
 // unchanged — every edit is type-only/erasable, so esbuild (Vite) and Node's
 // native type-stripping both run it exactly as before.
 import * as THREE from 'three';
-import { getTerrainGradientUncached } from './mountains/terrain.js';
+import { crossedKickerLip, getTerrainGradientUncached } from './mountains/terrain.js';
+import { KICKER_MIN_FORWARD, KICKER_MIN_RISE } from './snowman/flight.js';
+import { prefersReducedMotion } from './intro.js';
 import { seatCameraAboveTerrain } from './camera-terrain.js';
 import { chooseAutoView, previewAutoTerrain, type CameraTree, type CameraRock } from './camera-auto.js';
 import {
@@ -29,7 +31,7 @@ import {
  *                    avalanche danger and screen aspect. Best hands-off view for casual play.
  *  - `follow`      — classic chase: always behind the player, honoring manual zoom.
  *  - `orbit`       — free 360° orbit: player fully controls yaw/pitch/zoom, held put.
- *  - `firstPerson` — over-the-head cam.
+ *  - `firstPerson` — over the head, easing out to show the skier and landing on jumps.
  *  - `cameraman`   — cinematic ski-film chase: low, close, side-trailing, with a gentle
  *                    handheld weave. Pulls back + lifts on steep/expert lines and jumps
  *                    (profile EASED, never stepped). Follows the snowman's ACTUAL travelled
@@ -72,6 +74,22 @@ const AUTO_FRAME_EASE = 0.06;
 // Frames a manual orbit/zoom nudge suppresses auto-frame easing for, so the chosen
 // framing holds briefly before the smart camera eases back (~1.5s @ 60fps).
 const MANUAL_HOLD_FRAMES = 90;
+
+// Start opening the head view just before a likely takeoff. The same move
+// starts at liftoff for a manual jump or an unexpected drop.
+const JUMP_PREVIEW_SECONDS = 0.7;
+const JUMP_PULLBACK_SECONDS = 0.6;
+const JUMP_RETURN_SECONDS = 0.75;
+
+function approachingKicker(player: THREE.Vector3, velocity: PlanarVelocity, speed: number): boolean {
+  // A skier carving onto the ramp can still be straightening out. Use total
+  // speed for the preview, but ignore traverses and uphill travel. Physics
+  // checks the actual downhill component at the lip to decide takeoff.
+  if (speed <= KICKER_MIN_FORWARD || -velocity.z < Math.abs(velocity.x)) return false;
+  const lip = crossedKickerLip(player.x, player.z,
+    player.x + velocity.x * JUMP_PREVIEW_SECONDS, player.z + velocity.z * JUMP_PREVIEW_SECONDS);
+  return !!lip && lip.rise > KICKER_MIN_RISE;
+}
 
 // --- Situational Auto framing (issue #305, P3+) ---
 // Auto builds a target follow profile from cosmetic-only signals and EASES toward it
@@ -305,6 +323,7 @@ export class Camera {
   autoYaw: number;           // transient clear-shoulder offset, never a manual preference
   entryDistance: number; // initialize/first update share the same live-speed seat
   private skyTilt: number;     // Auto only, eased toward level for landings and hazards
+  private jumpView = 0;        // 0 at the head, 1 at the first-person jump's widest view
   private readonly cameraSpaceFeet = new THREE.Vector3();
   autoPitch: number;       // TRANSIENT situational overhead pitch (radians) Auto eases; additive on orbitPitch
   lastTravelHeading: number | null; // previous frame's travel heading, for the Auto turn-rate signal
@@ -463,6 +482,7 @@ export class Camera {
   /** Jump straight to a mode (used by the on-screen camera tray). Returns it. */
   setMode(mode: CameraMode): CameraMode {
     if (this.mode !== mode) { this.chaseHeading = null; this.autoYaw = 0; }
+    if (mode !== 'firstPerson') this.jumpView = 0;
     this.mode = mode;
     this.dropLookBack();
     // Neither chase view should inherit a side/front manual orbit from another
@@ -495,6 +515,7 @@ export class Camera {
 
   /** Recenter the orbit behind the player and reset zoom to the default framing. */
   resetView(): void {
+    this.jumpView = 0;
     this.orbitYaw = 0;
     this.orbitPitch = 0;
     this.zoom = 1;
@@ -856,6 +877,7 @@ export class Camera {
   // Reset, intro handoff and mode changes pass the actual velocity, including
   // the initial downhill push. Before a run the model may still be stationary.
   initialize(playerPosition: THREE.Vector3, playerRotation: THREE.Euler, velocity?: PlanarVelocity) {
+    this.jumpView = 0;
     // Spawn framing is driven by the persisted manual `zoom` only; clear the transient
     // situational autoZoom/autoPitch (and the turn-rate memory) so a restart after a
     // steep/fast/airborne Auto run re-seats at the neutral view.
@@ -926,7 +948,7 @@ export class Camera {
     }
     
     if (this.mode === "firstPerson") {
-      this.updateFirstPerson(playerPosition, playerRotation, velocity);
+      this.updateFirstPerson(playerPosition, playerRotation, velocity, context, dtFrames);
       return;
     }
     
@@ -1298,8 +1320,34 @@ export class Camera {
     );
   }
 
-  updateFirstPerson(playerPosition: THREE.Vector3, playerRotation: THREE.Euler, velocity: PlanarVelocity) {
-    this.frameHeadView(playerPosition, playerRotation.y, Math.hypot(velocity.x, velocity.z));
+  updateFirstPerson(playerPosition: THREE.Vector3, playerRotation: THREE.Euler, velocity: PlanarVelocity,
+    context: AutoFrameContext = {}, dtFrames = cameraFrameUnits(context)) {
+    const yaw = playerRotation.y;
+    const speed = Math.hypot(velocity.x, velocity.z);
+    this.frameHeadView(playerPosition, yaw, speed);
+    const jumping = context.isInAir || approachingKicker(playerPosition, velocity, speed);
+    if (jumping || this.jumpView > 0) {
+      const rate = jumping ? 1 / JUMP_PULLBACK_SECONDS : -1 / JUMP_RETURN_SECONDS;
+      this.jumpView = prefersReducedMotion() ? 0 : clampNum(this.jumpView + rate * dtFrames / 60, 0, 1);
+      // Ease both ends, including a gentle start for short hops. Rise above
+      // the hat and move to one shoulder so it doesn't hide the landing.
+      // The loop already removes trick spins from yaw. Leave speed FOV alone.
+      const t = THREE.MathUtils.smoothstep(this.jumpView, 0, 1);
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const side = 5.5 * Math.min(1, this.camera.aspect);
+      this.camera.position.x += (side * fz - 11.5 * fx) * t;
+      this.camera.position.y += 10 * t;
+      this.camera.position.z -= (side * fx + 11.5 * fz) * t;
+      // On touch screens the Jump and Brake pads occupy the lower centre.
+      // Aim at the rider's middle there so the controls stay below the skis.
+      const target = this.smoothingVectors.desiredLookAt;
+      if (context.lowerPadTop !== undefined) {
+        target.set(playerPosition.x, playerPosition.y + 4, playerPosition.z);
+      } else {
+        target.set(playerPosition.x + fx * 8.5, playerPosition.y + 5.6, playerPosition.z + fz * 8.5);
+      }
+      this.smoothingVectors.lookAtPosition.lerp(target, t);
+    }
     seatCameraAboveTerrain(this.camera.position, this.smoothingVectors.lookAtPosition);
     this.camera.lookAt(this.smoothingVectors.lookAtPosition);
     this.smoothingVectors.lastPosition.copy(this.camera.position);

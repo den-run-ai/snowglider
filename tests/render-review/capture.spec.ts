@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import {
   RENDER_PHASES, REVIEW_SEED, prepareRenderScenario, enterRenderPhase,
   measureRenderPhase, assertRenderPhase, captureRenderCanvas, setObstructedOrbitFrame,
-  AUTO_REVIEW_PHASES, setAutoReviewFrame
+  CAMERA_REVIEW_PHASES, setCameraReviewFrame
 } from '../e2e/render-scenarios';
 import { SNOW_PHASES, prepareSnowFrame, enterSnowPhase, measureSnowSurface } from '../e2e/snow-rendering-scenarios';
 
@@ -35,8 +35,8 @@ test('capture prescribed player phases for an explicit revision', async ({ page 
     await fs.writeFile(path.join(output, image), await captureRenderCanvas(page));
     frames.push({ image, metrics });
   }
-  for (const phase of AUTO_REVIEW_PHASES) {
-    const metrics = await setAutoReviewFrame(page, phase);
+  for (const phase of CAMERA_REVIEW_PHASES) {
+    const metrics = await setCameraReviewFrame(page, phase);
     expect(metrics.camera.every(Number.isFinite), `${phase}: finite camera`).toBe(true);
     expect(metrics.clearance, `${phase}: camera stays above terrain`).toBeGreaterThanOrEqual(5 - 1e-6);
     const image = `${testInfo.project.name}-${phase}.png`;
