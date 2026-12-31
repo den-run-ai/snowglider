@@ -7,6 +7,7 @@
 // `heightMap` remains the shared mesh-vertex snapshot for debugging. It is NOT a
 // physics cache: its historical 0.1-unit keys alias different positions, so using
 // the first sample in each cell changed later physics when cosmetics queried it.
+import { meadowHeight } from '../practice-meadow.js';
 import { terrainRidgeField } from './noise.js';
 import { valleyRelief, type ValleyParams } from './valley.js';
 // Type-only: the corridor is built from a CourseLine the caller (scene-setup) passes
@@ -197,6 +198,19 @@ export function setTerrainCorridor(corridor: TerrainCorridor | null): void {
   resetHeightMap();
 }
 
+let practiceMeadow = false;
+
+/** Scene-locked surface shared by the mesh, the ski kernel and the guide. */
+export function setPracticeMeadow(active: boolean): void {
+  if (practiceMeadow === active) return;
+  practiceMeadow = active;
+  resetHeightMap();
+}
+
+export function isPracticeMeadow(): boolean {
+  return practiceMeadow;
+}
+
 /** Empty the shared heightMap cache in place (it is an imported singleton, not reassigned). */
 export function resetHeightMap(): void {
   pendingHeights = null;
@@ -245,6 +259,7 @@ export function getTerrainHeight(x: number, z: number): number {
  *  lip drop diverged from the 2-unit mesh interpolation by up to ~3 units).
  *  Exported for the parity tests. */
 export function analyticTerrainHeight(x: number, z: number): number {
+  if (practiceMeadow) return meadowHeight(z);
   const distance = Math.sqrt(x * x + z * z);
 
   // THE height formula (#401): the mesh builder rasterizes this per vertex,

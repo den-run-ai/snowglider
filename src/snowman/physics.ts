@@ -1,7 +1,8 @@
 // Snowman physics kernel: reset + per-frame movement integration.
 import * as THREE from 'three';
 import { getSnowmanUserData, type SnowmanUserData } from './user-data.js';
-import { crossedKickerLip } from '../mountains/terrain.js';
+import { meadowVelocityX } from '../practice-meadow.js';
+import { crossedKickerLip, isPracticeMeadow } from '../mountains/terrain.js';
 import {
   AIR_DRAG, airTravel, KICKER_MIN_FORWARD, KICKER_MIN_RISE, FLIP_LAND_TOL_DEG, WIPEOUT_FLIP_RESIDUAL_DEG
 } from './flight.js';
@@ -787,8 +788,8 @@ export function stepSnowmanPhysics(
     else if (steering !== 0) technique = carveCharge > CARVE_LOCK ? 'carve' : 'parallel';
     else if (controls.up) technique = 'tuck';
     
-    // Only use automatic turning if no user input
-    if (!controls.left && !controls.right) {
+    // The practice line should reflect deliberate turns, without automatic drift.
+    if (!controls.left && !controls.right && !isPracticeMeadow()) {
       // Update turn phase and apply automatic turning
       turnPhase += delta * 0.5; // Slower phase advancement for gentler turning
       turnChangeCooldown -= delta;
@@ -958,6 +959,7 @@ export function stepSnowmanPhysics(
       pos.z += velocity.z * remaining;
     } else terrainHeightAtPosition = surface;
   } else {
+    if (isPracticeMeadow()) velocity.x = meadowVelocityX(pos.x, velocity.x);
     pos.x += velocity.x * delta;
     pos.z += velocity.z * delta;
   }

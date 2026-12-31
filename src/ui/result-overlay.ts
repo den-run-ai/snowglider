@@ -27,6 +27,7 @@ import { buildDifficultyPicker } from './difficulty-picker.js';
 import { createResultSaveControls, type ResultSaveControls } from './result-save.js';
 import type { ScoreSaveResult } from '../scores.js';
 import { getDailyChallenge, getSharedRun, sharePracticeSeed } from '../daily-session.js';
+import { isPracticeMeadow } from '../mountains/terrain.js';
 import { getActiveDescent } from '../descent.js';
 import { readDailyBest, recordDailyBest, type DailyBestResult } from '../daily-records.js';
 import { buildRunProgress } from './run-progress.js';
@@ -352,6 +353,50 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
       // gameStatsContainer.style.display = 'none';
     }
 
+    // A crash may still be showing the impact animation, with replay
+    // controls hidden. Count the recap only on a visible, actionable reveal.
+    function recordReveal() {
+      if (document.hidden) {
+        markRunStep(state, 'result_hidden');
+        document.addEventListener('visibilitychange', recordReveal, { once: true });
+      } else {
+        markRunStep(state, 'result_shown');
+      }
+    }
+    // An untimed practice lap has its own short recap. In particular it never
+    // enters the ranked results, ghost, sharing, outfit or Daily reward paths.
+    if (isPracticeMeadow()) {
+      CourseModule.hideHud();
+      EffectsModule.reset();
+      const heading = gameOverOverlay.querySelector('#gameOverMessage');
+      if (heading) heading.textContent = 'Practice complete';
+      gameOverDetail.textContent = 'Try linking your turns with a longer hold on each side.';
+      bestTimeDisplay.hidden = true;
+      finishDifficultyPicker?.remove();
+      restartButton.textContent = 'Practice again';
+      const menu = document.createElement('button');
+      menu.type = 'button';
+      menu.id = 'meadowMenu';
+      menu.textContent = 'Back to menu';
+      menu.addEventListener('click', () => location.reload());
+      actions.appendChild(menu);
+      document.body.classList.add('result-active');
+      gameOverOverlay.style.display = 'flex';
+      gameOverOverlay.setAttribute('role', 'dialog');
+      gameOverOverlay.setAttribute('aria-label', 'Practice complete');
+      gameOverOverlay.setAttribute('aria-describedby', gameOverDetail.id);
+      openOverlayFocus(gameOverOverlay, {
+        initialFocus: restartButton,
+        onClose: () => {
+          document.body.classList.remove('result-active');
+          menu.remove();
+          document.removeEventListener('visibilitychange', recordReveal);
+        },
+      });
+      recordReveal();
+      return;
+    }
+
     // Only update times if player reached the end successfully
     if (reason === "You reached the end of the slope!" && hasValidFinishTime) {
       const currentTime = finishTime;
@@ -633,16 +678,6 @@ export function createShowGameOver(deps: ResultOverlayDeps): (reason: string) =>
     }
 
     document.body.classList.add('result-active');
-    // A crash may still be showing the impact animation, with replay
-    // controls hidden. Count the recap only on a visible, actionable reveal.
-    function recordReveal() {
-      if (document.hidden) {
-        markRunStep(state, 'result_hidden');
-        document.addEventListener('visibilitychange', recordReveal, { once: true });
-      } else {
-        markRunStep(state, 'result_shown');
-      }
-    }
     const preview = effect?.preview
       ? showCrashPreview(gameOverOverlay, restartButton, effect.preview, recordReveal)
       : arrival ? showArrivalPreview(gameOverOverlay, restartButton, arrival,

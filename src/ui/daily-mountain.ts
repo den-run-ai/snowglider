@@ -38,7 +38,7 @@ export function renderDailyMountainMenu(tier: Difficulty): void {
     const dailyLink = link('Daily mountain', buildDailyChallengeUrl(challenge, window.location.href));
     dailyLink.id = 'dailyMountainLink';
     dailyLink.setAttribute('aria-label', `Daily mountain: ${challenge.name}`);
-    dailyLink.title = `Ride today’s mountain: ${challenge.name}`;
+    dailyLink.title = `Ski the gold gates on ${challenge.name}`;
     dailyLink.addEventListener('click', () => {
       dailyLink.href = buildDailyChallengeUrl(createDailyChallenge(utcDayString(new Date()), tier), window.location.href);
     });
@@ -56,7 +56,7 @@ export function renderDailyMountainMenu(tier: Difficulty): void {
     description.textContent = parsed.reason;
     actions.append(link('Ride today’s mountain', buildDailyChallengeUrl(createDailyChallenge(today, tier), window.location.href)));
   } else if (active) {
-    description.textContent = `${date} · ${getDifficultyConfig(tier).label} · Same mountain every try.`;
+    description.textContent = `${date} · ${getDifficultyConfig(tier).label} · New obstacles each day. Miss a gate and you can still finish.`;
     if (parsed.kind === 'daily' && parsed.targetMs !== null && tier === active.difficulty) {
       description.textContent += ` Friend’s shared target: ${(parsed.targetMs / 1000).toFixed(2)}s.`;
     }
@@ -93,7 +93,7 @@ export function buildDailyResultSummary(time: number, result: DailyBestResult | 
   } else if (finished && result?.status === 'ineligible') {
     target.textContent = 'This attempt couldn’t be compared fairly. Restart for another try.';
   } else {
-    target.textContent = 'Same mountain, same hazards. Find your line and go again.';
+    target.textContent = 'Replay the same gates to improve your time or collect more stars.';
   }
   root.append(heading, target);
   return root;

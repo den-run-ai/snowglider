@@ -32,7 +32,7 @@ import { createScenery, type ScenerySystem } from '../scenery/scenery.js';
 import { scenerySeedFor } from '../scenery/scenery-budget.js';
 import { getRunStamp } from '../run-context.js';
 import { wornOutfit } from '../wardrobe-store.js';
-import { configureDailySession, getSessionDescent } from '../daily-session.js';
+import { configureDailySession, configurePracticeMeadow, getSessionDescent } from '../daily-session.js';
 import { createLongDescent, getActiveDescent, setActiveDescent } from '../descent.js';
 
 // The shipped Blue avalanche numbers, re-exported from the difficulty spine so there is
@@ -115,7 +115,8 @@ function resolveSnowDepthConfig(): { enabled: boolean; options: SnowDepthOptions
 /**
  * Build the scene, renderer, camera, DOM overlays, and every game subsystem once.
  */
-export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty(), previousAutoTier?: RenderQualityName) {
+export function setupScene(run: Difficulty | 'meadow' = initialRunDifficulty(), previousAutoTier?: RenderQualityName) {
+  const builtDifficulty = run === 'meadow' ? 'bunny' : run;
   // Publish the test-mode flag FIRST: subsystems built during scene construction
   // gate on it (the EZ evergreen forest keeps the stylized trees for the `?test=`
   // browser suites — issue #282 PR 3), so assigning it after tree creation (its
@@ -133,7 +134,8 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty(),
   // Daily and invalid invitations stay outside the canonical score/ghost path.
   // A daily finish has its own identity and record namespace. Rejecting an old
   // link must never silently turn it into a regular ranked run.
-  configureDailySession(window.location.search);
+  if (run === 'meadow') configurePracticeMeadow();
+  else configureDailySession(window.location.search);
   // Deliberate boot seam (#400; ARCHITECTURE.md §3): the classic-script local-auth
   // fallback (src/boot/local-auth.js) cannot import ES modules but must stamp the
   // local bests it records with the same {seed, physicsVersion} provenance the
@@ -425,6 +427,7 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty(),
     try {
       CourseModule.init({
         scene: scene,
+        trees: treePositions,
         getTerrainHeight: Snow.getTerrainHeight,
         createSnowman: Snowman.createSnowman,
         renderer: renderer,

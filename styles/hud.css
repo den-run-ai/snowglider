@@ -181,6 +181,26 @@ body.start-screen-active #gameStatsContainer { visibility: hidden; }
   width: min(420px, calc(100vw - 620px));
 }
 
+/* Keep Daily's optional slalom visible even when Stats is folded. */
+#dailyGateHud {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px;
+  border: 1px solid #ffce68;
+  border-radius: 12px;
+  background: #102238ef;
+  color: white;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.daily-stars { color: #ffda72; font-variant-numeric: tabular-nums; }
+.daily-gate-name { color: #c8e3fc; font-weight: 400; }
+@media (max-width: 600px) {
+  .daily-gate-name { display: none; }
+}
+
 #avalancheBanner:not([hidden]) { display: flex; }
 #avalancheMeter { flex: 0 1 96px; }
 #avalancheBanner { font-size: 12px; flex-shrink: 0; white-space: nowrap; }

@@ -257,7 +257,7 @@ declare global {
     // embedders/unmount and the dev-HMR hook; see src/game/teardown.ts.
     disposeGame?: () => void;
     showGameOver?: (reason: string) => void;
-    initializeGameWithAudio?: () => void;
+    initializeGameWithAudio?: (practice?: 'meadow') => void;
     // Test-only handles read/written by snowman.js test hooks + browser suites.
     testHooks?: TestHooksApi;
     treeCollisionRadius?: number;

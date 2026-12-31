@@ -47,6 +47,7 @@ async function expectCoreMenu(page: Page): Promise<void> {
   // for the old clipped/offscreen menu, and click() would silently scroll it first.
   await expectReachable(page, '#startGameButton', true);
   await expectReachable(page, '#dailyMountainLink', true);
+  await expectReachable(page, '#practiceButton', true);
   await expectReachable(page, '#startSoundButton', true);
   for (const difficulty of difficulties) {
     await expectReachable(page, `#difficultyPicker [data-difficulty="${difficulty}"]`, true);
@@ -403,4 +404,39 @@ test('guest account controls remain reachable above the menu in both disclosure 
       }
     }
   }
+});
+
+test('Practice meadow is an untimed detour with safe replays and a way back mid-run', async ({ page, hasTouch }) => {
+  test.setTimeout(120_000);
+  const expert = page.locator('#difficultyPicker [data-difficulty="expert"]');
+  await activate(expert, hasTouch);
+  const records = () => page.evaluate(() => Object.keys(localStorage)
+    .filter(key => /best|ghost|split|pending|daily|wardrobe/i.test(key))
+    .sort().map(key => [key, localStorage.getItem(key)]));
+  const original = await records();
+  await activate(page.locator('#practiceButton'), hasTouch);
+  await page.waitForFunction(() => (window as GameWindow).gameActive);
+  await expect(page.locator('#currentTime')).toBeHidden();
+  await expectReachable(page, '#leaveMeadow', true);
+  await expect(page.locator('#practiceTechnique')).toHaveText('Glide');
+  expect(await page.evaluate(() => ({
+    practice: window.__snowgliderGetRunStamp?.().practice,
+    trees: window.treePositions?.length, rocks: window.rockPositions?.length,
+    line: !!window.terrainMesh?.parent?.getObjectByName('meadow-guide'),
+  }))).toEqual({ practice: true, trees: 0, rocks: 0, line: true });
+  await page.evaluate(() => {
+    (window as Window & { simElapsed?: number }).simElapsed = 44;
+    window.showGameOver?.('You reached the end of the slope!');
+  });
+  await expect(page.locator('#gameOverMessage')).toHaveText('Practice complete');
+  await expect(page.locator('#meadowMenu')).toBeVisible();
+  await expect(page.locator('#courseResult, #finishDifficultyPicker, #dailyReturn')).toHaveCount(0);
+  expect(await records()).toEqual(original);
+  await activate(page.locator('#restartButton'), hasTouch);
+  await page.waitForFunction(() => (window as GameWindow).gameActive);
+  expect(await page.evaluate(() => window.__snowgliderGetRunStamp?.().practice)).toBe(true);
+  await activate(page.locator('#leaveMeadow'), hasTouch);
+  await expect(expert).toHaveAttribute('aria-checked', 'true');
+  await page.waitForFunction(() => window.__snowgliderGetRunStamp?.().practice === false);
+  expect(await page.evaluate(() => window.rockPositions?.length)).toBeGreaterThan(0);
 });
