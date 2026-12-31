@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { gotoGame, mockFirebase, type GameWindow } from './helpers';
+import { expectReplayPalette, gotoGame, mockFirebase, type GameWindow } from './helpers';
 
 // The finish arrival (src/game/finish-arrival.ts, src/ui/arrival-preview.ts)
 // is off under automation, like the intro, debris and sound effects. These
@@ -132,6 +132,7 @@ test('a finish plays the arrival before the compact recap and can be skipped', a
   await expect(restart).toBeFocused();
   await expect(restart).toBeInViewport({ ratio: 1 });
   await expect(overlay).toHaveClass(/arrival-result/);
+  await expectReplayPalette(page);
   await expect(page.locator('#courseResult')).toContainText('25.00s');
   await expect(page.locator('#resultSplitTable')).toBeHidden();
   await expect(page.locator('#gameOverOverlay #leaderboard')).toBeHidden();

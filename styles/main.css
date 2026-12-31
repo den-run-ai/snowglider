@@ -315,7 +315,7 @@ canvas { display: block; }
   font-weight: bold;
 }
 
-/* Difficulty tier picker (●Bunny / ■Blue / ◆Black). Populated by start-menu.ts
+/* Difficulty tier picker (● Bunny / ■ Blue / ◆ Black / ◆◆ Expert). Populated by start-menu.ts
    from the difficulty config so the labels/blurbs stay single-source. */
 #difficultyPicker {
   display: flex;
@@ -333,14 +333,45 @@ canvas { display: block; }
   text-transform: uppercase;
 }
 
+/* One trail palette for the start, HUD, both result layouts and boards.
+   Retain the name and ski symbol for players who don't distinguish the hues. */
+[data-difficulty="bunny"], [data-leaderboard-tier="bunny"] {
+  --trail-ink: #77f0a9;
+  --trail-base: #10372e;
+  --trail-selected: #125039;
+}
+[data-difficulty="blue"], [data-leaderboard-tier="blue"] {
+  --trail-ink: #89d2ff;
+  --trail-base: #102f50;
+  --trail-selected: #12467b;
+}
+[data-difficulty="black"], [data-leaderboard-tier="black"] {
+  --trail-ink: #f2f5fb;
+  --trail-base: #080c13;
+  --trail-selected: #202631;
+}
+[data-difficulty="expert"], [data-leaderboard-tier="expert"] {
+  --trail-ink: #ffce68;
+  --trail-base: #362713;
+  --trail-selected: #523614;
+}
+
+#levelValue, #resultDifficulty { color: var(--trail-ink, #fff); }
+#resultDifficulty {
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
 .difficulty-option {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
   padding: 8px 12px;
-  background-color: rgba(255, 255, 255, 0.06);
-  color: #fff;
+  background-color: var(--trail-base);
+  color: var(--trail-ink);
   border: 2px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px;
   cursor: pointer;
@@ -351,42 +382,11 @@ canvas { display: block; }
   touch-action: manipulation;
 }
 
-.difficulty-option:hover {
-  background-color: rgba(255, 255, 255, 0.12);
-  transform: scale(1.02);
-}
-
-.difficulty-option.selected {
-  /* Neutral fallback; the per-tier rules below override this for every known tier. */
-  border-color: #4CAF50;
-  background-color: rgba(76, 175, 80, 0.22);
-}
-
+.difficulty-option:hover { transform: scale(1.02); }
+.difficulty-option:focus-visible { outline: 3px solid white; outline-offset: 2px; }
 .difficulty-option .difficulty-name { font-size: 15px; font-weight: 700; }
-.difficulty-option .difficulty-blurb { font-size: 12px; color: #b9c4d0; }
+.difficulty-option .difficulty-blurb { font-size: 12px; color: #d2dfec; }
 
-/* Per-tier ski-trail-rating colors (● green / ■ blue / ◆ black). Keyed on the shared
-   [data-difficulty] attribute so BOTH the start-screen and finish-screen pickers pick
-   them up. The label/glyph is always tinted (so the color reads even when unselected);
-   the selected state deepens the border + fill in the same hue. The Black tier uses a
-   light label + a near-black selected fill so the black diamond stays legible on the
-   dark overlay rather than disappearing into it. */
-.difficulty-option[data-difficulty="bunny"] .difficulty-name { color: #5dd35d; }
-.difficulty-option[data-difficulty="blue"]  .difficulty-name { color: #5aa9f0; }
-.difficulty-option[data-difficulty="black"] .difficulty-name { color: #ccd5e1; }
-
-.difficulty-option[data-difficulty="bunny"].selected {
-  border-color: #4CAF50;
-  background-color: rgba(76, 175, 80, 0.22);
-}
-.difficulty-option[data-difficulty="blue"].selected {
-  border-color: #3b82f6;
-  background-color: rgba(59, 130, 246, 0.24);
-}
-.difficulty-option[data-difficulty="black"].selected {
-  border-color: #e6ebf2;
-  background-color: rgba(12, 16, 24, 0.6);
-}
 
 /* The result details scroll independently; replay never leaves the viewport. */
 #gameOverOverlay {
@@ -478,14 +478,15 @@ canvas { display: block; }
   justify-content: center;
   min-height: 44px;
   padding: 0 10px;
-  background: #99f1d9;
-  color: #103533;
+  background-color: var(--trail-base);
+  color: var(--trail-ink);
+  border: 1px solid currentColor;
   font-weight: 700;
   border-radius: 8px;
   text-decoration: none;
   touch-action: manipulation;
 }
-#playDailyMountain:hover { background: #c0ffea; }
+#playDailyMountain:hover { background-color: var(--trail-selected); }
 #playDailyMountain:focus-visible { outline: 3px solid #ffd46c; outline-offset: 3px; }
 /* A newly earned outfit piece (src/ui/outfit-picker.ts): one line and one button. */
 #outfitNotice {
@@ -563,6 +564,18 @@ canvas { display: block; }
 #finishDifficultyPicker .difficulty-option { min-width: 0; min-height: 44px; padding: 6px 4px; align-items: center; justify-content: center; }
 #finishDifficultyPicker .difficulty-name { font-size: 13px; }
 #finishDifficultyPicker .difficulty-blurb { display: none; }
+:is(.crash-result, .arrival-result) #finishDifficultyPicker {
+  grid-column: 1 / -1;
+  padding: 3px;
+  box-sizing: border-box;
+  background: #091827;
+  border-radius: 12px;
+  gap: 4px;
+}
+:is(.crash-result, .arrival-result) #finishDifficultyPicker .difficulty-option {
+  padding: 0;
+  border-width: 1px;
+}
 #gameOverActions #restartButton { width: 100%; min-height: 48px; }
 
 @media (max-height: 430px) and (min-width: 480px) {
@@ -648,25 +661,6 @@ body.result-active :is(#hudLeft, #hudRight, #courseHud, #resetBtn, #cameraToggle
   border-radius: 0 0 22px 22px;
   gap: 12px 10px;
 }
-.crash-result #finishDifficultyPicker {
-  grid-column: 1 / -1;
-  padding: 3px;
-  box-sizing: border-box;
-  background: #091827;
-  border-radius: 12px;
-  gap: 2px;
-}
-.crash-result #finishDifficultyPicker .difficulty-option {
-  padding: 0;
-  background: transparent;
-  border: 1px solid transparent;
-}
-.crash-result #finishDifficultyPicker .difficulty-option.selected {
-  background: #233e56;
-  border-color: #8eb2cc;
-}
-.crash-result #finishDifficultyPicker .difficulty-name { color: #c3d1e1; }
-.crash-result #finishDifficultyPicker .selected .difficulty-name { color: white; }
 .crash-result #gameOverActions #restartButton, #moreRunOptions {
   min-height: 50px;
   min-width: 0;
@@ -813,25 +807,6 @@ body.result-active :is(#hudLeft, #hudRight, #courseHud, #resetBtn, #cameraToggle
   gap: 12px 10px;
 }
 .arrival-result .difficulty-heading { display: none; }
-.arrival-result #finishDifficultyPicker {
-  grid-column: 1 / -1;
-  padding: 3px;
-  box-sizing: border-box;
-  background: #091827;
-  border-radius: 12px;
-  gap: 2px;
-}
-.arrival-result #finishDifficultyPicker .difficulty-option {
-  padding: 0;
-  background: transparent;
-  border: 1px solid transparent;
-}
-.arrival-result #finishDifficultyPicker .difficulty-option.selected {
-  background: #233e56;
-  border-color: #8eb2cc;
-}
-.arrival-result #finishDifficultyPicker .difficulty-name { color: #c3d1e1; }
-.arrival-result #finishDifficultyPicker .selected .difficulty-name { color: white; }
 .arrival-result #leaveDailyRun { grid-column: 1 / -1; color: #cfe6ff; text-align: center; }
 .arrival-result #gameOverActions > .course-switch { grid-column: 1 / -1; }
 .arrival-result #gameOverActions #restartButton {
@@ -1040,7 +1015,18 @@ body.result-active :is(#hudLeft, #hudRight, #courseHud, #resetBtn, #cameraToggle
   cursor: pointer;
   touch-action: manipulation;
 }
-.leaderboard-levels button[aria-pressed="true"] { background: #a7dbff; border-color: #a7dbff; color: #132535; }
+.leaderboard-levels button {
+  background-color: var(--trail-base);
+  color: var(--trail-ink);
+  padding-inline: 2px;
+  border-color: #ffffff24;
+}
+/* A solid outline and an inset stripe keep selection clear without colour. */
+.difficulty-option.selected, .leaderboard-levels button[aria-pressed="true"] {
+  border-color: var(--trail-ink);
+  background-color: var(--trail-selected);
+  box-shadow: inset 0 -3px var(--trail-ink);
+}
 .leaderboard-levels button:focus-visible, .leaderboard-action:focus-visible, #saveScoreButton:focus-visible { outline: 3px solid #ffd46c; outline-offset: 2px; }
 .leaderboard-panel table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .leaderboard-panel th, .leaderboard-panel td { padding: 7px 5px; text-align: left; overflow-wrap: anywhere; }

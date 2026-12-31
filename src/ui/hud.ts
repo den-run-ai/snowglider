@@ -46,16 +46,6 @@ const SLOPE_EDGES = [SLOPE_MODERATE, SLOPE_STEEP]; // green|blue edge, blue|blac
 let smoothedSlope: number | null = null;
 let slopeTierIdx = 0;
 
-// Colours for the selected-tier badge in the Game Stats panel, matching the
-// ski-trail language the Slope readout already uses (● green / ■ blue / ◆ black).
-// This is the *chosen* difficulty for the run — distinct from the Slope row, which
-// reports the pitch under the player at this instant.
-const DIFFICULTY_COLORS: Record<Difficulty, string> = {
-  bunny: '#4CAF50',  // green
-  blue: '#4FC3F7',   // blue
-  black: '#FFFFFF',  // white: a true-black glyph is invisible on the dark panel
-  expert: '#FFD54F', // amber: sets the ◆◆ freestyle tier apart from Black's white
-};
 // Only repaint the level badge when the tier actually changes (it's read every
 // render frame from the live run state). `null` forces a repaint on the next call.
 let lastLevelTier: Difficulty | null = null;
@@ -116,7 +106,7 @@ export function updateLevelHud(difficulty: Difficulty): void {
   if (!el) return;
   const cfg = getDifficultyConfig(difficulty);
   el.textContent = cfg.label; // e.g. "● Bunny", "■ Blue", "◆ Black"
-  el.style.color = DIFFICULTY_COLORS[difficulty] ?? '#FFFFFF';
+  el.dataset.difficulty = difficulty;
   lastLevelTier = difficulty;
 }
 

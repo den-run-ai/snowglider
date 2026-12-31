@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures';
-import { gotoGame, mockFirebase, type GameWindow } from './helpers';
+import { expectReplayPalette, gotoGame, mockFirebase, type GameWindow } from './helpers';
 
 type RunEvent = { name: string; params: Record<string, unknown> };
 type IntroFunnelSnapshot = {
@@ -485,6 +485,7 @@ test('a crash shows the breakup before the compact recap and can be skipped', as
   await expect(restart).toBeInViewport({ ratio: 1 });
   await expect(page.locator('#gameOverDetail')).toHaveText('You hit a tree!');
   await expect(page.locator('#runProgress')).toBeVisible();
+  await expectReplayPalette(page);
   await expect(page.locator('#crashOptions')).toBeHidden();
   await expect(page.locator('#crashShare')).toHaveCount(0);
   await expect(page.locator('#gameOverOverlay #leaderboard')).toBeHidden();

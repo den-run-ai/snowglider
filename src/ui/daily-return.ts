@@ -65,6 +65,7 @@ export function createDailyReturn(
     const challenge = createDailyChallenge(utcDayString(now), selected);
     // The ordinary replay button already offers today's course in this case.
     link.hidden = played?.day === challenge.day;
+    link.dataset.difficulty = selected;
     link.textContent = `Play ${getDifficultyConfig(selected).label}`;
     link.setAttribute('aria-label', `${link.textContent} on today's Daily Mountain, ${challenge.name}`);
     link.href = buildDailyChallengeUrl(challenge, window.location.href);
