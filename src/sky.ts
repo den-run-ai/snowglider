@@ -14,8 +14,8 @@
 // Tier 2: the Preetham atmospheric-scattering model plus a sun disc
 // (`applyAtmosphericSky`) — a physically-motivated graduated sky whose sun is
 // aligned with the scene's directional light so the sky and the cast shadows
-// agree. This is what the game uses; see the `SKY_SHADER` note for the legacy
-// colour-pipeline caveat.
+// agree. This is what the game uses; see the `SKY_SHADER` note for the linear
+// exposure settings.
 //
 // Implementation notes:
 // - The dome is a large box with `BackSide` + `depthWrite: false`, and the
@@ -35,9 +35,7 @@ import * as THREE from 'three';
 import { AURORA_GLSL } from './sky-aurora.js';
 import { evalPreethamColor, VIEW_FORWARD_HORIZON } from './sky-preetham-eval.js';
 
-// Gradient endpoints. Colours are consumed under the project's legacy colour
-// pipeline (`ColorManagement.enabled = false`, linear output), matching how the
-// rest of the scene's colours are authored.
+// Three converts the gradient endpoints from sRGB hex to linear uniforms.
 const ZENITH_COLOR = 0x4696e1;   // deeper blue overhead
 const HORIZON_COLOR = 0xc8e1f5;  // pale, hazy blue near the horizon
 
@@ -82,6 +80,8 @@ function createGradientDome(): THREE.Mesh {
         float h = max(direction.y + offset, 0.0);
         float t = clamp(pow(h, exponent), 0.0, 1.0);
         gl_FragColor = vec4(mix(bottomColor, topColor, t), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }`,
     side: THREE.BackSide,
     depthWrite: false
@@ -117,27 +117,14 @@ function applyGradientSky(scene: THREE.Scene): void {
 // identically across the Vite bundle, the raw-source import map, and the dist
 // test pages.
 //
-// Colour-pipeline caveat: the project runs the legacy pipeline
-// (`ColorManagement.enabled = false`, linear output, no tone mapping), which is
-// the era this shader was originally tuned for, so it renders a recognisable
-// sky without ACES. The `#include <tonemapping_fragment>` / `<colorspace_fragment>`
-// chunks are kept for forward-compat but are no-ops under the current renderer
-// settings; an explicit `exposure` uniform stands in for the
-// `renderer.toneMappingExposure` knob the addon would otherwise use.
-
-// Scattering parameters (tunable). With no tone mapping (legacy pipeline) the
-// shader's HDR output clips the green/blue channels to white at the addon's usual
-// exposure, so `SKY_EXPOSURE` is kept modest to stay in-gamut — but tuned bright
-// for a cheerful, sunny feel rather than a dull steel blue: zenith ≈ (113,175,252),
-// mid-sky ≈ (157,234,255), and a bright sunny horizon. A higher exposure than the
-// first pass (0.35 → 0.45) lifts the whole dome toward a vivid azure while the
-// zenith blue stays just below clipping. The numbers were chosen by evaluating
-// the fragment math directly; eyeball and adjust if the on-device look differs.
+// Keep the daylight and horizon fog in linear light. Three applies the one
+// display transfer at output. A sky-only exposure leaves the snow and gate
+// colors independent of the sky's dynamic range throughout the cycle.
 const SKY_TURBIDITY = 8.0;
 const SKY_RAYLEIGH = 3.0;
 const SKY_MIE_COEFFICIENT = 0.005;
 const SKY_MIE_DIRECTIONAL_G = 0.8;
-const SKY_EXPOSURE = 0.45;
+const SKY_EXPOSURE = 0.15;
 
 // Distance fog tuned to the atmospheric horizon (a bright pale blue) so terrain
 // fades into the sky seamlessly; kept slightly bluer than the near-white horizon
@@ -166,7 +153,6 @@ const SKY_SHADER = {
 
     varying vec3 vWorldPosition;
     varying vec3 vSunDirection;
-    varying float vSunfade;
     varying vec3 vBetaR;
     varying vec3 vBetaM;
     varying float vSunE;
@@ -202,7 +188,7 @@ const SKY_SHADER = {
 
       vSunDirection = normalize( sunPosition );
       vSunE = sunIntensity( dot( vSunDirection, up ) );
-      vSunfade = 1.0 - clamp( 1.0 - exp( ( sunPosition.y / 450000.0 ) ), 0.0, 1.0 );
+      float vSunfade = 1.0 - clamp( 1.0 - exp( ( sunPosition.y / 450000.0 ) ), 0.0, 1.0 );
 
       float rayleighCoefficient = rayleigh - ( 1.0 * ( 1.0 - vSunfade ) );
       vBetaR = totalRayleigh * rayleighCoefficient;
@@ -211,7 +197,6 @@ const SKY_SHADER = {
   fragmentShader: /* glsl */`
     varying vec3 vWorldPosition;
     varying vec3 vSunDirection;
-    varying float vSunfade;
     varying vec3 vBetaR;
     varying vec3 vBetaM;
     varying float vSunE;
@@ -267,14 +252,15 @@ const SKY_SHADER = {
       L0 += ( vSunE * 19000.0 * Fex ) * sundisk;
 
       vec3 texColor = ( Lin + L0 ) * 0.04 + vec3( 0.0, 0.0003, 0.00075 );
-      vec3 retColor = pow( texColor, vec3( 1.0 / ( 1.2 + ( 1.2 * vSunfade ) ) ) );
-
-      vec3 color = retColor * exposure;
+      vec3 color = texColor * exposure;
       // Keep Preetham at the horizon, exactly matching the CPU fog evaluation.
       // Clamp the HDR sun before blending so its disc fades with the daylight.
       if (aurora > 0.0 && direction.y > 0.0) {
         float dusk = aurora * smoothstep(0.0, 0.095, direction.y);
-        color = mix(min(color, vec3(1.0)), eveningSky(direction), dusk);
+        // The curtain palette is authored in sRGB. Decode it before blending
+        // with the linear daylight, without transforming the horizon twice.
+        vec3 evening = sRGBTransferEOTF(vec4(eveningSky(direction), 1.0)).rgb;
+        color = mix(min(color, vec3(1.0)), evening, dusk);
       }
       gl_FragColor = vec4( color, 1.0 );
 
@@ -341,19 +327,12 @@ const SUN_ELEV_MIN_DEG = 8;
 // bounded under the static guide so golden hour is warmer/dimmer than midday and
 // never brightens past it.
 //
-// The colour endpoints are kept as hex and turned into THREE.Color objects inside
-// applyAtmosphericSky — NOT at module load. scene-setup opts out of three's colour
-// management (`ColorManagement.enabled = false`) only when setupScene() runs, which
-// is *after* this module is imported. Building Color endpoints up here would convert
-// the sRGB hex into linear working space, while the captured midday colours are built
-// after the opt-out and stay raw; lerpColors would then mix two colour spaces and
-// render golden hour muddy/dark. Constructing both under the same opted-out regime
-// keeps the authored hues. (codex review, #163.)
+// The golden endpoint uses the same sRGB hex conversion as the midday sun.
 // Retuned for the 8° NS2 guard (the sun now sinks lower, so golden hour reads
 // warmer and dimmer than the 14°-era values, still bounded below midday).
 const GOLDEN_DIR_COLOR_HEX = 0xffbd8c;                  // warm low sun (deeper at 8°)
 const GOLDEN_DIR_INTENSITY_FACTOR = 0.75;               // × captured midday intensity (dimmer)
-const GOLDEN_EXPOSURE = 0.36;                           // < captured midday exposure
+const GOLDEN_EXPOSURE = 0.09;                           // < captured midday exposure
 // (PR-V3: the golden FOG constant is gone — fog is now the Preetham dome colour at the
 // view-forward horizon, evaluated per cycle phase, so it can never seam against the
 // sky. See preethamHorizonColor below.)
@@ -549,8 +528,6 @@ function applyAtmosphericSky(
     reducedMotion: options.reducedMotion ?? detectReducedMotion(),
     holdAurora,
     elapsed: holdAurora ? CYCLE_DURATION_S / 2 : 0,
-    // Built here (after scene-setup's ColorManagement opt-out) so it shares the
-    // captured midday colours' regime — see GOLDEN_DIR_COLOR_HEX.
     goldenDirColor: new THREE.Color(GOLDEN_DIR_COLOR_HEX),
     midday: {
       sunDir: middaySunDir,

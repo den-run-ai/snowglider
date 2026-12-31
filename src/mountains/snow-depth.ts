@@ -432,10 +432,7 @@ export class SnowDepthField {
 }
 
 // --- Terrain-material shader modulation (PR 3) -----------------------------
-// How strongly a fully-packed cell (depth 0) shifts the snow surface. Authored for the
-// project's legacy linear pipeline (ColorManagement disabled), in the spirit of the
-// snow-palette constants: packed snow reads a touch darker with a faint cool (icy) tint,
-// and less rough than powder so it catches a sharper specular glint.
+// Linear reflectance and roughness multipliers for compacted, icy snow.
 const PACKED_TINT = 'vec3(0.86, 0.90, 0.98)'; // multiply diffuse toward icy grey-blue
 const PACKED_ROUGHNESS = '0.58';               // vs the ~0.92 matte powder surface
 

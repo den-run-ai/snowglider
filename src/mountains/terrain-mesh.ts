@@ -99,7 +99,8 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
     roughnessMap: snow.roughness,
     map: snow.albedo,
     normalMap: snow.normal,
-    normalScale: new THREE.Vector2(1, 1),
+    // Preserve the wind ridges after sRGB display compression.
+    normalScale: new THREE.Vector2(1.28, 1.28),
     vertexColors: true
   });
 
@@ -107,7 +108,7 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   // Keep the light rig unchanged so the rider and gates retain contrast.
   material.onBeforeRender = () => {
     const dusk = Sky.getAuroraStrength();
-    material.color.setRGB(1 - 0.16 * dusk, 1 - 0.028 * dusk, 1 + 0.10 * dusk);
+    material.color.setRGB(1 - 0.11 * dusk, 1 - 0.05 * dusk, 1 + 0.04 * dusk);
   };
   if (banked) applyBankRock(geometry, material);
   const terrain = new THREE.Mesh(geometry, material);
@@ -168,7 +169,7 @@ function createTerrainUnstreamed(scene: THREE.Scene) {
   // Baked contact-AO blobs under each tree + large rock (issue #17) so obstacles read
   // as grounded against the bright snow instead of floating. One InstancedMesh (one draw
   // call) — reuses the positions trees/rocks already produced; render-only, no physics.
-  addContactShadows(scene, treePositions, allRocks, sampleTerrainHeight);
+  addContactShadows(scene, treePositions, allRocks, getTerrainHeightUncached);
 
   // The added sheet and its cabins come last and draw no shared random numbers.
   if (descent) {

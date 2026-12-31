@@ -62,10 +62,8 @@ export function sastrugiDriftAmount(x: number, z: number, tilt: number, stand: n
 
 
 // --- Procedural snow surface textures (issue #17) ---
-// Authored for the project's legacy colour pipeline (`ColorManagement.enabled =
-// false`, linear output, no tone mapping — see game/scene-setup.ts): the canvases
-// are sampled as-authored with no sRGB decode, so the near-white albedo and the
-// tangent-space normal map are written directly in the values the shader uses.
+// Albedo canvases store sRGB color. Tangent-space normals, roughness and
+// auxiliary channels carry data that must reach the shader unchanged.
 // Both are generated procedurally (no committed binary assets — matching the
 // existing snowflake/splash canvases) and tile seamlessly so they can repeat
 // across the 300x400 terrain plane without visible seams.
@@ -115,6 +113,7 @@ function bakeSnowAlbedo(): Uint8ClampedArray {
 export function createSnowAlbedoTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvasFromPixels(snowmanAlbedo ??= bakeSnowAlbedo()));
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.repeat.set(2, 3);
   return tex;
 }
@@ -160,8 +159,6 @@ export function createSnowNormalTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvasFromPixels(snowmanNormal ??= bakeSnowNormal()));
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(16, 20); // fine: sub-metre grain that mip-maps to smooth at distance
-  // Normal maps are data, not colour: keep them out of any sRGB decode. (The
-  // project disables ColorManagement, so this is belt-and-suspenders.)
   tex.colorSpace = THREE.NoColorSpace;
   return tex;
 }
@@ -291,6 +288,7 @@ export function createTerrainSnowTextures(banked = false): {
     // the matching albedo/roughness features (lit hollows, shaded shoulders).
     texture.flipY = false;
   }
+  albedoMap.colorSpace = THREE.SRGBColorSpace;
   normalMap.colorSpace = roughnessMap.colorSpace = THREE.NoColorSpace;
   return { albedo: albedoMap, normal: normalMap, roughness: roughnessMap };
 }

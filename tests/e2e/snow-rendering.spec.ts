@@ -23,7 +23,8 @@ for (const [view, device] of Object.entries({
         for (const view of ['closeup', 'grazing'] as const) {
           await testInfo.attach(`snow-${view}-${phase}`, { body: await captureSnowDetailFrame(page, view), contentType: 'image/png' });
         }
-        const { lit, shade, relief, imageBase64, detailImageBase64 } = await measureSnowSurface(page);
+        const { colorManaged, lit, shade, relief, imageBase64, detailImageBase64 } = await measureSnowSurface(page);
+        expect(colorManaged, 'live Three color management and sRGB display output').toBe(true);
         console.log('Snow GPU readback', JSON.stringify({ project: testInfo.project.name, view, phase, lit, shade, relief }));
         await testInfo.attach(`snow-surface-probe-${phase}`, { body: Buffer.from(imageBase64, 'base64'), contentType: 'image/png' });
         await testInfo.attach(`snow-detail-probe-${phase}`, { body: Buffer.from(detailImageBase64, 'base64'), contentType: 'image/png' });

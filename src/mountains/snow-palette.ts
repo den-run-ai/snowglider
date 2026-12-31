@@ -5,7 +5,7 @@
 // Every value is copied verbatim from the constants the consumers shipped with, so
 // adopting this module is visually a no-op by construction; what it buys is that the
 // "snow is snow" coherence can no longer drift when one consumer is retuned. Values
-// are authored for the project's legacy linear pipeline (ColorManagement disabled).
+// are linear reflectance factors used by vertex colors and material multipliers.
 // Dependency-free on purpose: safe to import from any module (terrain, trees, rocks,
 // snowman) without cycles, and from the headless Node suites.
 

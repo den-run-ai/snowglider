@@ -5,8 +5,10 @@ async function main() {
   const THREE = await import('three');
   const { createSnowLighting } = await import('../src/game/snow-lighting.js');
   const { Sky } = await import('../src/sky.js');
-  // Match the live renderer: authored colours and framebuffer are linear.
-  THREE.ColorManagement.enabled = false;
+  assert.ok(THREE.ColorManagement.enabled);
+  // Evaluate clipping in the linear working space and visibility in the
+  // sRGB display space. Three applies the same transfer in the final shader.
+  const display = value => new THREE.Color(value, value, value).convertLinearToSRGB().r;
   const scene = new THREE.Scene();
   const sun = createSnowLighting(scene);
   const ambient = /** @type {import('three').AmbientLight} */ (scene.children.find(c => c.type === 'AmbientLight'));
@@ -41,9 +43,9 @@ async function main() {
         const lit = diffuse(normal);
         const shade = diffuse(normal, true);
         peak = Math.max(peak, ...lit);
-        assert.ok(lit.every(c => c > 0 && c < 0.97), `highlight clips at phase=${phase}, tilt=${tilt}, yaw=${yaw}: ${lit}`);
-        assert.ok(shade[2] - shade[0] > 0.04, 'shaded snow retains cool skylight');
-        assert.ok(shade.every(c => c > 0.45), 'shadow fill remains readable');
+        assert.ok(lit.every(c => c > 0 && c < 0.92), `highlight clips at phase=${phase}, tilt=${tilt}, yaw=${yaw}: ${lit}`);
+        assert.ok(display(shade[2]) - display(shade[0]) > 0.08, 'shaded snow retains cool skylight');
+        assert.ok(shade.every(c => display(c) > 0.52), 'shadow fill remains readable');
       }
     }
   }
@@ -53,11 +55,11 @@ async function main() {
   const flat = new THREE.Vector3(0, 1, 0);
   const facing = new THREE.Vector3(0.4, 1, 0.4).normalize();
   const away = new THREE.Vector3(-0.4, 1, -0.4).normalize();
-  assert.ok(diffuse(flat).every(c => c > 0.80), 'midday powder stays bright');
+  assert.ok(diffuse(flat).every(c => display(c) > 0.85), 'midday powder stays bright');
   // The previous fill-heavy rig passed the clipping guard but flattened both
   // terrain and normal-map relief. Require a meaningful sun/lee separation too.
-  assert.ok(diffuse(facing)[0] - diffuse(away)[0] > 0.18, 'sun-facing and lee slopes reveal their form');
-  assert.ok(diffuse(flat)[0] - diffuse(flat, true)[0] > 0.26, 'cast shadows retain a clear directional light contribution');
+  assert.ok(display(diffuse(facing)[0]) - display(diffuse(away)[0]) > 0.14, 'sun-facing and lee slopes reveal their form');
+  assert.ok(display(diffuse(flat)[0]) - display(diffuse(flat, true)[0]) > 0.26, 'cast shadows retain a clear directional light contribution');
   Sky.teardown();
   console.log(`PASS: snow highlights, cool fill and slope contrast across 90-second cycle (peak diffuse ${peak.toFixed(4)})`);
 }

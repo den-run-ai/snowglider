@@ -157,7 +157,9 @@ function createFlakeTexture(): THREE.CanvasTexture {
   gradient.addColorStop(1, 'rgba(228, 238, 250, 0)');    // faint cool edge -> transparent
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, 16, 16);
-  return new THREE.CanvasTexture(canvas);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 function createSnowflakes(scene: THREE.Scene): readonly THREE.Sprite[] {
@@ -337,7 +339,9 @@ function createSplashPuffTexture(): THREE.CanvasTexture {
   gradient.addColorStop(1, 'rgba(226, 237, 249, 0)');    // faint cool edge
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, 32, 32);
-  return new THREE.CanvasTexture(canvas);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 /** A second, irregular puff (a few overlapping soft blobs). Ski spray is an aggregate
@@ -363,7 +367,9 @@ function createSplashClumpTexture(): THREE.CanvasTexture {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 32, 32);
   }
-  return new THREE.CanvasTexture(canvas);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 // Create a snow splash particle system for ski effects

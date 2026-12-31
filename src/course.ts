@@ -469,6 +469,7 @@ export const CourseModule = (function () {
       ctx.fillStyle = star ? '#ffdc73' : '#ffffff';
       ctx.fillText(label, canvas.width / 2, canvas.height / 2);
       const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
       const textMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
       const textPlane = new THREE.Mesh(
         new THREE.PlaneGeometry(halfW * 2 * 0.9, bannerHeight * 0.9),

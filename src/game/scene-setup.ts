@@ -144,17 +144,8 @@ export function setupScene(run: Difficulty | 'meadow' = initialRunDifficulty(), 
   window.__snowgliderGetRunStamp = getRunStamp;
 
   // --- Scene, Renderer and Camera ---
-  // three.js enables color management (r152+) and physically-correct lights
-  // (r155+ default) out of the box, both of which would shift SnowGlider's colors
-  // and brightness. We preserve the original r134 look:
-  //  - Color: opt out of color management so authored hex colors render as-is.
-  //  - Lighting: r165 REMOVED the `useLegacyLights` escape hatch, so the renderer
-  //    is now always physically-correct. Physically-correct lighting divides the
-  //    diffuse term by π, so the directional/ambient intensities are pre-multiplied
-  //    by Math.PI at their definitions below to reproduce the legacy brightness.
-  // Adopting modern color/lighting is a deliberate later change.
-  // (Adopted alongside the three.js r134 -> r160 -> 0.184 upgrade.)
-  THREE.ColorManagement.enabled = false;
+  // Three's default color management decodes hexadecimal/CSS colors into
+  // Linear-sRGB. Keep that global setting intact across scene replacements.
   const scene = new THREE.Scene();
   // Sky background + distance fog are applied after the lights are set up
   // (see Sky.applyGradientSky below) so the gradient sky / horizon fog replace the
@@ -166,7 +157,7 @@ export function setupScene(run: Difficulty | 'meadow' = initialRunDifficulty(), 
   // blocking present-path optimizations just for that occasional capture.
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   preloadEzForestModule();
-  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = true;
   // r184 resets WebGLInfo *after* the shadow pass. Start each submission
   // before shadows instead, including intro, replay and direct captures.

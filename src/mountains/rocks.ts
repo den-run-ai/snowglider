@@ -103,7 +103,7 @@ function clearsSkiLaneAndSpawn(x: number, z: number, size: number): boolean {
 // reused across the few hundred rock meshes — cheap, and avoids per-rock canvas
 // work. Lazily created so it's only touched in a DOM/browser context (createRock
 // is browser-only via createTerrain/addRocks); returns null elsewhere so the
-// material simply renders without it. Same legacy-pipeline / NoColorSpace
+// material simply renders without it. Same data-map / NoColorSpace
 // handling as the snow normal map above.
 let rockNormalTexture: THREE.CanvasTexture | null = null;
 function getRockNormalTexture(): THREE.CanvasTexture | null {
@@ -390,7 +390,7 @@ function buildChipGeometry(anchors: GroundingEntry[]): THREE.BufferGeometry {
       // Chip colour: a stone tone from the shared palette via the private stream
       // (the global makeRockColor path is never touched).
       const pick = ROCK_STONES[Math.floor(rng() * ROCK_STONES.length)]!;
-      color.setHSL(pick.h, pick.s, Math.max(0.14, pick.l - 0.04));
+      color.setHSL(pick.h, pick.s, Math.max(0.14, pick.l - 0.04), THREE.SRGBColorSpace);
       const px = new Float32Array(vertsPer * 3);
       const col = new Float32Array(vertsPer * 3);
       for (let i = 0; i < vertsPer; i++) {
@@ -480,7 +480,9 @@ function finishRockColors(geometry: THREE.BufferGeometry, size: number): void {
   const normal = geometry.getAttribute('normal');
   for (let i = 0; i < color.count; i++) {
     const r = color.getX(i), g = color.getY(i), b = color.getZ(i);
-    const cap = smoothstep(0.58, 0.88, Math.min(r, g, b)) * smoothstep(0.48, 0.8, normal.getY(i));
+    // Stone is darker in linear light. Keep the cap transition on the
+    // upper shelves while restoring the bright cores of wind-loaded patches.
+    const cap = smoothstep(0.50, 0.82, Math.min(r, g, b)) * smoothstep(0.48, 0.8, normal.getY(i));
     // Darken exposed stone only on collision-sized rocks. Leave pale chips
     // and snow untouched, even after batching and on low graphics settings.
     const stone = size < ROCK_COLLISION_MIN_SIZE ? 1 : 0.48 + 0.52 * smoothstep(0.37, 0.63, Math.min(r, g, b));
@@ -605,16 +607,10 @@ function applyRockSnowColors(
 // undersides: cool granite grey, dark slate/charcoal, warm brown/tan, an iron-stained
 // reddish, and a faint olive lichen. All kept low-saturation — real stone is mostly
 // desaturated — and weighted toward the greys/browns so the slope reads as natural
-// rock, not a gem field. Authored as setHSL values for the project's legacy linear
-// pipeline (ColorManagement disabled), matching the existing tree trunk/foliage
-// colours. Replaces the old uniform grey so the scattered rocks read as varied stone.
+// rock. The swatches use display HSL and are decoded before snow blending.
 interface RockStone { h: number; s: number; l: number; weight: number; }
-// Lightness is authored for the scene's light rig, not for a neutral viewer: the
-// physically-correct rig (ambient 0.26π + hemi 0.62π + key 0.5π) multiplies albedo by
-// ~1.4 on lit faces, so the old mid-grey values (granite 0.46) rendered as near-white
-// "foil" against the snow (#385 PR 2 gallery). These sit ~0.10 lower so lit stone
-// lands in the photographed-alpine-granite mid-grey band and stays clearly darker
-// than the SNOW_WHITE shelves.
+// Exposed stone and the small loose chips share one palette. Collision
+// hazards get a second darkening pass after the powder caps are blended.
 const ROCK_STONES: RockStone[] = [
   { h: 0.60, s: 0.05, l: 0.36, weight: 4 }, // cool granite grey
   { h: 0.62, s: 0.09, l: 0.24, weight: 3 }, // dark slate / charcoal
@@ -636,7 +632,7 @@ function makeRockColor(darken = 0): THREE.Color {
   const h = stone.h + (Math.random() - 0.5) * 0.03;
   const s = Math.min(0.45, Math.max(0, stone.s + (Math.random() - 0.5) * 0.06));
   const l = Math.min(0.7, Math.max(0.14, stone.l + (Math.random() - 0.5) * 0.12 - darken * 0.075));
-  return new THREE.Color().setHSL(h, s, l);
+  return new THREE.Color().setHSL(h, s, l, THREE.SRGBColorSpace);
 }
 
 // --- Seeded scrape pass ------------------------------------------------------

@@ -52,7 +52,7 @@ export interface TerrainGradient {
 // instead of per-tree canvases. Lazily created and guarded on `document` so
 // createTree still runs headless (terrain-tests mocks it, but keep it safe).
 // Normal maps add surface relief while the existing per-tree HSL colours stay the
-// albedo. Authored for the legacy linear pipeline; flagged NoColorSpace. Mirrors
+// albedo. Use raw channels for normals and sRGB for painted bark. Mirrors
 // the snow/rock texture pattern in mountains.ts.
 let barkNormalTexture: THREE.CanvasTexture | null = null;
 let barkAlbedoTexture: THREE.CanvasTexture | null = null;
@@ -139,7 +139,7 @@ function getBarkAlbedo(): THREE.CanvasTexture | null {
     ctx.putImageData(image, 0, 0);
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.colorSpace = THREE.NoColorSpace;
+    tex.colorSpace = THREE.SRGBColorSpace;
     tex.repeat.set(1, 3);
     barkAlbedoTexture = tex;
   }
@@ -289,7 +289,7 @@ function getTrunkColors(): THREE.Color[] {
       [0.070, 0.09, 0.44],
       [0.600, 0.04, 0.50]
     ];
-    trunkColors = defs.map(([h, s, l]) => new THREE.Color().setHSL(h, s, l));
+    trunkColors = defs.map(([h, s, l]) => new THREE.Color().setHSL(h, s, l, THREE.SRGBColorSpace));
   }
   return trunkColors;
 }
@@ -306,7 +306,7 @@ function getFoliageColors(): THREE.Color[] {
       [0.380, 0.55, 0.15], [0.390, 0.60, 0.13], [0.400, 0.50, 0.17], [0.420, 0.55, 0.15],
       [0.440, 0.38, 0.30], [0.450, 0.33, 0.26], [0.460, 0.30, 0.33], [0.470, 0.36, 0.28]
     ];
-    foliageColors = defs.map(([h, s, l]) => new THREE.Color().setHSL(h, s, l));
+    foliageColors = defs.map(([h, s, l]) => new THREE.Color().setHSL(h, s, l, THREE.SRGBColorSpace));
   }
   return foliageColors;
 }
@@ -738,8 +738,7 @@ function resetTreeLoadRegistry(): void {
 // Collapsing the 6 bark + 12 foliage palette materials down to ONE material each:
 // the base colour is white and the chosen palette colour is supplied per instance via
 // `setColorAt` (`instanceColor` multiplies the white base, reproducing the palette
-// exactly — ColorManagement is off + output is LinearSRGB, so setHSL maps through
-// unchanged). Snow needs no tint, so the instanced snow caps/patches reuse the shared
+// in linear light). Snow needs no tint, so the instanced snow caps/patches reuse the shared
 // white `getSnowMaterial()` directly. Headless-safe: the normal maps are null without
 // `document` and three treats a null `normalMap` as no map.
 

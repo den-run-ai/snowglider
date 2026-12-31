@@ -374,12 +374,9 @@ function generateArchetype(EZ: EzTreeModule, recipe: EzRecipe, species: number, 
     const height = branches.boundingBox ? branches.boundingBox.max.y : 1;
 
     // Keep ez-tree's needle sprite (module-cached in the package; a stub headless).
-    // The package flags it SRGBColorSpace, but this game renders the legacy linear
-    // pipeline (ColorManagement off, NoColorSpace canvas textures everywhere) — the
-    // sRGB decode would double-darken the needles, so re-flag it to match.
+    // Preserve the package's sRGB tag. Alpha still carries the cutout mask.
     const leafMaterial = tree.leavesMesh.material;
     const leafMap = leafMaterial.map || null;
-    if (leafMap) leafMap.colorSpace = THREE.NoColorSpace;
 
     // The geometries are ours now; the generated Phong materials are not used
     // (trees.ts builds tinted, swaying materials) — free them. Their maps are the
