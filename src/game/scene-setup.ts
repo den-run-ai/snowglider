@@ -425,6 +425,7 @@ export function setupScene(builtDifficulty: Difficulty = initialRunDifficulty(),
     try {
       CourseModule.init({
         scene: scene,
+        trees: treePositions,
         getTerrainHeight: Snow.getTerrainHeight,
         createSnowman: Snowman.createSnowman,
         renderer: renderer,

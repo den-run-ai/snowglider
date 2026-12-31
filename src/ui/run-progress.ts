@@ -58,7 +58,12 @@ export function buildRunProgress(
   const distance = document.createElement('strong');
   distance.textContent = `${percent}% down`;
   const gates = document.createElement('span');
-  gates.textContent = `${checkpoints}/${total} checkpoints`;
+  if (CourseModule.dailyStars) {
+    gates.className = 'daily-stars';
+    gates.textContent = `Daily ${CourseModule.dailyStars}`;
+  } else {
+    gates.textContent = `${checkpoints}/${total} checkpoints`;
+  }
   summary.append(distance, gates);
   if (best) {
     const record = document.createElement('span');

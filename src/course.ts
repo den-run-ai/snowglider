@@ -32,6 +32,7 @@ import { announceGameStatus } from './ui/accessibility.js';
 import { getRunStamp, PHYSICS_VERSION } from './run-context.js';
 import { getDailyChallenge, sharePracticeSeed } from './daily-session.js';
 import { isDailyRunEligible } from './daily-challenge.js';
+import { crossedStarGate, dailyGates, type StarGate } from './daily-gates.js';
 import type { DailyBestResult } from './daily-records.js';
 import { FINISH_Z } from './snowman/collision.js'; // single source of truth for the finish trigger
 import { descentLaneX, getActiveDescent, inFinishBay, type DescentPlan } from './descent.js';
@@ -108,6 +109,7 @@ export interface SplitPoint {
 /** Options handed to {@link CourseModule.init}. */
 export interface CourseInitOptions {
   scene: THREE.Scene;
+  trees?: readonly { x: number; z: number }[];
   getTerrainHeight: TerrainHeightFn;
   createSnowman: CreateSnowmanFn;
   // Optional renderer/camera so the result screen's "Save image" share can
@@ -141,6 +143,7 @@ interface CourseHud {
   distance?: HTMLSpanElement;
   ghostDelta?: HTMLSpanElement;
   flash?: HTMLDivElement;
+  stars?: HTMLSpanElement;
 }
 
 export const CourseModule = (function () {
@@ -200,6 +203,11 @@ export const CourseModule = (function () {
   let bestSplits: number[] | null = null;  // best split times (per checkpoint + finish), or null
 
   // Per-run state
+  // Daily stars are a side objective. They never alter the timed splits,
+  // eligibility, bests, streak, physics, air points or the shared target.
+  let starGates: StarGate[] = [];
+  let stars = 0;
+  const previous = { x: 0, z: START_Z };
   let nextIndex = 0;           // index into the combined checkpoint+finish list
   let furthestZ = START_Z;
   let runSplits: number[] = [];          // split times recorded this run
@@ -282,6 +290,19 @@ export const CourseModule = (function () {
     row.appendChild(distance);
     row.appendChild(ghostDelta);
 
+    const daily = getDailyChallenge();
+    if (daily) {
+      const badge = document.createElement('div');
+      badge.id = 'dailyGateHud';
+      const name = document.createElement('span');
+      name.className = 'daily-gate-name';
+      name.textContent = daily.name;
+      hud.stars = document.createElement('span');
+      hud.stars.className = 'daily-stars';
+      badge.append('Daily', name, hud.stars);
+      root.appendChild(badge);
+      fill.style.background = 'linear-gradient(90deg,#ff942e,#ffe38a)';
+    }
     root.appendChild(track);
     root.appendChild(row);
     (document.getElementById('hudLeft') ?? document.body).prepend(root);
@@ -300,7 +321,7 @@ export const CourseModule = (function () {
     });
     document.body.appendChild(flash);
 
-    hud = { root, fill, distance, ghostDelta, flash };
+    Object.assign(hud, { root, fill, distance, ghostDelta, flash });
   }
 
   // Where the flash line sits: centred under the progress bar (the values it is
@@ -317,6 +338,14 @@ export const CourseModule = (function () {
     if (!hud.flash) return;
     const flashEl = hud.flash;
     Object.assign(flashEl.style, FLASH_PLACE);
+    if (hud.stars) {
+      // The Daily badge adds a row above the distance. On phones leave
+      // enough room for the folded Controls panel below that row as well.
+      flashEl.style.top = 'calc(var(--hud-top, 10px) + 72px)';
+      if (window.innerWidth < NOTE_NARROW_WIDTH) {
+        Object.assign(flashEl.style, NOTE_PLACE_NARROW, { top: 'calc(var(--hud-top, 10px) + 126px)' });
+      }
+    }
     flashEl.innerHTML = html;
     flashEl.style.color = color || '#fff';
     flashEl.style.opacity = '1';
@@ -385,12 +414,13 @@ export const CourseModule = (function () {
   // (0 for straight tiers ⇒ the gate is built exactly as before). The terrain heights
   // are sampled at the shifted pole positions so the poles still meet the ground.
   function makeGate(zPos: number, colorHex: number, label: string, isFinish: boolean, laneOffset = 0,
-    halfW = isFinish ? FINISH_HALF_WIDTH : GATE_HALF_WIDTH): THREE.Group {
+    halfW = isFinish ? FINISH_HALF_WIDTH : GATE_HALF_WIDTH, star = false): THREE.Group {
     const sampleHeight = getTerrainHeight;
     if (!sampleHeight) throw new Error('CourseModule.makeGate called before init()');
     const group = new THREE.Group();
     const poleMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6 });
-    const poleHeight = isFinish ? 9 : 6;
+    const poleHeight = star ? 10 : isFinish ? 9 : 6;
+    const bannerHeight = star || isFinish ? 1.6 : 1.0;
     const poleRadius = isFinish ? 0.35 : 0.25;
 
     [-halfW, halfW].forEach((side) => {
@@ -418,8 +448,8 @@ export const CourseModule = (function () {
     // Banner across the top spanning the gate
     const midY = (sampleHeight(laneOffset - halfW, zPos) + sampleHeight(laneOffset + halfW, zPos)) / 2;
     const banner = new THREE.Mesh(
-      new THREE.BoxGeometry(halfW * 2, isFinish ? 1.6 : 1.0, 0.2),
-      new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.7 })
+      new THREE.BoxGeometry(halfW * 2, bannerHeight, 0.2),
+      new THREE.MeshStandardMaterial({ color: star ? 0x13243f : colorHex, roughness: 0.7 })
     );
     banner.position.set(laneOffset, midY + poleHeight - 0.4, zPos);
     banner.castShadow = true;
@@ -435,12 +465,12 @@ export const CourseModule = (function () {
       ctx.font = 'bold 70px Arial';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = star ? '#ffdc73' : '#ffffff';
       ctx.fillText(label, canvas.width / 2, canvas.height / 2);
       const tex = new THREE.CanvasTexture(canvas);
       const textMat = new THREE.MeshBasicMaterial({ map: tex, transparent: true });
       const textPlane = new THREE.Mesh(
-        new THREE.PlaneGeometry(halfW * 2 * 0.9, (isFinish ? 1.6 : 1.0) * 0.9),
+        new THREE.PlaneGeometry(halfW * 2 * 0.9, bannerHeight * 0.9),
         textMat
       );
       textPlane.position.set(laneOffset, midY + poleHeight - 0.4, zPos + 0.12);
@@ -459,6 +489,15 @@ export const CourseModule = (function () {
     // Gates sit ON the run's centerline: at the line's x for this z, which alternates
     // left/right with the winding corridor (a turn rhythm). Straight tiers ⇒ x=0.
     CHECKPOINT_Z.forEach((z, i) => {
+      // The narrower gold gates replace the regular meshes at the same
+      // split depths. The actual opening and the star test use one layout.
+      const gate = starGates[i];
+      if (gate) {
+        const arch = makeGate(z, 0xffab0b, `★  ${i + 1}  ★`, false, gate.x, gate.halfWidth, true);
+        arch.name = `dailyGate${i + 1}`;
+        group.add(arch);
+        return;
+      }
       // Single source of truth for the label so the 3D banner and the HUD/result
       // table never drift apart (was "CHECKPOINT n" here vs "CP n" in the HUD).
       group.add(makeGate(z, palette[i % palette.length]!, splitPoints[i]!.label, false, gateLaneX(z), gateHalfWidths[i]));
@@ -655,16 +694,26 @@ export const CourseModule = (function () {
     // Load persisted bests
     loadBests();
 
+    const daily = getDailyChallenge();
+    starGates = daily ? dailyGates(daily, CHECKPOINT_Z, gateLaneX, opts.trees ?? []) : [];
     buildHud();
     buildGates();
     loadGhost();
     buildGhost();
   }
 
+  function dailyStarCount(): string {
+    return `★ ${stars}/${starGates.length}`;
+  }
+
   // Called from resetSnowman(): start a fresh timed run.
   function reset() {
     syncLayout();
     nextIndex = 0;
+    stars = 0;
+    previous.x = 0;
+    previous.z = START_Z;
+    if (hud.stars) hud.stars.textContent = dailyStarCount();
     furthestZ = START_Z;
     // The last finish's capture closure holds that run's arrival camera.
     finishCapture = getCaptureContext;
@@ -715,7 +764,7 @@ export const CourseModule = (function () {
     };
   }
 
-  // Called every frame from the animation loop.
+  // Called on the fixed physics step from the animation loop.
   // pos: snowman position, elapsed: seconds since run start, snowman: the player group.
   function update(pos: Vec3Like, elapsed: number, snowman?: THREE.Object3D) {
     if (!runActive) return;
@@ -747,10 +796,23 @@ export const CourseModule = (function () {
         color = d <= 0 ? '#55efc4' : '#ff7675';
         deltaHtml = `<div style="font-size:14px;margin-top:2px;color:${color}">${formatDelta(d)} vs best</div>`;
       }
-      if (idx < splitPoints.length - 1) {
+      const gate = starGates[idx];
+      if (gate) {
+        const collected = crossedStarGate(gate, previous, pos);
+        if (collected) stars++;
+        if (hud.stars) hud.stars.textContent = dailyStarCount();
+        const outcome = collected ? '★ Star earned' : 'Gate missed';
+        showFlash(`${outcome} &middot; ${formatTime(elapsed)}`, collected ? '#ffda72' : '#fff');
+        announceGameStatus(`${outcome}. ${stars} of ${starGates.length} stars. ${formatTime(elapsed)}`);
+      } else if (idx < splitPoints.length - 1) {
         showFlash(`${sp.label} &middot; ${formatTime(elapsed)}${deltaHtml}`, color);
         announceGameStatus(`${sp.label}. ${elapsed.toFixed(2)} seconds.`);
       }
+    }
+
+    if (starGates.length) {
+      previous.x = pos.x;
+      previous.z = pos.z;
     }
 
     // --- Ghost playback ---
@@ -959,6 +1021,12 @@ export const CourseModule = (function () {
       const played = getDifficulty();
       tier.dataset.difficulty = played;
       tier.textContent = getDifficultyConfig(played).label;
+      if (starGates.length) {
+        const score = document.createElement('span');
+        score.className = 'daily-stars';
+        score.textContent = ` · Daily ${dailyStarCount()}`;
+        tier.appendChild(score);
+      }
       panel.appendChild(tier);
     }
 
@@ -1105,6 +1173,8 @@ export const CourseModule = (function () {
     // scene's objects would silently skip adding the gates/ghost to the new scene. Their
     // GPU resources are freed by disposeGame's scene sweep; this only drops the handles.
     gateGroup = null;
+    starGates = [];
+    stars = 0;
     ghost = null;
     // Drop the init() handles too, so this singleton doesn't retain the disposed
     // renderer/camera/scene (and their object graph) after an embed/HMR unmount. init()
@@ -1125,6 +1195,7 @@ export const CourseModule = (function () {
     reset,
     update,
     getProgress,
+    get dailyStars() { return starGates.length ? dailyStarCount() : null; },
     get firstCheckpointZ(): number { syncLayout(); return CHECKPOINT_Z[0]!; },
     flashAir,
     flashClear,

@@ -50,6 +50,7 @@ test('a guest can open the same daily mountain, compare, share and retry', async
   await gotoGame(page, `${dailyQuery}&eztrees=1&intro=off`);
   await expect(page.locator('#startGameButton')).toHaveText('Start daily run');
   await expect(page.locator('#difficultyPicker [data-difficulty="blue"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#gameIntro')).toContainText('gold gates');
   await expect(page.locator('#dailyMountain')).toContainText('Friend’s shared target: 26.00s');
   await expect(page.locator('#dailyMountain')).toContainText('Daily bests stay on this device');
   await expect(page.locator('#leaderboardsDetails')).toBeHidden();
@@ -58,6 +59,9 @@ test('a guest can open the same daily mountain, compare, share and retry', async
   await page.waitForFunction(() => window.terrainMesh?.parent?.children.some(child => child.userData.forestPart === 'ezBranches'));
   await testInfo.attach('daily-welcome-real-forest', { body: await page.screenshot(), contentType: 'image/png' });
   await startGame(page);
+  const stars = page.locator('#dailyGateHud .daily-stars');
+  await expect(stars).toBeInViewport({ ratio: 1 });
+  await expect(stars).toHaveText('★ 0/3');
   const firstStamp = await stamp(page);
   expect(firstStamp.physicsVersion).toBe(PHYSICS_VERSION);
   expect(firstStamp.practice).toBe(true);
@@ -70,6 +74,7 @@ test('a guest can open the same daily mountain, compare, share and retry', async
     (window as DailyGame).simElapsed = 24.5;
     window.showGameOver!('You reached the end of the slope!');
   });
+  await expect(page.locator('#resultDifficulty .daily-stars')).toContainText('★ 0/3');
   await expect(page.locator('#dailyRunResult')).toContainText('1.50s faster');
   await expect(page.locator('#syncStatus')).toContainText('Daily best saved on this device');
   await expect(page.locator('#bestTimeDisplay')).toContainText('Daily best: 24.50s');
@@ -96,6 +101,7 @@ test('a guest can open the same daily mountain, compare, share and retry', async
   await page.locator('#restartButton').click();
   await expect(page.locator('#gameOverOverlay')).toBeHidden();
   expect(await stamp(page)).toEqual(firstStamp);
+  await expect(stars).toHaveText('★ 0/3');
   expect(errors).toEqual([]);
 });
 

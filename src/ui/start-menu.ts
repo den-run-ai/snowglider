@@ -273,6 +273,10 @@ import { buildOutfitPicker } from './outfit-picker.js';
   function updateRunIntro() {
     const intro = document.getElementById('gameIntro');
     if (!intro) return;
+    if (dailyInvitation.kind === 'daily') {
+      intro.textContent = 'Ski the three gold gates for stars.';
+      return;
+    }
     if (sharedRun && selectedDifficulty === sharedRun.difficulty) {
       const target = sharedRun.targetMs;
       intro.textContent = target === null ? 'A friend challenged you to finish this run.'
