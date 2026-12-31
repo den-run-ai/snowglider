@@ -63,23 +63,23 @@ address. Refresh cached previews when the card changes.
 
 ## Gameplay demo
 
-GitHub plays the 41-second MP4 inline in the README. The standalone
-[/demo/](https://snowglider.ai/demo/?no-sw=1) player uses the same encode on
-GitHub Pages. The query flag lets older service workers reach the player.
-The game never preloads either file. The player fetches a poster first and
-uses native video controls with inline playback.
+The README and start menu link to the standalone [/demo/](https://snowglider.ai/demo/?no-sw=1)
+player. The query flag lets older service workers reach the player. Neither
+MP4 is preloaded by the game or cached for offline play. Native controls
+start the selected 24-second clip on demand.
+
+On Dec 31, 2026 and Jan 1, 2027 (Pacific time), the player opens with the
+New Year edition, which combines staged camera shots from the game and the
+existing closing card. Outside that window or without JavaScript it shows
+a shorter edit of the original gameplay footage. Both cuts use the same
+new instrumental created with Sound. The game's music is unchanged.
+[#418](https://github.com/den-run-ai/snowglider/issues/418) tracks it separately.
 
 Run `bash scripts/fetch-demo.sh` before previewing the player locally. CI
-verifies both files by SHA-256 before the production build. Keep the pinned
-`assets/gameplay-demo` commit available. When replacing the clip, update
-the README attachment, media pin and digests, player URLs and Pages checks.
+verifies both videos and posters by SHA-256 before the production build.
+Keep the pinned `assets/new-year-2027` commit available. When replacing
+a clip, update the media pin and digests, player URLs, README and Pages checks.
 Use H.264 with the MP4 index at the front and a new filename for changed bytes.
-
-The maintainer approved retaining the submitted soundtrack for this demo.
-The edit uses excerpts of [“Bad Cat [Master Version]”](https://www.newgrounds.com/audio/listen/376737)
-by Skullbeatz ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)).
-This decision covers this clip only. [#418](https://github.com/den-run-ai/snowglider/issues/418)
-tracks the bundled game recording separately.
 
 ## Screen recordings & demo videos
 

@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#081722">
   <title>SnowGlider · Gameplay demo</title>
-  <meta name="description" content="Watch a snowman carve through the pines, flip over a jump and race an avalanche. Then play SnowGlider free in your browser.">
+  <meta name="description" content="Watch a snowman carve through the pines and ski under the northern lights in 24 seconds. Then play SnowGlider free in your browser.">
   <link rel="canonical" href="https://snowglider.ai/demo/">
   <link rel="icon" href="/icons/icon.svg">
   <meta property="og:title" content="SnowGlider · Gameplay demo">
-  <meta property="og:image" content="https://snowglider.ai/demo/media/snowglider-a3aaca07.webp">
+  <meta property="og:image" content="https://snowglider.ai/demo/media/snowglider-beb34a08.webp">
   <style>
     * { box-sizing: border-box; }
     body {
@@ -69,13 +69,28 @@
     </header>
     <video controls playsinline preload="none" width="910" height="512"
       aria-label="SnowGlider gameplay demo" aria-describedby="description"
-      poster="media/snowglider-a3aaca07.webp" src="media/snowglider-d81d796a.mp4"></video>
+      poster="media/snowglider-beb34a08.webp" src="media/snowglider-a4d0cbb7.mp4"></video>
     <footer>
-      <strong>Gameplay demo · 0:41</strong>
-      <a class="download" href="media/snowglider-d81d796a.mp4" download>Download MP4 (8.4 MB)</a>
+      <strong>Gameplay demo · 0:24</strong>
+      <a class="download" href="media/snowglider-a4d0cbb7.mp4" download>Download MP4 (6.8 MB)</a>
     </footer>
-    <p id="description">A snowman weaves through the pines, lands a flip and outruns an avalanche before skiing under the northern lights.</p>
-    <p>Music from <a href="https://www.newgrounds.com/audio/listen/376737">“Bad Cat [Master Version]”</a> by Skullbeatz, edited for the demo · <a href="https://creativecommons.org/licenses/by-sa/3.0/" rel="license">CC BY-SA 3.0</a></p>
+    <p id="description">A snowman carves through the pines, races an avalanche and skis under the northern lights.</p>
   </main>
+  <script>
+    // This standalone player ships without the game bundle. Use the same two Pacific dates.
+    const now = Date.now();
+    if (now >= Date.parse('2026-12-31T00:00:00-08:00') && now < Date.parse('2027-01-02T00:00:00-08:00')) {
+      const player = document.querySelector('video');
+      player.poster = 'media/snowglider-d9739bb7.webp';
+      player.src = 'media/snowglider-4c59aa69.mp4';
+      const download = document.querySelector('.download');
+      download.href = player.src;
+      download.textContent = 'Download MP4 (7.6 MB)';
+      document.querySelector('strong').textContent = 'New Year 2027 · 0:24';
+      document.querySelector('#description').textContent =
+        'Ski past reindeer and twinkling pines as fireworks light up the northern sky.';
+      document.title = 'SnowGlider · New Year 2027';
+    }
+  </script>
 </body>
 </html>
