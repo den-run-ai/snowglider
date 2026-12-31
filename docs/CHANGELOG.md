@@ -11,6 +11,14 @@ diagnostic history. For the current design see [`ARCHITECTURE.md`](ARCHITECTURE.
 
 ---
 
+## Follow-ups to the v8 update — 2026-12-31
+
+- CI: the desktop browser job has 40 minutes in place of 25. It takes 15 to 25
+  minutes depending on the runner and was cancelled three times after every
+  test had passed.
+
+---
+
 ## A long run for finishers — 2026-12-27
 
 - A finished run now offers a longer one. The result sheet shows "Ski on to
