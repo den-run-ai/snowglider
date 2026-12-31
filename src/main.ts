@@ -3,6 +3,7 @@ import * as THREE from 'three';
 // Keep the menu independent of scene code. Loading the orchestrator after
 // the menu paints brings in its gameplay dependencies, and the menu itself
 // already imports audio and sound effects for the first user gesture.
+import { watchNewYear } from './new-year.js';
 import { initServiceWorker } from './pwa/register-sw.js';
 import { showUpdatePrompt } from './pwa/update-ui.js';
 
@@ -10,6 +11,9 @@ import { showUpdatePrompt } from './pwa/update-ui.js';
 export const BUNDLED_THREE_REVISION = THREE.REVISION;
 
 if (typeof window !== 'undefined') {
+  const stopWatching = watchNewYear(active => document.documentElement.classList.toggle('new-year', active));
+  if (import.meta.hot) import.meta.hot.dispose(stopWatching);
+
   window.__SNOWGLIDER_BUNDLE__ = {
     threeRevision: THREE.REVISION
   };

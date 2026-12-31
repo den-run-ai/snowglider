@@ -41,7 +41,7 @@ import { resolveActiveDifficulty, storeDifficulty, runTierNeedsRebuild, type Dif
 import { focusGameCanvas } from './ui/accessibility.js';
 import { getDailySelection } from './daily-session.js';
 import { isRunTransition, readRunLaunch, runLaunchUrl } from './game/run-transition.js';
-import { IntroModule, prefersReducedMotion, type IntroHandle } from './intro.js';
+import { IntroModule, buildNewYearKeyframes, prefersReducedMotion, type IntroHandle } from './intro.js';
 import { initializeGameStats, initializeControlsToggle, updateTimerDisplay } from './ui/hud.js';
 import { readStoredBestTime, createShowGameOver } from './ui/result-overlay.js';
 import { createCrashClip } from './ui/crash-clip.js';
@@ -672,13 +672,16 @@ function mountGame(run?: Difficulty | 'meadow', handoff: RunHandoff | null = nul
       // Keep the handle so disposeGame can cut the fly-over short (cancelling its private
       // rAF) if an HMR reload / unmount happens mid-intro — otherwise its next frame would
       // call renderer.render on a disposed context. Its onComplete is guarded by `disposed`.
+      const festiveIntro = !!state.scenery?.group.getObjectByName('NewYear2027');
       activeIntro = IntroModule.play({
+        ...(festiveIntro ? { keyframes: buildNewYearKeyframes(endPosition, endTarget) } : {}),
         camera,
         endPosition,
         endTarget,
         getTerrainHeight: Snow.getTerrainHeight,
         render: (dt) => {
           advanceWeather(dt);
+          if (festiveIntro) Sky.update(dt);
           renderer.render(scene, camera);
         },
         onComplete: () => {

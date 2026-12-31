@@ -105,6 +105,12 @@
                 <stop stop-color="#4c8197"/>
                 <stop offset="1" stop-color="#cce8e7"/>
               </linearGradient>
+              <linearGradient id="welcomeRibbon" x2="0" y2="1">
+                <stop stop-color="#896de8" stop-opacity="0"/>
+                <stop offset=".52" stop-color="#58abc9" stop-opacity=".48"/>
+                <stop offset="1" stop-color="#6bffd1" stop-opacity=".95"/>
+              </linearGradient>
+              <path id="welcomeBurst" d="M0-8V-27M4-7 13-23M7-4 24-14M8 0H28M7 4 23 13M4 7 14 25M0 8V27M-4 7-13 23M-7 4-24 14M-8 0H-28M-7-4-23-13M-4-7-14-25" stroke-linecap="round" stroke-width="3"/>
               <linearGradient id="welcomeSnow" x2="0.6" y2="1">
                 <stop stop-color="#f8fcf8"/>
                 <stop offset="1" stop-color="#d8ecee"/>
@@ -116,6 +122,14 @@
               </g>
             </defs>
             <path fill="url(#welcomeSky)" d="M0 0h720v280H0Z"/>
+            <g class="new-year-art">
+              <path d="M0 0H720V58Q660 17 602 75T461 60Q404 23 315 68T175 62Q116 19 0 96Z" fill="url(#welcomeRibbon)"/>
+              <path d="M0 0H720V22Q610 0 519 51T367 45Q313 13 230 55T92 44L0 69Z" fill="url(#welcomeRibbon)" opacity=".45"/>
+              <use href="#welcomeBurst" transform="translate(221 49) scale(1.18)" stroke="#ffcc72"/>
+              <use href="#welcomeBurst" transform="translate(163 71) scale(.65)" stroke="#ffa4bd"/>
+              <use href="#welcomeBurst" transform="translate(447 38) scale(.8)" stroke="#ffac9c"/>
+              <path d="M81 41h1m158 49h1m44-62h1m110 22h1m107-27h1m97 31h1m67-23h1" stroke="white" stroke-width="4" stroke-linecap="round"/>
+            </g>
             <circle cx="525" cy="63" r="25" fill="#fff3cf"/>
             <path d="M0 169 78 93l59 64 87-96 104 104 91-75 79 59 88-63 134 91v103H0Z" fill="#739eae"/>
             <path d="m78 93-27 34 24-9 15 14 12-9Zm146-32-39 43 34-15 17 17 12-12Zm195 29-34 29 32-11 20 15 9-12Zm167-4-34 25 28-9 20 15 9-7Z" fill="#d5e8e9"/>
@@ -181,7 +195,7 @@
           </svg>
         </div>
         <div class="start-heading-copy">
-          <h1 id="gameTitle">SnowGlider<span aria-hidden="true">❄</span></h1>
+          <h1 id="gameTitle">SnowGlider<span aria-hidden="true">❄</span><small class="new-year-label">New Year 2027</small></h1>
           <p id="gameIntro">Dodge the trees. Beat your best time.</p>
         </div>
         <div id="startStatus"></div>
