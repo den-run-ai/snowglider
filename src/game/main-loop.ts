@@ -18,6 +18,7 @@
 // accumulator lives entirely here. See `docs/PHYSICS.md` and the §-comments below.
 
 import * as THREE from 'three';
+import { createRockWarning } from '../ui/rock-warning.js';
 import { playSurfaceSize } from '../ui/play-surface.js';
 import { Controls } from '../controls.js';
 import { Snow, landingSpray } from '../snow.js';
@@ -130,6 +131,7 @@ export function createMainLoop(deps: MainLoopDeps) {
     snowman, snowSplash, treePositions, rockPositions,
     player, showGameOver, runClockGuard, renderQuality,
   } = deps;
+  const updateRockWarning = createRockWarning(renderer.domElement?.parentElement);
   const pos = player.pos;
   const velocity = player.velocity;
   // Scratch reused each frame by the player-following sun shadow (#18), so re-aiming the
@@ -977,6 +979,7 @@ export function createMainLoop(deps: MainLoopDeps) {
       // A quality change can resize the shadow map on this very frame.
       shadowTracker.update(sunDirScratch);
       renderer.render(scene, camera);
+      updateRockWarning?.(camera, snowman.position, velocity, rockPositions);
       if (awaitingSpawnDraw) {
         // The zero-step spawn draw can synchronously compile shaders and upload
         // the rebuilt mountain. Start timing when it returns, even if the page

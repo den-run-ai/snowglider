@@ -473,7 +473,7 @@ function faceHash01(seed: number, face: number): number {
   return h / 4294967296;
 }
 
-function restoreSnowCaps(geometry: THREE.BufferGeometry): void {
+function finishRockColors(geometry: THREE.BufferGeometry, size: number): void {
   // Restore bright snow on contiguous upper shelves after blending. Use the
   // interpolated corner, never a triangle-wide threshold at the snow line.
   const color = geometry.getAttribute('color');
@@ -481,7 +481,11 @@ function restoreSnowCaps(geometry: THREE.BufferGeometry): void {
   for (let i = 0; i < color.count; i++) {
     const r = color.getX(i), g = color.getY(i), b = color.getZ(i);
     const cap = smoothstep(0.58, 0.88, Math.min(r, g, b)) * smoothstep(0.48, 0.8, normal.getY(i));
-    color.setXYZ(i, r + (SNOW_WHITE.r - r) * cap, g + (SNOW_WHITE.g - g) * cap, b + (SNOW_WHITE.b - b) * cap);
+    // Darken exposed stone only on collision-sized rocks. Leave pale chips
+    // and snow untouched, even after batching and on low graphics settings.
+    const stone = size < ROCK_COLLISION_MIN_SIZE ? 1 : 0.48 + 0.52 * smoothstep(0.37, 0.63, Math.min(r, g, b));
+    const base = (1 - cap) * stone;
+    color.setXYZ(i, r * base + SNOW_WHITE.r * cap, g * base + SNOW_WHITE.g * cap, b * base + SNOW_WHITE.b * cap);
   }
 }
 
@@ -967,7 +971,7 @@ function buildRock(size: number, opts: RockOptions, placement?: { x: number; z: 
   });
   applyRockSnowColors(geometry, rockColor, { cliff, seed: shapeSeed });
   smoothRockCorners(geometry, corners, cliff);
-  restoreSnowCaps(geometry);
+  finishRockColors(geometry, size);
   rock.castShadow = true;
   rock.receiveShadow = true;
   // Tag every rock so addRocks' re-run de-dup sweep can find it by flag rather than

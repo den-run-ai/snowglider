@@ -108,6 +108,17 @@ const snowness = (f) => Math.max(0, Math.min(1, (f.minC - 0.60) / (0.97 - 0.60))
     }
   });
 
+  runTest('hazard faces contrast with loose stones without losing white caps', () => {
+    // Same build stream, shape seed, and tessellation across the hazard cut.
+    for (const seed of [5, 42, 77, 913]) {
+      const sideLight = (size) => {
+        const side = faces(buildPinned(size, { seed })).filter((f) => Math.abs(f.ny) < 0.35);
+        return side.reduce((sum, f) => sum + f.area * f.lum, 0) / side.reduce((sum, f) => sum + f.area, 0);
+      };
+      assert(sideLight(1.25) < 0.7 * sideLight(1.24), 'hazard is too close to the loose stone');
+    }
+  });
+
   runTest('the rock\'s bottom quarter carries no snow', () => {
     for (const s of SAMPLES) {
       for (const f of faces(buildPinned(s.size, s.opts))) {
