@@ -51,8 +51,12 @@ export function createRockWarning(surface: HTMLElement | null | undefined) {
     if (rock) {
       point.set(rock.x, rock.topY ?? rock.y + rock.size, rock.z).project(camera);
       if (Math.abs(point.x) < 1 && Math.abs(point.y) < 1 && Math.abs(point.z) <= 1) {
+        const top = 50 - point.y * 50;
         marker.style.left = (50 + point.x * 50) + '%';
-        marker.style.top = (50 - point.y * 50) + '%';
+        marker.style.top = top + '%';
+        // Leave room above the skier in the closer Auto view. At the top
+        // of the screen shorten the stem without moving its tip off the rock.
+        marker.style.setProperty('--rock-top', top + 'dvh');
         marker.hidden = false;
         return;
       }

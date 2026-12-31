@@ -38,6 +38,7 @@ test('cue follows the summit, clears on steering away and stays hidden behind th
     assert.equal(cue.hidden, false);
     assert.equal(cue.style.left, '50%');
     assert.equal(cue.style.top, '45%');
+    assert.equal(cue.style.getPropertyValue('--rock-top'), '45dvh');
     draw(camera, pos, { x: 6, z: -10 }, rocks);
     assert.equal(cue.hidden, true);
     camera.rotateY(Math.PI);
