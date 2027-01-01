@@ -199,47 +199,16 @@ const HEM: readonly Ring[] = [
   [-0.93, 0.314, RED, 0.08], [-0.55, 0.32, RED, 0.09, -0.055],
   [0.012, 0.29, RED, 0.09], [0.1, 0, RED]
 ];
-// Seven stripes, one for each day of the streak that earns the scarf.
-const STRIPES = [RED, ORANGE, GOLD, CREAM, MINT, TEAL, BLUE] as const;
-
-/** Repaint a solid in equal bands along its length, keeping its shape and the
- * darker creases. Each colour change gets its own pair of rings, so it is crisp. */
-function striped(rings: readonly Ring[], width: number, start: number): Ring[] {
-  const dark = new THREE.Color();
-  function paint(y: number, crease: boolean): number {
-    const band = Math.floor((y - start) / width);
-    const hex = STRIPES[((band % STRIPES.length) + STRIPES.length) % STRIPES.length]!;
-    return crease ? dark.setHex(hex).multiplyScalar(0.68).getHex() : hex;
-  }
-  const out: Ring[] = [];
-  rings.forEach((ring, i) => {
-    const [y, radius, color, depth = radius, z = 0] = ring;
-    const previous = rings[i - 1];
-    if (previous && y - previous[0] > 1e-6) {
-      const [y0, r0, , d0 = r0, z0 = 0] = previous;
-      for (let band = Math.floor((y0 - start) / width) + 1; start + band * width < y - 1e-4; band++) {
-        const edge = start + band * width;
-        if (edge - y0 < 1e-4) continue;
-        const t = (edge - y0) / (y - y0);
-        const at = [r0 + (radius - r0) * t, d0 + (depth - d0) * t, z0 + (z - z0) * t] as const;
-        out.push([edge - 0.004, at[0], paint(edge - width / 2, false), at[1], at[2]],
-          [edge + 0.004, at[0], paint(edge + width / 2, false), at[1], at[2]]);
-      }
-    }
-    out.push([y, radius, paint(y, color === SHADE), depth, z]);
-  });
-  return out;
-}
+// Solid wool on the same profiles as the red scarf. Only the folds darken.
+const ALPINE_BLUE = 0x206ac5, BLUE_SHADE = 0x164686;
 
 function scarfGeometries(scarf: Outfit['scarf']) {
-  if (scarf === 'striped') {
-    return {
-      wrap: profile(striped(WRAP, 0.125, -0.335), 32),
-      fold: profile(striped(FOLD, 0.2, -1.35), 16),
-      hem: profile(striped(HEM, 0.2, -1.47), 16)
-    };
+  function wool(rings: readonly Ring[], sides: number) {
+    if (scarf === 'classic') return profile(rings, sides);
+    return profile(rings.map(([y, radius, color, ...shape]): Ring =>
+      [y, radius, color === SHADE ? BLUE_SHADE : ALPINE_BLUE, ...shape]), sides);
   }
-  return { wrap: profile(WRAP, 32), fold: profile(FOLD, 16), hem: profile(HEM, 16) };
+  return { wrap: wool(WRAP, 32), fold: wool(FOLD, 16), hem: wool(HEM, 16) };
 }
 
 /** The knot sits to one side at the back so the tail is visible from Follow.

@@ -120,7 +120,7 @@ const { join } = require('node:path');
   assert.deepEqual(run({ difficulty: 'expert', tally: three, finished: false }), ['eyewear:goggles']);
   assert.deepEqual(run({ difficulty: 'expert', tally: { ...three, bestCleanStreak: 2 } }), []);
   assert.deepEqual(run({ difficulty: 'black', tally: three }), [], 'only Expert counts');
-  // Striped scarf: a finish while the Daily Mountain streak stands at seven days.
+  // Alpine blue scarf: a finish while the Daily Mountain streak stands at seven days.
   assert.equal(w.DAILY_DAYS_FOR_SCARF, 7);
   assert.deepEqual(run({ dailyStreakDays: 7 }), ['scarf:striped']);
   assert.deepEqual(run({ dailyStreakDays: 12 }), ['scarf:striped']);
