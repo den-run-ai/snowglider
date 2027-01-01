@@ -80,6 +80,7 @@ const { join } = require('node:path');
     press(option('eyewear', 'goggles'), 'ArrowLeft');
     assert.equal(document.activeElement, option('eyewear', 'none'));
     // The scarf shows how far the streak has come.
+    assert.equal(option('scarf', 'striped').querySelector('.outfit-name')?.textContent, 'Alpine blue scarf');
     const today = Math.floor(Date.now() / 86_400_000);
     assert.equal(option('scarf', 'striped').querySelector('.outfit-earn')?.textContent,
       'Finish the Daily Mountain seven days in a row');
@@ -172,7 +173,7 @@ const { join } = require('node:path');
     store.beginRunTally();
     store.noteAvalancheReleased();
     const two = /** @type {HTMLElement} */ (ui.buildOutfitNotice({ finished: true, validFinish: true, tier: 'blue' }));
-    assert.equal(two.querySelector('p')?.textContent, 'New: Gold band, Striped scarf');
+    assert.equal(two.querySelector('p')?.textContent, 'New: Gold band, Alpine blue scarf');
     const both = /** @type {HTMLButtonElement} */ (two.querySelector('button'));
     assert.equal(both.textContent, 'Wear them');
     both.click();

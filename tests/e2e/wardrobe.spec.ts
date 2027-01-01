@@ -107,6 +107,11 @@ test('the picker is keyboard-operable, shows how to earn locked pieces and dress
   }
   await expect(page.locator('#startGameContainer')).toBeVisible();
 
+  const scarf = option(page, 'scarf', 'striped');
+  await expect(scarf).toHaveAccessibleName('Alpine blue scarf. Locked. Finish the Daily Mountain seven days in a row.');
+  await expect(scarf.locator('.outfit-swatch')).toHaveCSS('background-image', 'none');
+  await expect(scarf.locator('.outfit-swatch')).toHaveCSS('background-color', 'rgb(32, 106, 197)');
+
   // One tab stop per group, on the piece he wears. Arrow keys choose within it.
   const topHat = option(page, 'hat', 'classic');
   const bobble = option(page, 'hat', 'bobble');

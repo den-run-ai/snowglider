@@ -155,7 +155,7 @@ Game modules import named exports from each other. The per-module
 ### The outfit he wears
 
 Four cosmetic pieces are earned on the mountain and picked on the start screen:
-a bobble hat, a gold hat band, goggles and a striped scarf.
+a bobble hat, a gold hat band, goggles and an alpine blue scarf.
 
 | File | Responsibility |
 |------|----------------|

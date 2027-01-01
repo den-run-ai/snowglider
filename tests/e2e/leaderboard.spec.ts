@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import type { Firestore } from 'firebase/firestore';
 import type { Analytics } from 'firebase/analytics';
 import { test, expect } from './fixtures';
-import { gotoGame, mockFirebase, startGame } from './helpers';
+import { gotoGame, mockFirebase } from './helpers';
 
 type FirebaseMock = {
   getFirestore(): Firestore;
@@ -81,13 +81,20 @@ test('a guest can save the completed Expert run after sign-in and replay with vi
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   // Install before navigation so the real loop and every startup timer share
-  // one clock. Let startup run normally until the HUD fixture is inactive.
+  // one clock. Let the menu reach readiness on its own.
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') });
   await page.addInitScript(() => localStorage.setItem('snowgliderDifficulty', 'expert'));
   await mockFirebase(page, baseURL);
   await gotoGame(page, '?intro=off');
   await connectMockScores(page);
-  await startGame(page);
+  // A software-rendered frame can take seconds on Android CI. Advance real
+  // frames explicitly so slow paints cannot consume the test during HUD reads.
+  await expect(page.locator('#startLoadingStatus')).toHaveAttribute('data-stage', 'ready');
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  await page.locator('#startGameButton').click();
+  await page.clock.runFor(50);
+  expect(await page.evaluate(() => (window as LiveGame).gameActive)).toBe(true);
+  await expect(page.locator('#startGameContainer')).toBeHidden();
   await page.evaluate(async () => {
     const hudPath = '/src/ui/hud.ts';
     const coursePath = '/src/course.ts';
@@ -96,7 +103,6 @@ test('a guest can save the completed Expert run after sign-in and replay with vi
     CourseModule.addAirScore(150);
     hud.updateTimerDisplay(true, 12.34, CourseModule.getAirScore());
     document.getElementById('gameStatsContainer')!.classList.add('collapsed');
-    (window as LiveGame).gameActive = false;
   });
   await expect(page.locator('#currentTime')).toBeVisible();
   await expect(page.locator('#currentTime')).toHaveText('12.3s');
@@ -107,7 +113,6 @@ test('a guest can save the completed Expert run after sign-in and replay with vi
   // CI's software-GPU work and remote browser roundtrips can take seconds and
   // correctly invalidate a ranked run. Advance actual RAF/physics callbacks on
   // a controlled clock instead; never clear or bypass the slowdown guard.
-  await page.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
   await page.evaluate(() => window.restartGame!());
   await page.clock.runFor(50);
   expect(await page.evaluate(() => (window as LiveGame).gameActive)).toBe(true);
@@ -167,7 +172,12 @@ test('a guest can save the completed Expert run after sign-in and replay with vi
   expect(saved).toEqual({ profile: 25, board: 25, completions: 1 });
   const replay = page.locator('#restartButton');
   await expect(replay).toBeInViewport();
+  // Let sign-in finish on normal time, then inspect the replay after real frames.
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   await replay.click();
+  await page.clock.runFor(50);
+  expect(await page.evaluate(() => (window as LiveGame).gameActive)).toBe(true);
+  expect(await page.evaluate(() => (window as LiveGame).simElapsed)).toBeGreaterThan(0);
   await expect(page.locator('#gameOverOverlay')).toBeHidden();
   await expect(page.locator('#currentTime')).toBeVisible();
   await expect(page.locator('#airScoreValue')).toHaveText('0');

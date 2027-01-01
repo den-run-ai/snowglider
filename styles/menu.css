@@ -195,7 +195,7 @@
 .outfit-swatch[data-piece="eyewear:none"] { border-style: dashed; background: transparent; }
 .outfit-swatch[data-piece="eyewear:goggles"] { background: radial-gradient(circle at 28% 50%, #ffd35e 0 15%, #ff7b2e 16% 23%, #fff6e0 24% 31%, transparent 32%), radial-gradient(circle at 72% 50%, #ffd35e 0 15%, #ff7b2e 16% 23%, #fff6e0 24% 31%, transparent 32%), linear-gradient(#192b46 0 38%, #fff0ce 38% 62%, #192b46 62%); }
 .outfit-swatch[data-piece="scarf:classic"] { background: linear-gradient(#f32b3e 0 42%, #fff0ce 42% 58%, #f32b3e 58%); }
-.outfit-swatch[data-piece="scarf:striped"] { background: linear-gradient(90deg, #f32b3e 0 14.3%, #ff8a2a 14.3% 28.6%, #ffb33e 28.6% 42.9%, #fff0ce 42.9% 57.2%, #4fbcae 57.2% 71.5%, #1c8f8b 71.5% 85.8%, #34547a 85.8%); }
+.outfit-swatch[data-piece="scarf:striped"] { background: #206ac5; }
 #startSecondaryActions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 #startSecondaryActions .menu-button { background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.2); color: #cfdef2; }
 #startSecondaryActions .menu-button:hover { background: rgba(255, 255, 255, 0.16); }

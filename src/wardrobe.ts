@@ -14,6 +14,7 @@ export interface Outfit {
   hat: 'classic' | 'bobble';
   band: 'classic' | 'gold';
   eyewear: 'none' | 'goggles';
+  // Keep the original 'striped' ID so saved unlocks and selections still work.
   scarf: 'classic' | 'striped';
 }
 
@@ -28,7 +29,7 @@ type Catalog = { readonly [S in WardrobeSlot]: { readonly label: string; readonl
 
 /** Clean landings in a row, in one Expert run, that earn the goggles. */
 export const CLEAN_LANDINGS_FOR_GOGGLES = 3;
-/** Days in a row on the Daily Mountain that earn the striped scarf. */
+/** Days in a row on the Daily Mountain that earn the alpine blue scarf. */
 export const DAILY_DAYS_FOR_SCARF = 7;
 
 export const WARDROBE: Catalog = {
@@ -57,7 +58,7 @@ export const WARDROBE: Catalog = {
     label: 'Scarf',
     items: [
       { id: 'classic', name: 'Red scarf', earn: null },
-      { id: 'striped', name: 'Striped scarf', earn: 'Finish the Daily Mountain seven days in a row' },
+      { id: 'striped', name: 'Alpine blue scarf', earn: 'Finish the Daily Mountain seven days in a row' },
     ],
   },
 };
@@ -238,7 +239,7 @@ export interface RunFacts {
  *  - Bobble hat: a Bunny finish.
  *  - Gold band: a finish in a run whose avalanche was released.
  *  - Goggles: three clean landings in a row in one Expert run, finished or not.
- *  - Striped scarf: a finish while the Daily Mountain streak stands at seven days.
+ *  - Alpine blue scarf: a finish while the Daily Mountain streak stands at seven days.
  */
 export function earnedByRun(run: RunFacts): ItemKey[] {
   if (!run.counts) return [];

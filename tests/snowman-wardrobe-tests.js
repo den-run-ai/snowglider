@@ -69,6 +69,17 @@ async function main() {
   assert.equal(named(plain, 'hatPom').length + named(plain, 'goggles').length, 0);
   assert.equal(typeof Snowman.createSnowman, 'function');
 
+  // An existing seven-day unlock gets solid blue wool on all three moving pieces.
+  const earned = createSnowman(new THREE.Scene(), { outfit: { ...DEFAULT_OUTFIT, scarf: 'striped' } });
+  const { scarf, fold, scarfHem } = hatAndScarf(earned);
+  for (const mesh of [scarf, fold, scarfHem]) {
+    const colors = mesh.geometry.getAttribute('color');
+    const tint = new THREE.Color();
+    const palette = new Set();
+    for (let i = 0; i < colors.count; i++) palette.add(tint.fromBufferAttribute(colors, i).getHex());
+    assert.deepEqual(palette, new Set([0x206ac5, 0x164686]), 'only blue wool and its shaded creases');
+  }
+
   // --- Building him dressed draws no more from the seeded stream --------------
   // Downstream seeded consumers depend on how many public draws the model makes.
   for (const outfit of outfits) {
